@@ -2,6 +2,13 @@
 
 Read this file at the start of any session on `Phonodeck-ios`. It captures hard-won product and engineering conventions for this codebase.
 
+## 0. Design & Refactoring Mindset
+
+Phonodeck is an organic, voice-driven interactive story engine—closer to a living stage director than a standard CRUD app.
+
+- **Plan each change a bit deeper than usual:** Before editing, step back and think through how a change affects the whole turn loop—immersion, voice pacing, prompt clarity, room geometry, and GPU latency—rather than rushing to a quick patch.
+- **Freely delete and replace earlier bad decisions:** Do not pile band-aids on top of brittle regexes, legacy workarounds, or compromises that are fighting the LLM. If an older code path or heuristic is no longer pulling its weight or creates whack-a-mole bugs, rip it out and replace it cleanly (while preserving the product non-negotiables below and keeping `ReadChecks` + CI green).
+
 ## 1. Core Design Principle: AI-First for Loose Language, Code for Hard Geometry
 
 Phonodeck is an offline-first, voice-driven interactive story engine ("precursor to the holodeck"). Natural language is messy and unbounded—regexes and brittle heuristics always miss real human phrasing and create whack-a-mole bugs.
