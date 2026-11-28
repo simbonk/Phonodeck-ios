@@ -2545,7 +2545,7 @@ final class StoryEngine {
             let mentionsDoorTarget = !doorDestinationWords.isEmpty
                 && !Continuity.wordSet(splitInput.narration).isDisjoint(with: Set(doorDestinationWords))
             let exitActionInNarration = !isPureReturn && (mentionsDoorTarget || splitInput.narration.range(
-                of: #"(?i)\b(out|outside|leave|leaves|leaving|exit|exits|door|doorway|through the|upstairs|downstairs|street|alley|sidewalk|porch|yard|patio|balcony|hallway|corridor|back inside|back in|head into|go into|step into|walk into|head off)\b"#,
+                of: #"(?i)\b(out|outside|leave|leaves|leaving|exit|exits|enter|enters|entering|door|doorway|through the|upstairs|downstairs|street|alley|sidewalk|porch|yard|patio|balcony|hallway|corridor|back inside|back in|head into|go into|step into|walk into|head off)\b"#,
                 options: .regularExpression
             ) != nil)
             let speechIsQuestion = splitInput.speech.contains("?")
@@ -2560,27 +2560,36 @@ final class StoryEngine {
                     let n = Zone.short(d.leadsTo)
                     if ok(n), !doors.contains(n), n.caseInsensitiveCompare(Zone.short(a.location)) != .orderedSame { doors.append(n) }
                 }
-                if !doors.isEmpty {
-                    let stay = "stays in this room"
-                    let q = "THE PLAYER IS IN: " + a.location + "\nTHE DOORS LEAD TO: " + doors.joined(separator: "; ") + "\nTHE PLAYER SAYS: " + clip(input, 300)
-                        + "\nQUESTION: Does the player leave the room right now through one of its doors? Asking or inviting someone to step outside ('Do you want to go outside?'), walking over to someone inside, or standing by a door is staying.\nCHOICES: " + ([stay] + doors).joined(separator: "; ")
-                        + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                    let q0 = Date()
-                    let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0,
-                                                                                             grammar: JSONGrammar.one("answer", from: [stay] + doors)))) ?? ""
-                    noteQ("turn", "Do you go out through a door?", raw, since: q0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
-                    let picked = (JSONExtract.object(raw)?["answer"] as? String) ?? ""
-                    if doors.contains(picked) {
+                let recentGM = a.transcript.last(where: { $0.role == .gm })?.text ?? ""
+                let recentSnippet = recentGM.isEmpty ? "" : "\nRECENT STORY: " + String(recentGM.suffix(320))
+                let doorLine = doors.isEmpty ? "" : "\nTHE DOORS LEAD TO: " + doors.joined(separator: "; ")
+                let q = "THE PLAYER IS IN: " + a.location + doorLine + recentSnippet + "\nTHE PLAYER SAYS: " + clip(input, 300)
+                    + "\nQUESTION: Is the player leaving " + a.location + " right now for another place? Asking or inviting someone ('Do you want to go outside?'), walking over to someone inside, or standing by a door is \"no\". If \"yes\", set \"destination\" to the EXACT place they are going (for example a named café, bakery, or shop they are entering like \"Le Caveau\" or \"the cafe\" — NOT just the street outside unless they are actually stopping on the street; use one of THE DOORS only if they step out without naming a farther destination)."
+                    + "\nOutput ONLY one JSON object:\n{\"leaves\":\"yes or no\",\"destination\":\"exact destination name, or empty if no\"}\nThe form:"
+                let q0 = Date()
+                let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 50, temperature: 0.1, repetitionPenalty: 1.0,
+                                                                                         grammar: JSONGrammar.yesNo("leaves", then: "destination", chars: 45)))) ?? ""
+                noteQ("turn", "Where are you going?", raw, since: q0)
+                guard !Task.isCancelled else { adventure = snapshot; return }
+                let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
+                let leavesNow = JSONExtract.text(m["leaves"]).lowercased().hasPrefix("y")
+                let dest = JSONExtract.text(m["destination"]).trimmingCharacters(in: CharacterSet(charactersIn: " .,\"'"))
+                if leavesNow, !dest.isEmpty, dest.caseInsensitiveCompare(a.location) != .orderedSame,
+                   !["stay", "stays", "staying", "here", "none", "no"].contains(dest.lowercased()) {
+                    let resolved = Self.knownPlace(Self.ownPlace(dest), in: a)
+                    if a.rooms.contains(where: { $0.name.caseInsensitiveCompare(resolved) == .orderedSame }) {
+                        r.going = resolved
+                        r.newPlace = ""
+                    } else {
                         r.going = "somewhere new"
-                        r.newPlace = Self.knownPlace(Self.ownPlace(picked), in: a)
-                        r.spot = ""
-                        read = r
-                        step("Do you go out through a door? → " + picked)
-                    } else if picked == stay, r.going == "somewhere new" {
-                        r.going = ""
-                        read = r
+                        r.newPlace = resolved
                     }
+                    r.spot = ""
+                    read = r
+                    step("Where are you going? → " + resolved)
+                } else if !leavesNow, r.going == "somewhere new" {
+                    r.going = ""
+                    read = r
                 }
             }
             settle(&a, read: read ?? PlayerRead(), input: input)
@@ -7419,10 +7428,13 @@ extension StoryEngine {
         // The long form answers "where" first, before it has thought about the place, and called
         // "The street outside the barbershop" an indoor bar. One plain question checks it.
         var openAir = str(m1, "where") == "in the open air"
-        if !openAir, !RoomBuilder.outdoor.contains(type) {
+        let outdoorCue = #"(?i)\b(outside|street|road|alley|sidewalk|lane|avenue|boulevard|square|plaza|park|yard|garden|lot|beach|shore|river|dock|pier|porch|terrace|balcony|rooftop|field|forest|woods|mountain|hill|trail|bridge|front)\b"#
+        let maybeOutdoor = type == "other" || placeName.range(of: outdoorCue, options: .regularExpression) != nil
+        if !openAir, !RoomBuilder.outdoor.contains(type), maybeOutdoor {
             let inside = "indoors"
             let outside = "in the open air"
-            let om = await ask("Indoors or outside?", "THE PLACE: " + placeName + (about.isEmpty ? "" : " (" + clip(about, 160) + ")")
+            let ctxLine = about.isEmpty ? clip(story, 180) : clip(about, 160)
+            let om = await ask("Indoors or outside?", "THE PLACE: " + placeName + (ctxLine.isEmpty ? "" : " (" + ctxLine + ")")
                                + "\nQUESTION: Is THE PLACE indoors (inside a building or vehicle) or in the open air (a street, a road, a yard, a park, a shore)?\nCHOICES: " + inside + "; " + outside
                                + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:", JSONGrammar.one("answer", from: [inside, outside]), 40)
             guard !Task.isCancelled else { return }

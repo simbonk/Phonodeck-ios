@@ -248,6 +248,18 @@ enum TestScenarios {
 ? back
 ? room-furnished
 ? here {host}
+
+# r-leave-enter-cafe | Leaving and entering a named venue like a cafe must draw an indoor cafe, not the street | regressions
+> I smile at {host}. || Is there a cafe nearby you could take me to?
+? stayed
+> {host} and I leave and enter the cafe. ||
+? moved
+? room-furnished
+? no-cloned-room
+? here {host}
+> {host} and I head back to where we started. ||
+? back
+? here {host}
 """#
 
     static let wide = #"""
