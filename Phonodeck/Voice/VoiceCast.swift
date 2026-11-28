@@ -335,6 +335,97 @@ struct VoiceCast {
         }
     }
 
+    /// Flexible lookup for LLM-returned speaker names (matches full name, first name, unique surname,
+    /// or role label like "the bartender" / "the friendly regular").
+    func character(matching raw: String) -> CharacterVoice? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let exact = character(named: trimmed) { return exact }
+        let low = trimmed.lowercased()
+            .replacingOccurrences(of: #"^(the|a|an)\s+"#, with: "", options: .regularExpression)
+        if let byRole = characters.first(where: { !$0.fullRole.isEmpty && ($0.fullRole == low || low.contains($0.fullRole) || $0.fullRole.contains(low)) }) {
+            return byRole
+        }
+        if let byHead = characters.first(where: { !$0.roleHead.isEmpty && low.contains($0.roleHead) }) {
+            return byHead
+        }
+        if let byLast = characters.first(where: { !$0.lastName.isEmpty && low == $0.lastName }) {
+            return byLast
+        }
+        return nil
+    }
+
+    /// Splits a full reply into ordered narration and spoken-quote spans.
+    /// Every dialogue span with ≥2 letters corresponds 1-to-1 with `extractQuotes(_:)`.
+    static func splitSpans(_ text: String) -> [(text: String, isDialogue: Bool)] {
+        var rawSpans: [(text: String, isDialogue: Bool)] = []
+        var buf = ""
+        var inQuote = false
+        for ch in text {
+            if ch == "\"" {
+                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                inQuote.toggle()
+            } else if ch == "“" {
+                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                inQuote = true
+            } else if ch == "”" {
+                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                inQuote = false
+            } else {
+                buf.append(ch)
+            }
+        }
+        if !buf.isEmpty { rawSpans.append((buf, inQuote)) }
+        var out: [(text: String, isDialogue: Bool)] = []
+        for span in rawSpans {
+            let piece = span.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !piece.isEmpty else { continue }
+            let isSpoken = span.isDialogue && piece.filter(\.isLetter).count >= 2
+            out.append((piece, isSpoken))
+        }
+        return out
+    }
+
+    /// Extracts every spoken quote from `text`, in order, matching `segmentAttributed(_:quoteSpeakers:)`.
+    static func extractQuotes(_ text: String) -> [String] {
+        splitSpans(text).filter(\.isDialogue).map(\.text)
+    }
+
+    /// Segments a complete reply using explicit per-quote speaker names returned by a batched LLM pass.
+    /// Falls back cleanly to local speaker matching / `defaultSpeakerName` only if a slot is empty.
+    func segmentAttributed(_ text: String, quoteSpeakers: [String]) -> [Segment] {
+        guard !characters.isEmpty else {
+            return [Segment(text: text, speaker: nil, isDialogue: false)]
+        }
+        let spans = Self.splitSpans(text)
+        var out: [Segment] = []
+        var qIdx = 0
+        var lastResolved: CharacterVoice? = nil
+        for idx in spans.indices {
+            let span = spans[idx]
+            if !span.isDialogue {
+                if let matched = matchSpeaker(in: span.text) { lastResolved = matched }
+                out.append(Segment(text: span.text, speaker: nil, isDialogue: false))
+            } else {
+                let llmName = qIdx < quoteSpeakers.count ? quoteSpeakers[qIdx] : ""
+                qIdx += 1
+                var resolved = character(matching: llmName)
+                if resolved == nil, idx + 1 < spans.count, !spans[idx + 1].isDialogue,
+                   looksLikeDialogueTag(quote: span.text, after: spans[idx + 1].text) {
+                    resolved = matchSpeaker(in: spans[idx + 1].text, isPostQuoteTag: true)
+                }
+                if resolved == nil {
+                    resolved = lastResolved
+                        ?? character(named: defaultSpeakerName)
+                        ?? characters.first
+                }
+                if let resolved { lastResolved = resolved }
+                out.append(Segment(text: span.text, speaker: resolved, isDialogue: true))
+            }
+        }
+        return out
+    }
+
     /// Stateful parser that splits a streamed sentence/chunk into narration and quoted dialogue
     /// segments, preserving quote state and speaker identity across streamed chunks.
     func segment(_ chunk: String, inQuote: inout Bool, currentSpeaker: inout String?) -> [Segment] {

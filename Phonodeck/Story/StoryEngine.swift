@@ -3147,6 +3147,7 @@ final class StoryEngine {
         var firstWord = true
         let engagedName = a.whereabouts.first(where: { $0.here != false && $0.engaged == true })?.name ?? ""
         let defaultVoiceSpeaker = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : (!focusThisTurn.isEmpty ? focusThisTurn : engagedName)
+        let useBatchedVoicePass = narrate && VoiceCast.enabled && a.cast.filter { !$0.isPlayer }.count >= 2
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
         if narrate {
             narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker)
@@ -3180,7 +3181,7 @@ final class StoryEngine {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !narrate { ComputerSounds.shared.stopHum() }
                     }
-                    if narrate, !ok.isEmpty { narrator.feed(ok) }
+                    if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
                 } else {
                     if stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
@@ -3188,7 +3189,7 @@ final class StoryEngine {
                     }
                     reply += piece
                     streaming = reply
-                    if narrate { narrator.feed(piece) }
+                    if narrate, !useBatchedVoicePass { narrator.feed(piece) }
                 }
             }
             if presence != nil {
@@ -3199,7 +3200,7 @@ final class StoryEngine {
                     stage = ""; thinkingSince = nil; forge?.close()
                     if !narrate { ComputerSounds.shared.stopHum() }
                 }
-                if narrate, !ok.isEmpty { narrator.feed(ok) }
+                if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
             }
         } catch LLMError.interrupted {
             interrupted = true
@@ -3225,12 +3226,12 @@ final class StoryEngine {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !narrate { ComputerSounds.shared.stopHum() }
                     }
-                    if narrate, !ok.isEmpty { narrator.feed(ok) }
+                    if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
                 }
                 let ok = f.finish(restore: false)
                 reply = f.accepted
                 streaming = reply
-                if narrate, !ok.isEmpty { narrator.feed(ok) }
+                if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
             } catch LLMError.interrupted {
                 interrupted = true
             } catch {
@@ -3248,8 +3249,8 @@ final class StoryEngine {
             interruptedTurn = (input, hidden, forceFinal)
             return
         }
-        if narrate { narrator.finish() }
-        if !narrate || !narrator.speaking { ComputerSounds.shared.stopHum() }
+        if narrate, !useBatchedVoicePass { narrator.finish() }
+        if !narrate || (!useBatchedVoicePass && !narrator.speaking) { ComputerSounds.shared.stopHum() }
         stage = ""
         thinkingSince = nil
         reply = Self.tidy(reply)
@@ -3274,6 +3275,18 @@ final class StoryEngine {
                 nameFix = fixed.note
                 namesThisTurn.append(fixed.name)
             }
+        }
+        // Batched LLM voice attribution: one tiny call maps every numbered quote to its speaker
+        // before Kokoro speaks, avoiding brittle English-grammar regexes on multi-character scenes.
+        if useBatchedVoicePass {
+            let speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
+            guard !Task.isCancelled else {
+                streaming = ""
+                adventure = snapshot
+                return
+            }
+            narrator.speakAttributed(reply, quoteSpeakers: speakers)
+            if !narrator.speaking { ComputerSounds.shared.stopHum() }
         }
         settleClock(&a, reply: reply, opening: opening)
         // Grid check pass: verify the prose against the room grid without choking the conversation.
@@ -6691,6 +6704,72 @@ final class StoryEngine {
     /// Slips a reply makes that code can see: a person's pronouns that contradict their fact, a time
     /// of day earlier than the story clock (or two far-apart times at once), narration that left
     /// second person, and things handed to the player that the story never gave them.
+    /// One tiny batched LLM call that maps every numbered spoken quote in `reply` to the exact
+    /// character speaking it (e.g. `{"1":"Walter Pruitt","2":"Dolores Vega","3":"Walter Pruitt"}`).
+    /// Skipped (0 LLM calls) if the reply has no spoken quotes or fewer than two characters are present.
+    private func attributeQuoteSpeakers(reply: String, adventure a: Adventure, defaultSpeaker: String) async -> [String] {
+        let quotes = VoiceCast.extractQuotes(reply)
+        guard !quotes.isEmpty else { return [] }
+        let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+        let present = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
+        let people = present.isEmpty ? a.cast.filter { !$0.isPlayer } : present
+        guard people.count >= 2 else {
+            let only = people.first?.name ?? defaultSpeaker
+            return Array(repeating: only, count: quotes.count)
+        }
+        let capped = Array(quotes.prefix(12))
+        let choiceNames = people.map(\.name)
+        let peopleDesc = people.map { c in
+            let role = Continuity.roleLabel(c.role)
+            return role.isEmpty ? c.name : "\(c.name) (\(role))"
+        }.joined(separator: "; ")
+        let quoteLines = capped.enumerated().map { "\($0.offset + 1): \"\(clip($0.element, 120))\"" }.joined(separator: "\n")
+        let exampleObj = "{" + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
+        let q = """
+        STORY MOMENT:
+        \(reply)
+
+        PEOPLE: \(peopleDesc)
+
+        QUOTES:
+        \(quoteLines)
+
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pick ONLY exact names from PEOPLE.
+        Output ONLY one JSON object, one name per number:
+        \(exampleObj)
+        The form:
+        """
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: q,
+            options: .init(
+                maxTokens: 20 + 18 * capped.count,
+                temperature: 0.05,
+                repetitionPenalty: 1.0,
+                grammar: JSONGrammar.roomRetry(allowed: Array(repeating: choiceNames, count: capped.count))
+            )
+        )) ?? ""
+        noteQ("voice", "Who says each quote?", raw, since: q0)
+        let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
+        var resolved: [String] = []
+        for i in 0..<quotes.count {
+            let key = String(i + 1)
+            let rawVal = JSONExtract.text(m[key])
+            var matched = Looks.person(rawVal, in: choiceNames)
+            if matched.isEmpty, !rawVal.isEmpty {
+                let low = rawVal.lowercased()
+                matched = people.first(where: { c in
+                    let r = Continuity.roleLabel(c.role).lowercased().replacingOccurrences(of: "the ", with: "")
+                    return (!r.isEmpty && (low.contains(r) || r.contains(low)))
+                        || low.contains(Cards.first(c.name).lowercased())
+                })?.name ?? ""
+            }
+            resolved.append(matched)
+        }
+        return resolved
+    }
+
     /// The people the tracker places somewhere other than with the player, for the presence check.
     /// Anyone who may fairly turn up in this reply is left off: someone on their way, someone the
     /// player names, someone the plan has acting or answering, and, when the player is going

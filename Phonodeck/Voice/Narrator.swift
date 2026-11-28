@@ -381,6 +381,72 @@ final class Narrator: NSObject {
             .replacingOccurrences(of: "_", with: " ")
     }
 
+    /// Speaks a complete reply using explicit per-quote speaker names from the batched LLM attribution pass.
+    func speakAttributed(_ reply: String, quoteSpeakers: [String]) {
+        let useCast = VoiceCast.enabled && !cast.characters.isEmpty && auditionVoice == nil
+        let segments: [VoiceCast.Segment] = useCast
+            ? cast.segmentAttributed(reply, quoteSpeakers: quoteSpeakers)
+            : [VoiceCast.Segment(text: reply, speaker: nil, isDialogue: false)]
+        for seg in segments {
+            let cleaned = clean(seg.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            if useCast, seg.isDialogue, let sp = seg.speaker {
+                logCastSegment(sp, text: cleaned)
+            }
+            for chunk in Self.splitIntoChunks(cleaned) {
+                enqueueUtterance(chunk, speaker: seg.speaker, isDialogue: seg.isDialogue)
+            }
+        }
+        streamDone = true
+        checkFinished()
+    }
+
+    private static func splitIntoChunks(_ text: String) -> [String] {
+        var remaining = text
+        var out: [String] = []
+        while let cut = Self.sentenceEnd(in: remaining) {
+            let piece = String(remaining[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { out.append(piece) }
+            remaining = String(remaining[cut...])
+        }
+        let tail = remaining.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { out.append(tail) }
+        return out
+    }
+
+    private func logCastSegment(_ sp: VoiceCast.CharacterVoice, text: String) {
+        let voiceTag: String = {
+            if let entry = activeVoiceModel {
+                return entry.id.contains("Kokoro") ? sp.kokoroVoice : String(sp.qwenVoice.prefix(18))
+            }
+            return sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0)?.name } ?? String(format: "pitch %.2f", sp.applePitch)
+        }()
+        let snippet = text.count > 28 ? String(text.prefix(28)) + "…" : text
+        lastCastLog.append("\(sp.name) (\(voiceTag)): \"\(snippet)\"")
+    }
+
+    private func enqueueUtterance(_ text: String, speaker: VoiceCast.CharacterVoice?, isDialogue: Bool) {
+        speaking = true
+        if usingNeural {
+            sentenceQueue.append(QueuedUtterance(text: text, speaker: speaker))
+            startWorker()
+        } else {
+            Self.configureSession()
+            let u = AVSpeechUtterance(string: text)
+            if let sp = speaker {
+                u.voice = sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0) } ?? appleVoice
+                u.pitchMultiplier = sp.applePitch
+            } else {
+                u.voice = appleVoice
+            }
+            u.rate = Self.rate
+            u.postUtteranceDelay = isDialogue ? 0.08 : 0.04
+            appleOutstanding += 1
+            synth.speak(u)
+            playing = true
+        }
+    }
+
     private func enqueue(_ sentence: String) {
         let useCast = VoiceCast.enabled && !cast.characters.isEmpty && auditionVoice == nil
         let segments: [VoiceCast.Segment] = useCast
@@ -390,34 +456,9 @@ final class Narrator: NSObject {
             let text = clean(seg.text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             if useCast, seg.isDialogue, let sp = seg.speaker {
-                let voiceTag: String = {
-                    if let entry = activeVoiceModel {
-                        return entry.id.contains("Kokoro") ? sp.kokoroVoice : String(sp.qwenVoice.prefix(18))
-                    }
-                    return sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0)?.name } ?? String(format: "pitch %.2f", sp.applePitch)
-                }()
-                let snippet = text.count > 28 ? String(text.prefix(28)) + "…" : text
-                lastCastLog.append("\(sp.name) (\(voiceTag)): \"\(snippet)\"")
+                logCastSegment(sp, text: text)
             }
-            speaking = true
-            if usingNeural {
-                sentenceQueue.append(QueuedUtterance(text: text, speaker: seg.speaker))
-                startWorker()
-            } else {
-                Self.configureSession()
-                let u = AVSpeechUtterance(string: text)
-                if let sp = seg.speaker {
-                    u.voice = sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0) } ?? appleVoice
-                    u.pitchMultiplier = sp.applePitch
-                } else {
-                    u.voice = appleVoice
-                }
-                u.rate = Self.rate
-                u.postUtteranceDelay = seg.isDialogue ? 0.08 : 0.04
-                appleOutstanding += 1
-                synth.speak(u)
-                playing = true
-            }
+            enqueueUtterance(text, speaker: seg.speaker, isDialogue: seg.isDialogue)
         }
     }
 

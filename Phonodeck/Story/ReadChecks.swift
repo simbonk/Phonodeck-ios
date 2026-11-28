@@ -154,6 +154,13 @@ enum ReadChecks {
         } else {
             check(false, "Narrator.sentenceEnd returned nil on completed quote with tag")
         }
+        // Batched LLM quote-speaker attribution maps each quote 1-to-1 to its assigned speaker.
+        let banter = "He wipes a glass. \"Rough night out there.\" She laughs softly. \"You should see the studio lot.\" He nods. \"Coffee's on.\""
+        let qs = VoiceCast.extractQuotes(banter)
+        check(qs.count == 3, "extractQuotes should find 3 quotes (got \(qs.count))")
+        let attrSegs = vc.segmentAttributed(banter, quoteSpeakers: ["Walter Pruitt", "Dolores Reyes", "Walter Pruitt"]).filter(\.isDialogue)
+        check(attrSegs.map { $0.speaker?.name ?? "" } == ["Walter Pruitt", "Dolores Reyes", "Walter Pruitt"],
+              "segmentAttributed speakers mismatch: \(attrSegs.map { $0.speaker?.name ?? "nil" })")
 
         // Two-male shared-surname cast (Earl Hollis & Marcus Hollis) with empty defaultSpeaker.
         let hollisCast = [
