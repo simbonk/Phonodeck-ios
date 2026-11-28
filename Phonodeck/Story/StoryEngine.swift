@@ -1961,6 +1961,8 @@ final class StoryEngine {
         var staff: Bool
         var doing: String
         var holding: String
+        var whereHint: String = ""
+        var sitting: Bool = false
     }
 
     /// Parses the JSON returned by `Redraw: who is in this new place?` into clean, validated local people.
@@ -1998,13 +2000,92 @@ final class StoryEngine {
             else if prRaw.contains("they") || prRaw.contains("them") { pronouns = "they/them" }
             else { pronouns = "" }
             let staff = JSONExtract.flag(e["staff"]) ?? JSONExtract.text(e["staff"]).lowercased().hasPrefix("y")
+            let hintRaw = JSONExtract.text(e["where_hint"]).trimmingCharacters(in: trim)
+            let whereHint = (hintRaw.count > 2 && !Self.echoesPrompt(hintRaw) && !["none", "nothing", "n/a", "unknown"].contains(hintRaw.lowercased())) ? Fovea.clip(hintRaw, 50) : ""
+            let sitting = JSONExtract.flag(e["sitting"]) ?? JSONExtract.text(e["sitting"]).lowercased().hasPrefix("y")
             let doingRaw = JSONExtract.text(e["doing"]).trimmingCharacters(in: trim)
             let doing = (doingRaw.count > 2 && !Self.echoesPrompt(doingRaw) && !["none", "nothing", "n/a"].contains(doingRaw.lowercased())) ? Fovea.clip(doingRaw, 80) : ""
             let holdRaw = JSONExtract.text(e["holding"]).trimmingCharacters(in: trim)
             let holding = (holdRaw.count > 2 && !Self.echoesPrompt(holdRaw) && !["none", "nothing", "empty", "n/a"].contains(holdRaw.lowercased()) && Self.holdable(holdRaw)) ? Fovea.clip(holdRaw, 40) : ""
-            out.append(RedrawPerson(name: name, role: role.isEmpty ? name.lowercased() : role, pronouns: pronouns, staff: staff, doing: doing, holding: holding))
+            out.append(RedrawPerson(name: name, role: role.isEmpty ? name.lowercased() : role, pronouns: pronouns, staff: staff, doing: doing, holding: holding, whereHint: whereHint, sitting: sitting))
         }
         return out
+    }
+
+    /// Unified AI decision for in-room movement, seating, posture, and companion-togetherness.
+    struct RoomArrangement: Equatable {
+        enum Posture: String, Equatable { case sitting, standing, stays }
+        var moves: Bool
+        var whereText: String
+        var posture: Posture
+        var companionComes: Bool
+        var companionPosture: Posture
+        var facing: String
+    }
+
+    /// Parses the JSON returned by `Where do you move or sit?` loosely for MLX & GGUF models.
+    static func parseRoomArrangement(_ raw: String) -> RoomArrangement? {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        guard let got = JSONExtract.object(plain) ?? Optional(Self.salvageJSON(plain)), !got.isEmpty else { return nil }
+        let m = JSONExtract.plainKeys(got)
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+        func posture(_ v: Any?) -> RoomArrangement.Posture {
+            let s = JSONExtract.text(v).lowercased().trimmingCharacters(in: trim)
+            if s.hasPrefix("sit") || s == "seated" { return .sitting }
+            if s.hasPrefix("stand") || s == "up" { return .standing }
+            return .stays
+        }
+        let rawWhere = JSONExtract.text(m["where"]).trimmingCharacters(in: trim)
+        let cleanWhere = (rawWhere.lowercased() == "stays put" || rawWhere.lowercased() == "stays" || rawWhere.lowercased() == "none" || Self.echoesPrompt(rawWhere)) ? "" : rawWhere
+        let pos = posture(m["posture"])
+        let movesFlag = JSONExtract.flag(m["moves"]) ?? JSONExtract.text(m["moves"]).lowercased().hasPrefix("y")
+        let moves = movesFlag || !cleanWhere.isEmpty
+        let compComes = JSONExtract.flag(m["companion_comes"]) ?? JSONExtract.text(m["companion_comes"]).lowercased().hasPrefix("y")
+        var compPos = posture(m["companion_posture"])
+        if compComes && compPos == .stays && pos != .stays { compPos = pos }
+        let rawFace = JSONExtract.text(m["facing"]).trimmingCharacters(in: trim)
+        let facing = (rawFace.lowercased() == "stays" || rawFace.lowercased() == "none" || Self.echoesPrompt(rawFace)) ? "" : rawFace
+        return RoomArrangement(moves: moves, whereText: cleanWhere, posture: pos, companionComes: compComes, companionPosture: compPos, facing: facing)
+    }
+
+    /// One corrective placement fix returned by `Redraw: check the room arrangement`.
+    struct RedrawLayoutFix: Equatable {
+        var name: String
+        var whereText: String
+        var sitting: Bool
+        var facing: String
+    }
+
+    /// Parses up to 2 layout fixes returned by `Redraw: check the room arrangement`.
+    static func parseRedrawLayoutFixes(_ raw: String) -> [RedrawLayoutFix] {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        guard let got = JSONExtract.object(plain) ?? Optional(Self.salvageJSON(plain)), !got.isEmpty else { return [] }
+        let m = JSONExtract.plainKeys(got)
+        let items: [[String: Any]] = ((m["fixes"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+        var out: [RedrawLayoutFix] = []
+        for entry in items.prefix(2) {
+            let e = JSONExtract.plainKeys(entry)
+            let name = JSONExtract.text(e["name"]).trimmingCharacters(in: trim)
+            let whereText = JSONExtract.text(e["where"]).trimmingCharacters(in: trim)
+            guard !name.isEmpty, !whereText.isEmpty, !Self.echoesPrompt(name), !Self.echoesPrompt(whereText) else { continue }
+            let sitting = JSONExtract.flag(e["sitting"]) ?? JSONExtract.text(e["sitting"]).lowercased().hasPrefix("y")
+            let facing = JSONExtract.text(e["facing"]).trimmingCharacters(in: trim)
+            out.append(RedrawLayoutFix(name: name, whereText: whereText, sitting: sitting, facing: Self.echoesPrompt(facing) ? "" : facing))
+        }
+        return out
+    }
+
+    /// True when an `Everyone now?` holding answer says the person released what they held
+    /// (handles quoted `'nothing'`, parenthetical notes like `"'nothing' (she set the novel down)"`,
+    /// and separated phrases like `"she set the book down"`).
+    static func releasedHolding(_ raw: String) -> Bool {
+        let low = raw.lowercased()
+        let bare = low.replacingOccurrences(of: #"\s*\([^)]*\)?"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .\n'\""))
+        if ["nothing", "none", "empty", "empty hands"].contains(bare) { return true }
+        let cue = #"\b(slipped back|set\s+(?:\w+\s+){0,3}down|put\s+(?:\w+\s+){0,3}down|laid\s+(?:\w+\s+){0,3}down|handed\s+(?:\w+\s+){0,3}over|placed\s+(?:\w+\s+){0,3}on|left\s+(?:\w+\s+){0,3}on|back on|dropped|no longer)\b"#
+        return low.range(of: cue, options: .regularExpression) != nil
     }
 
     /// One authoritative, unbiased AI question that decides the next scene whenever the player's
@@ -3063,81 +3144,54 @@ final class StoryEngine {
         let roomBlock: String = roomSent.isEmpty ? "" : "\n" + roomSent.joined(separator: "\n") + "\nKeep to this layout: who stands where, and what is between you."
         var lead = "[GAME MASTER BRIEFING: private, for this reply only]\n" + card + roomBlock + "\n[END OF BRIEFING]\n\n" + (hidden ? "INSTRUCTION: " : "THE PLAYER: ") + input
         if fov {
+            // 1. Unified AI-first in-room movement & seating (0 ms on pure talk turns and brand-new arrivals).
+            // Runs BEFORE Fovea.items so both you and any companion moving/sitting with you are already
+            // in their true new seats/positions when the storyteller prompt is built.
+            if let r = a.room, !a.location.isEmpty, r.name.caseInsensitiveCompare(a.location) != .orderedSame { a.syncGrid() }
+            let isBrandNewRoom = roomDrawnBeforeReply != nil && a.room?.id == roomDrawnBeforeReply
+            let splitAct = Self.speechAndNarration(input)
+            let inRoomMoveCue = #"(?i)\b(walk|walks|walked|go|goes|went|step|steps|stepped|move|moves|moved|head|heads|headed|cross|crosses|crossed|come|comes|came|wander|wanders|stroll|strolls|join|joins|joined|approach|approaches|sit|sits|sitting|sat|seat|seats|seated|stand|stands|standing|stood|rise|rises|rising|rose|get up|gets up|getting up|got up|settle|settles|settled|perch|pull up|pulls up|slide|slides|scoot|scoots|take a|takes a|table|booth|chair|stool|bench|sofa|couch|armchair|window|corner|counter|bar|door|over to|up to|across to)\b"#
+            let speechMoveCue = !splitAct.speech.contains("?") && splitAct.speech.range(
+                of: #"(?i)\b(let's sit|let's take a|let's grab a|come sit|sit by the|sit at the|take that table|take a seat|over by the window|in that corner)\b"#,
+                options: .regularExpression
+            ) != nil
+            let shouldCheckInRoom = !isBrandNewRoom && a.room?.player != nil && (
+                !(read?.spot ?? "").isEmpty
+                || splitAct.narration.range(of: inRoomMoveCue, options: .regularExpression) != nil
+                || speechMoveCue
+            )
+            var arrangedLog = ""
+            var moves = false
+            var arrangedByAI = false
+            var arrangedCompanions: Set<String> = []
+            if shouldCheckInRoom {
+                stage = "Arranging the room"
+                lapFrom = Date()
+                if let arr = await planRoomArrangement(a, input: input, read: read, lastReply: lastGMBefore) {
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    let applied = Self.applyRoomArrangement(&a, arr, targetName: read?.to ?? "")
+                    arrangedByAI = true
+                    if applied.changed {
+                        moves = applied.relocated
+                        walkedThisTurn = applied.relocated || applied.postureChanged
+                        placedByPlan = true
+                        arrangedLog = applied.log
+                        arrangedCompanions = applied.movedCompanions
+                        for cname in applied.movedCompanions { plannedThisTurn[cname] = true }
+                        adventure?.room = a.room
+                        adventure?.spot = a.spot
+                        adventure?.whereabouts = a.whereabouts
+                        if !applied.log.isEmpty { step("Arrange → " + applied.log) }
+                    }
+                }
+                lap("arrange")
+            }
+
             // Every card item, marked yes or no for this moment; only the yeses reach the storyteller.
             stage = "What matters right now?"
             lapFrom = Date()
             let items: [Fovea.Item] = Fovea.items(a, input: input, asking: playerAsks)
-            // Talking to one person, staying where you are: no pass over the cards at all. The reply
-            // gets only the two of you, the date, the city and the weather, and more room to answer.
-            // A "spot" the look hears only counts as a move when it is somewhere else on the map
-            // ("at the bar" while already on a stool at the bar is not a move).
-            var spotSaid = read?.spot ?? ""
-            // "beside her at the workbench": her is the person you're turning to.
-            if let to = read?.to, !to.isEmpty, spotSaid.range(of: #"(?i)\b(her|him|them)\b"#, options: .regularExpression) != nil {
-                spotSaid = spotSaid.replacingOccurrences(of: #"(?i)\b(her|him|them)\b"#, with: Cards.first(to), options: .regularExpression)
-            }
-            // The look often misses a walk across the room ("I walk over to the bartender" read as
-            // sitting at the bar). When it heard none, the person the player turns to is out of
-            // reach and the words move, the model is asked that one thing plainly.
-            var walkConfirmed = false
-            // "I walk over and sit down next to the young apprentice": a walk to someone here, said in
-            // so many words, needs no question. (Nov 26: "Did you walk somewhere just now?" said
-            // "stays" to exactly that, and left you on the barber's chair.)
-            if !arrivedNow, (read?.newPlace ?? "").isEmpty, let to = read?.to, !to.isEmpty,
-               let r = a.room, let me = r.player, let them = r.named(to), them.isPerson, RoomGrid.distance(me, them) > 1.6,
-               let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(to) == .orderedSame }), Cards.mentions(c, in: input),
-               input.range(of: #"(?i)\b(i|we)\s+(\w+ly\s+)?(walk|go|head|move|step|cross|wander|stroll|come|get up and (walk|go)|make my way)\b[^.?!"]{0,40}?\b(next to|beside|over to|up to|across to|toward|towards|to)\b"#, options: .regularExpression) != nil {
-                if spotSaid.isEmpty { spotSaid = "beside " + Cards.first(to) }
-                walkConfirmed = true
-                walkedThisTurn = true
-            }
-            let movingWords = #"(?i)\b(walk|walks|go|goes|step|steps|move|moves|head|heads|cross|crosses|come|comes|wander|wanders|join|joins|approach|approaches|stroll|strolls)\b"#
-            let actionText = Self.speechAndNarration(input).narration
-            if spotSaid.isEmpty, !arrivedNow, (read?.newPlace ?? "").isEmpty, let to = read?.to, !to.isEmpty,
-               let r = a.room, let me = r.player, let them = r.named(to), them.isPerson, RoomGrid.distance(me, them) > 1.6,
-               actionText.range(of: movingWords, options: .regularExpression) != nil {
-                let role = a.cast.first { $0.name.caseInsensitiveCompare(to) == .orderedSame }?.role ?? ""
-                let who = to + (role.isEmpty ? "" : " (" + role + ")")
-                let goes = "walks over to them"
-                let stays = "stays where they are"
-                let q = "THE PLAYER SAID: " + clip(input, 300) + "\nQUESTION: Does the player walk over to " + who + ", or stay where they are and talk from there?\nCHOICES: " + goes + "; " + stays
-                    + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                let q0 = Date()
-                let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 48, temperature: 0.1, repetitionPenalty: 1.0,
-                                                                                         grammar: JSONGrammar.one("answer", from: [goes, stays])))) ?? ""
-                noteQ("turn", "Did you walk over to them?", raw, since: q0)
-                guard !Task.isCancelled else { adventure = snapshot; return }
-                if ((JSONExtract.object(raw)?["answer"] as? String) ?? "") == goes {
-                    spotSaid = "beside " + Cards.first(to)
-                    walkConfirmed = true
-                    walkedThisTurn = true
-                }
-            }
-            var moves = !spotSaid.isEmpty
-            var whereTo = ""
-            if moves, let r = a.room, let me = r.player, let z = Adventure.zone(from: spotSaid, in: r) {
-                let c = Placer.centroid(Placer.cells(z, in: r, forPeople: true))
-                moves = hypot(c.0 - me.centre.x, c.1 - me.centre.y) > 1.6
-                whereTo = z.text
-            }
             let going = read?.going ?? ""
-            if moves, !walkConfirmed, !arrivedNow, (read?.newPlace ?? "").isEmpty {
-                let spotCue = #"(?i)\b(walk|walks|go|goes|step|steps|move|moves|head|heads|cross|crosses|come|comes|wander|wanders|join|joins|approach|approaches|stroll|strolls|sit|sits|sitting|stand|stands|standing|slide|slides|scoot|scoots|pull up|over to|up to|booth|table|window|corner|door|across|beside|next to)\b"#
-                if input.range(of: spotCue, options: .regularExpression) == nil {
-                    moves = false; spotSaid = ""
-                } else {
-                    let q0 = Date()
-                    let mq = "THE LAST REPLY: " + Fovea.clip(lastGMBefore, 500) + "\nTHE PLAYER SAID: " + input
-                        + "\nQUESTION: Did the player get up or walk somewhere else in the room just now" + (whereTo.isEmpty ? "" : " (to " + whereTo + ")")
-                        + ", in their own words? Asking to join someone or to sit beside them counts as moving (they will be welcome). Asking a question, talking, sitting back or turning to someone is staying.\nCHOICES: moves; stays\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                    let mraw = (try? await llm.complete(system: nil, prompt: mq, options: .init(maxTokens: 24, temperature: 0.1, repetitionPenalty: 1.0,
-                                                                                             grammar: JSONGrammar.one("answer", from: ["moves", "stays"])))) ?? ""
-                    noteQ("turn", "Did you walk somewhere just now?", mraw, since: q0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
-                    let mm: [String: Any] = JSONExtract.object(mraw) ?? Self.salvageJSON(mraw)
-                    if ((mm["answer"] as? String) ?? "").lowercased() == "stays" { moves = false; spotSaid = "" }
-                }
-            }
             let talk = !arrivedNow && !(read?.to ?? "").isEmpty && (going.isEmpty || going == "staying")
                 && (read?.newPlace ?? "").isEmpty && !moves
             talkThisTurn = talk
@@ -3201,14 +3255,13 @@ final class StoryEngine {
             let needSaid = (read?.plan["needs"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .")).lowercased()
             physicalThisTurn = !talk || !(read?.takes ?? "").isEmpty || !(read?.putsDown ?? "").isEmpty || !(read?.spot ?? "").isEmpty
                 || (read?.plan["gets_up"] ?? "") == "yes" || !["", "empty", "none", "nothing", "n/a", "no"].contains(needSaid)
-            if let r = a.room, !a.location.isEmpty, r.name.caseInsensitiveCompare(a.location) != .orderedSame { a.syncGrid() }
             let preMovePos = a.room?.player.map { Cell(x: $0.x, y: $0.y) }
             let preMoveSpot = a.spot
-            let plan = await planMoment(&a, input: input, walk: spotSaid, to: read?.to ?? "", body: read?.body ?? "", pre: read?.plan ?? [:])
+            let plan = await planMoment(&a, input: input, to: read?.to ?? "", pre: read?.plan ?? [:], arrangedByAI: arrangedByAI, arrangedCompanions: arrangedCompanions)
             guard !Task.isCancelled else { adventure = snapshot; return }
             let postMovePos = a.room?.player.map { Cell(x: $0.x, y: $0.y) }
-            if moves || walkedThisTurn || preMovePos != postMovePos || preMoveSpot != a.spot {
-                // Prune pre-move location & nearby-object cards so the storyteller only sees the fresh post-move grid.
+            if preMovePos != postMovePos || preMoveSpot != a.spot {
+                // Prune any stale pre-move location & nearby-object cards if planMoment moved someone.
                 kept.removeAll { $0.text.hasPrefix("Where you are in the room:") || $0.text.hasPrefix("Around you:") }
                 foveaYes = Set(kept.map(\.kind))
                 foveaView = items.map { item in
@@ -3218,7 +3271,8 @@ final class StoryEngine {
             adventure?.room = a.room
             adventure?.spot = a.spot
             adventure?.whereabouts = a.whereabouts
-            if !plan.log.isEmpty { step("Plan → " + plan.log); lastRead += "; plan: " + plan.log }
+            let combinedLog = [arrangedLog, plan.log].filter { !$0.isEmpty }.joined(separator: "; ")
+            if !combinedLog.isEmpty { step("Plan → " + combinedLog); lastRead += "; plan: " + combinedLog }
             lap("plan")
             events.insert(contentsOf: plan.brief, at: 0)
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
@@ -4332,7 +4386,7 @@ final class StoryEngine {
             }
             let q = "THE PLACES: " + (["stays put"] + personZones + [Self.goneOut]).joined(separator: "; ") + "\nTHE FACES: " + faceList.joined(separator: "; ")
                 + "\nTHE PEOPLE:\n" + showsList.joined(separator: "\n")
-                + "\n\nAbout each of THE PEOPLE at the end of the moment, only as the story shows it, one object each, in that order. Output ONLY one JSON object:\n{\"people\":[{\"name\":\"one of THE PEOPLE\",\"doing\":\"what they are doing now, a few words: something that goes on (knitting, polishing glasses, watching the fog). A quick action, theirs before (was) or in the story (setting a glass down, nodding), is over once shown: say what they do next, or nothing in particular. Their eyes decide it: eyes on the book is reading; eyes on you means they have paused (the book can still be in their hands, under holding)\",\"expression\":\"their face, one to three words (smiling warmly, tired, attentive): never their voice, hair or hands\",\"holding\":\"'nothing' if they set it down, handed it over, or released it; otherwise 'same as before' or the exact held object from the list\",\"dressed\":\"yes only if the story shows them putting something on or taking something off; otherwise no\",\"wearing\":\"if dressed is yes, the clothes they wear now (a coat, a hat), never hair, skin or hands; otherwise same\",\"moved\":\"yes only if the story shows them walking somewhere, or someone asked them to come over; otherwise no\",\"where\":\"one of THE PLACES; stays put if they didn't move; " + Self.goneOut + " only if the story shows them walking out of the place the player is in now, without the player\",\"facing\":\"one of THE FACES\",\"feels\":\"how they feel about you, one or two words\"}]}\nThe form:"
+                + "\n\nAbout each of THE PEOPLE at the end of the moment, only as the story shows it, one object each, in that order. Output ONLY one JSON object:\n{\"people\":[{\"name\":\"one of THE PEOPLE\",\"doing\":\"what they are doing now, a few words: something that goes on (knitting, polishing glasses, watching the fog). A quick action, theirs before (was) or in the story (setting a glass down, nodding), is over once shown: say what they do next, or nothing in particular. Their eyes decide it: eyes on the book is reading; eyes on you means they have paused (the book can still be in their hands, under holding)\",\"expression\":\"their face, one to three words (smiling warmly, tired, attentive): never their voice, hair or hands\",\"holding\":\"nothing if they set it down, handed it over, or released it; otherwise same as before or the exact held object\",\"dressed\":\"yes only if the story shows them putting something on or taking something off; otherwise no\",\"wearing\":\"if dressed is yes, the clothes they wear now (a coat, a hat), never hair, skin or hands; otherwise same\",\"moved\":\"yes only if the story shows them walking somewhere, or someone asked them to come over; otherwise no\",\"where\":\"one of THE PLACES; stays put if they didn't move; " + Self.goneOut + " only if the story shows them walking out of the place the player is in now, without the player\",\"facing\":\"one of THE FACES\",\"feels\":\"how they feel about you, one or two words\"}]}\nThe form:"
             let realHolds: [String] = Array(Set((gridNow?.objects.filter { Rules.rule($0.icon).small }.map { Fovea.bare($0.name) } ?? []) + (gridNow?.people.flatMap(\.holding) ?? []))).sorted()
             let dm = await ask("Everyone now?", q, JSONGrammar.peopleNow(names: batch.map(\.name), zones: personZones + [Self.goneOut], faces: faceList, holds: realHolds), 60 + 75 * batch.count)
             guard let dm else { return }
@@ -4344,7 +4398,7 @@ final class StoryEngine {
                 func field(_ k: String) -> String {
                     // A note in brackets ("(implied from the bartender)") is the model thinking aloud, not an answer.
                     let raw = ((e[k] as? String) ?? "").replacingOccurrences(of: #"\s*\([^)]*\)?"#, with: "", options: .regularExpression)
-                    let v = raw.trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                    let v = raw.trimmingCharacters(in: CharacterSet(charactersIn: " .\n'\""))
                     return v.count > 2 && !Self.echoesPrompt(v) && !["nothing", "none", "n/a", "same"].contains(v.lowercased()) ? v : ""
                 }
                 if facingNow.prefix(2).contains(where: { $0.id == c.id }) {
@@ -4406,18 +4460,19 @@ final class StoryEngine {
                     guard var r = now.room, let t = r.named(c.name), t.isPerson else { return }
                     var p = t
                     if !face.isEmpty, face != p.expression { p.expression = clip(face, 60); filed.append(c.name + " expression: " + face) }
-                    // What someone holds is a real thing from the room (something small on the map,
-                    // or already in someone's hands), found by name; anything else ("a calloused
-                    // finger tapping a ledger") leaves their hands as they were.
+                    // What someone holds is a real thing from the room or a holdable prop explicitly shown in this moment.
                     if !stickyHands {
-                        let rawHolds = ((e["holding"] as? String) ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
-                        let released = rawHolds.range(of: #"\b(slipped back|set down|put down|placed on|left on|back on|dropped|no longer)\b"#, options: .regularExpression) != nil
-                        if ["nothing", "none", "empty", "empty hands"].contains(rawHolds) || released {
+                        let rawHolds = ((e["holding"] as? String) ?? "")
+                        if Self.releasedHolding(rawHolds) {
                             p.holding = []
-                        } else if !holds.isEmpty, rawHolds != "same as before" {
+                        } else if !holds.isEmpty, holds.lowercased() != "same as before" {
                             let real: [String] = r.objects.filter { Rules.rule($0.icon).small }.map { Fovea.bare($0.name) } + r.people.flatMap(\.holding)
+                            let replyAndInput = Continuity.wordSet(reply + " " + playerSaid)
                             if let match = real.first(where: { Self.similar($0, holds) || Continuity.grounded(holds, in: Continuity.wordSet($0), share: 0.7) }), Self.holdable(match) {
                                 p.holding = [match]
+                            } else if Self.holdable(holds), holds.split(separator: " ").count <= 4,
+                                      Continuity.grounded(holds, in: replyAndInput, share: 0.6) {
+                                p.holding = [holds]
                             } else {
                                 refused.append(c.name + " holding " + holds + " (no such thing in the room)")
                             }
@@ -5034,189 +5089,202 @@ final class StoryEngine {
         library.save(now)
     }
 
-    /// Before the reply, on the map: you walk over when you said you did, and the person you face
-    /// gets a plan of their own (stay or get up, where to, what is in reach), checked against the grid.
-    /// Returns the lines the storyteller keeps to, and a line for the export.
-    private func planMoment(_ a: inout Adventure, input: String, walk: String, to: String, body: String = "", pre: [String: String] = [:]) async -> (brief: [String], log: String) {
+    /// One unified AI placement question for in-room movement, seating, posture, and moving/sitting
+    /// together with a companion. Replaces fragmented walk/stand/sit/stool heuristics.
+    private func planRoomArrangement(_ a: Adventure, input: String, read: PlayerRead?, lastReply: String) async -> RoomArrangement? {
+        guard let r = a.room, r.player != nil else { return nil }
+        let places = ["stays put"] + Zone.placementMenu(r, includePeople: true, includeBareWalls: false)
+        var faces: [String] = ["stays", "the door"]
+        if !r.windows.isEmpty { faces.append("the window") }
+        faces += r.people.filter { $0.kind == .person }.map(\.name)
+        faces += Array(r.objects.filter { $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" }.map(\.name).prefix(6))
+        let engaged = Fovea.facing(a).compactMap { w -> String? in
+            guard let t = r.named(w.name), t.isPerson else { return nil }
+            let state = t.on != nil ? "sitting" : "standing"
+            return t.name + " (" + state + ")"
+        }
+        let withLine = engaged.isEmpty ? "(nobody currently paired with you)" : engaged.joined(separator: "; ")
+        var prompt = "You direct the physical arrangement of people inside one room of an audio story.\n"
+        prompt += "THE ROOM: " + r.name + " (" + r.type + ", \(r.width) × \(r.depth) m)\n"
+        prompt += RoomBuilder.layoutSummary(r) + "\n"
+        prompt += "WITH YOU RIGHT NOW: " + withLine + "\n"
+        if !lastReply.isEmpty { prompt += "JUST BEFORE THIS: " + clip(lastReply, 240) + "\n" }
+        prompt += "THE PLAYER JUST SAID: " + clip(input, 300) + "\n"
+        if let sp = read?.spot, !sp.isEmpty { prompt += "HINT FROM PLAYER'S WORDS: " + clip(sp, 80) + "\n" }
+        prompt += "PLACES (pick an exact string from this list): " + places.joined(separator: "; ") + "\n"
+        prompt += "FACES (pick an exact string from this list): " + faces.joined(separator: "; ") + "\n\n"
+        prompt += "QUESTION: From THE PLAYER JUST SAID, decide where the player moves or sits right now:\n"
+        prompt += "- If the player moves to a table, corner, window, counter, seat, or person, set moves=\"yes\" and pick the best matching spot from PLACES. When sitting down for two (e.g. a cozy corner or window seat), prefer an empty table with free seats.\n"
+        prompt += "- posture: \"sitting\" if they sit down / take a seat / settle into a booth or table; \"standing\" if they stand up / get up / walk standing; \"stays\" if their sitting/standing state does not change.\n"
+        prompt += "- companion_comes: \"yes\" if the player says \"we\", \"us\", \"let's\", or takes their companion in WITH YOU RIGHT NOW along to sit or walk together; otherwise \"no\" (e.g. walking alone over to someone else).\n"
+        prompt += "- companion_posture: \"sitting\", \"standing\", or \"stays\" for the companion if companion_comes is \"yes\" (usually matches posture).\n"
+        prompt += "- If the player is only talking, gesturing, leaning back, sliding an object, or asking a question without relocating or changing posture, set moves=\"no\", where=\"stays put\", posture=\"stays\", companion_comes=\"no\", companion_posture=\"stays\".\n"
+        prompt += "Output ONLY one JSON object:\n{\"moves\":\"yes or no\",\"where\":\"exact string from PLACES\",\"posture\":\"sitting, standing, or stays\",\"companion_comes\":\"yes or no\",\"companion_posture\":\"sitting, standing, or stays\",\"facing\":\"exact string from FACES\"}\nThe form:"
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: prompt,
+            options: .init(maxTokens: 110, temperature: 0.15, repetitionPenalty: 1.05,
+                           grammar: JSONGrammar.roomArrangement(zones: Array(places.dropFirst()), faces: Array(faces.dropFirst())))
+        )) ?? ""
+        noteQ("plan", "Where do you move or sit?", raw, since: q0)
+        return Self.parseRoomArrangement(raw)
+    }
+
+    /// Executes an AI `RoomArrangement` on the room grid using hard geometry invariants:
+    /// table-aware seating, shared booths/sofas, couple seating on two chairs at the same table,
+    /// and clean standing without auto-sitting.
+    static func applyRoomArrangement(
+        _ a: inout Adventure,
+        _ arr: RoomArrangement,
+        targetName: String
+    ) -> (changed: Bool, relocated: Bool, postureChanged: Bool, log: String, movedCompanions: Set<String>) {
+        guard var r = a.room, let me0 = r.player else { return (false, false, false, "", []) }
+        let beforeCell = Cell(x: me0.x, y: me0.y)
+        let beforeSeat = me0.on
+        let dining = RoomBuilder.diningTypes.contains(r.type)
+        let targetZone = Placer.resolveZone(arr.whereText, in: r)
+        var logs: [String] = []
+        var movedCompanions = Set<String>()
+
+        // Walking over to a specific NPC in the room updates who you are engaged with (unless bringing a companion along).
+        if !arr.companionComes, case .beside(let n)? = targetZone, let destPerson = r.named(n), destPerson.isPerson,
+           let k = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(destPerson.name) == .orderedSame }) {
+            for i in a.whereabouts.indices where a.whereabouts[i].here != false { a.whereabouts[i].engaged = (i == k) }
+        }
+
+        // Capture engaged companions before updating player position.
+        let engagedCompanions: [Thing] = {
+            let faced = Fovea.facing(a).compactMap { w in r.named(w.name) }.filter(\.isPerson)
+            if !faced.isEmpty { return faced }
+            if !targetName.isEmpty, let t = r.named(targetName), t.isPerson { return [t] }
+            return []
+        }()
+
+        var playerTable: Thing? = nil
+        var playerSeat: Thing? = nil
+        switch arr.posture {
+        case .sitting:
+            let sitZone: Zone
+            if let z = targetZone {
+                sitZone = z
+            } else if let tb = Placer.nearestTable(r, to: me0) {
+                sitZone = .at(tb.name)
+            } else if !arr.companionComes, let first = engagedCompanions.first {
+                sitZone = .beside(first.name)
+            } else {
+                sitZone = .beside(me0.name)
+            }
+            let res = Placer.seatPerson(&r, me0.id, at: sitZone, preferTable: dining)
+            playerSeat = res.seat
+            playerTable = res.table
+            if let tb = res.table {
+                let spotStr = "sitting at " + Fovea.bare(tb.name)
+                r.log.append("move: you → " + spotStr)
+                a.spot = spotStr
+                logs.append("you sit at " + Fovea.bare(tb.name))
+            } else if let st = res.seat {
+                let spotStr = "on " + Fovea.bare(st.name)
+                r.log.append("move: you → " + spotStr)
+                a.spot = spotStr
+                logs.append("you sit " + spotStr)
+            }
+        case .standing:
+            if let z = targetZone {
+                let note = Placer.placePerson(&r, me0, zone: z, allowSit: false)
+                r.log.append("move: you → " + z.text + (note.isEmpty ? "" : " (" + note + ")"))
+                a.spot = "standing " + z.text
+                logs.append("you stand and go " + z.text)
+            } else if let sid = me0.on, let seat = r.thing(sid) {
+                let note = Placer.placePerson(&r, me0, zone: .beside(seat.name), allowSit: false)
+                r.log.append("move: you stand up beside " + Fovea.bare(seat.name) + (note.isEmpty ? "" : " (" + note + ")"))
+                a.spot = "standing by " + Fovea.bare(seat.name)
+                logs.append("you stand up")
+            }
+        case .stays:
+            if arr.moves, let z = targetZone {
+                if me0.on != nil {
+                    // Already seated and sliding/relocating to another seat or table.
+                    let res = Placer.seatPerson(&r, me0.id, at: z, preferTable: dining)
+                    playerSeat = res.seat
+                    playerTable = res.table
+                    let spotStr = res.table.map { "at " + Fovea.bare($0.name) } ?? res.seat.map { "on " + Fovea.bare($0.name) } ?? z.text
+                    r.log.append("move: you → " + spotStr)
+                    a.spot = spotStr
+                    logs.append("you move " + spotStr)
+                } else {
+                    let note = Placer.placePerson(&r, me0, zone: z, allowSit: false)
+                    r.log.append("move: you → " + z.text + (note.isEmpty ? "" : " (" + note + ")"))
+                    a.spot = z.text
+                    logs.append("you go " + z.text)
+                }
+            }
+        }
+
+        // Move and/or seat companion(s) together with the player when `companion_comes` is yes.
+        if arr.companionComes, let meNow = r.player {
+            let sharedTable = playerTable ?? Placer.nearestTable(r, to: meNow)
+            let compSits = (arr.companionPosture == .sitting) || (arr.companionPosture == .stays && meNow.on != nil)
+            for comp in engagedCompanions {
+                guard let compNow = r.thing(comp.id) else { continue }
+                if compSits {
+                    let compZone: Zone = sharedTable.map { .at($0.name) } ?? .beside(meNow.name)
+                    let res = Placer.seatPerson(&r, compNow.id, at: compZone, near: meNow, preferTable: dining)
+                    let whereDesc = res.table.map { "at " + Fovea.bare($0.name) } ?? res.seat.map { "on " + Fovea.bare($0.name) } ?? "beside you"
+                    r.log.append("move: " + compNow.name + " → sitting " + whereDesc + " with you")
+                    logs.append(compNow.name + " sits " + whereDesc + " with you")
+                    if let wi = a.whereabouts.firstIndex(where: { $0.name.caseInsensitiveCompare(compNow.name) == .orderedSame }) {
+                        a.whereabouts[wi].at = "sitting " + whereDesc
+                    }
+                    movedCompanions.insert(compNow.name)
+                } else if arr.moves || arr.companionPosture == .standing {
+                    let note = Placer.placePerson(&r, compNow, zone: .beside(meNow.name), allowSit: false)
+                    r.log.append("move: " + compNow.name + " → beside you" + (note.isEmpty ? "" : " (" + note + ")"))
+                    logs.append(compNow.name + " comes beside you")
+                    if let wi = a.whereabouts.firstIndex(where: { $0.name.caseInsensitiveCompare(compNow.name) == .orderedSame }) {
+                        a.whereabouts[wi].at = "beside you"
+                    }
+                    movedCompanions.insert(compNow.name)
+                }
+                Placer.turn(&r, compNow.id, toward: "you")
+            }
+        }
+
+        // Facing: honour explicit facing, else face companion / target cleanly.
+        if let meAfter = r.player {
+            if !arr.facing.isEmpty {
+                Placer.turn(&r, meAfter.id, toward: arr.facing)
+            } else if let comp = engagedCompanions.first {
+                Placer.turn(&r, meAfter.id, toward: comp.name)
+            } else if !targetName.isEmpty {
+                Placer.turn(&r, meAfter.id, toward: targetName)
+            }
+        }
+        let afterMe = r.player
+        let relocated = afterMe.map { Cell(x: $0.x, y: $0.y) != beforeCell } ?? false
+        let postureChanged = afterMe.map { (beforeSeat == nil) != ($0.on == nil) } ?? false
+        let changed = relocated || postureChanged || !movedCompanions.isEmpty || playerSeat != nil
+        a.room = r
+        return (changed, relocated, postureChanged, logs.joined(separator: "; "), movedCompanions)
+    }
+
+    /// Before the reply, on the map: rotates you toward whoever you engage (if not already handled by
+    /// `planRoomArrangement`), and plans the facing person's reaction (stay or get up, where to,
+    /// what is in reach), checked against the grid.
+    private func planMoment(_ a: inout Adventure, input: String, to: String, pre: [String: String] = [:], arrangedByAI: Bool = false, arrangedCompanions: Set<String> = []) async -> (brief: [String], log: String) {
         guard var r = a.room, let me0 = r.player else { return ([], "") }
         var log: [String] = []
-        // 1. You walk over: the look heard a move toward someone who is more than an arm's length away.
-        var faced = Fovea.facing(a)
-        // The walk itself names who you go to ("next to the apprentice") while the talk stayed with
-        // someone else: you walk over to them, and it is them you are with now. (Nov 21: "I walk
-        // over to the apprentice" kept the barber and left you 4 m from the apprentice.)
-        if !walk.isEmpty, !to.isEmpty, !faced.contains(where: { $0.name.caseInsensitiveCompare(to) == .orderedSame }),
-           let k = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(to) == .orderedSame }),
-           let c = Cards.card(for: a.whereabouts[k], in: a), Cards.mentions(c, in: walk), r.named(to)?.isPerson == true {
-            for i in a.whereabouts.indices where a.whereabouts[i].here != false { a.whereabouts[i].engaged = i == k }
-            faced = Fovea.facing(a)
-            log.append("you go to " + to)
-        }
+        let faced = Fovea.facing(a)
         let target = faced.first { $0.name.caseInsensitiveCompare(to) == .orderedSame } ?? faced.first
-        // Already there ("at the bar" while on a stool at the bar): no walk, and you stay seated.
-        func already(_ z: Zone) -> Bool {
-            let c = Placer.centroid(Placer.cells(z, in: r, forPeople: true))
-            return hypot(c.0 - me0.centre.x, c.1 - me0.centre.y) <= 1.6
-        }
-        // "I walk over to the night waitress" read as "near Sal and Marlene": the zone fell on Sal,
-        // whom you already stood by, so you never moved. The one your own words walk to wins.
-        // (Nov 27: left 2 squares from the waitress.)
-        var walkZone: Zone? = walk.isEmpty ? nil : Adventure.zone(from: walk, in: r)
-        if case .beside(let n)? = walkZone, let w = target, n.caseInsensitiveCompare(w.name) != .orderedSame,
-           let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(w.name) == .orderedSame }), Cards.mentions(c, in: input),
-           !(a.cast.first(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }).map({ Cards.mentions($0, in: input) }) ?? false),
-           r.named(w.name)?.isPerson == true {
-            walkZone = .beside(w.name)
-        }
-        if let z = walkZone, already(z) {
-            log.append("you are already " + z.text)
-        } else if case .beside(let n)? = walkZone, let w = target, n.caseInsensitiveCompare(w.name) == .orderedSame, let t = r.named(w.name), t.isPerson {
-            let note = Placer.placePerson(&r, me0, zone: .beside(w.name))
-            Placer.turn(&r, me0.id, toward: w.name)
-            r.log.append("move: you → beside " + w.name + (note.isEmpty ? "" : " (" + note + ")"))
-            a.spot = "beside " + w.name
-            log.append("you walk over beside " + w.name)
-        } else if let z = walkZone, !walk.lowercased().contains(Cards.first(target?.name ?? "\u{0}").lowercased()) {
-            // "I sit on the warm stool": you go to the thing you named, and face whoever you turned to.
-            var note = Placer.placePerson(&r, me0, zone: z)
-            var went = z.text
-            // "at the cook station" with no room there on the map: you were walking over to the
-            // person you turned to, so you end up beside them, not stranded across the room.
-            if note.hasPrefix("no room"), let w = target, let t = r.named(w.name), t.isPerson,
-               let meNow = r.player, RoomGrid.distance(meNow, t) > 1.6 {
-                note = Placer.placePerson(&r, meNow, zone: .beside(w.name))
-                went = "beside " + w.name
-            }
-            if let w = target { Placer.turn(&r, me0.id, toward: w.name) }
-            r.log.append("move: you → " + went + (note.isEmpty ? "" : " (" + note + ")"))
-            a.spot = went
-            log.append("you go " + z.text)
-        } else if !walk.isEmpty, let w = target, let t = r.named(w.name), t.isPerson, RoomGrid.distance(me0, t) > 1.6 {
-            let note = Placer.placePerson(&r, me0, zone: .beside(w.name))
-            Placer.turn(&r, me0.id, toward: w.name)
-            r.log.append("move: you → beside " + w.name + (note.isEmpty ? "" : " (" + note + ")"))
-            a.spot = "beside " + w.name
-            log.append("you walk over beside " + w.name)
-        }
         // Whenever you engage someone in the room you aren't currently facing, rotate to face them
         // on the grid (unless you explicitly say you don't look at them), so they are in front of
         // you instead of stuck "behind you, heard not seen".
-        let alreadyAtSpot = walkZone.map { already($0) } ?? false
-        let actuallyMoved = !walk.isEmpty && !alreadyAtSpot
         let avoidsLooking = input.range(of: #"(?i)\b(without (looking|turning)|don't look|doesn't look|looking away|not looking|eyes away)\b"#, options: .regularExpression) != nil
-        if !actuallyMoved, !avoidsLooking, let w = target, let me = r.player, let t = r.named(w.name), t.isPerson, !RoomGrid.faces(me, t) {
-            Placer.turn(&r, me.id, toward: w.name)
+        if !avoidsLooking, let w = target, let t = r.named(w.name), t.isPerson, !RoomGrid.faces(me0, t) {
+            Placer.turn(&r, me0.id, toward: w.name)
             r.log.append("turn: you → toward " + w.name)
             log.append("you turn to " + w.name)
             placedByPlan = true
-        }
-        if actuallyMoved { placedByPlan = true }
-        // 1a. Getting up: seated, only ask when the player actually moved or their words/body
-        // suggest standing, rising, stretching, or moving off their seat.
-        let standCue = #"(?i)\b(stand|stands|standing|stood|get up|gets up|getting up|got up|rise|rises|rising|rose|stretch|stretches|stretching|step|steps|walk|walks|leave|leaves|head|heads|slide off|climb off|hop off|push back|off the stool|off my stool|off the chair|on my feet)\b"#
-        if (actuallyMoved || (input + " " + body).range(of: standCue, options: .regularExpression) != nil),
-           let meS = r.player, let seatID = meS.on, let seat = r.thing(seatID) {
-            let up = "the player stands up"
-            let stay = "the player stays sitting"
-            let uq = "THE PLAYER JUST SAID: \"" + clip(input, 200) + "\"" + (body.isEmpty ? "" : " (their body: " + clip(body, 60) + ")") + "\nThe player is sitting on the " + Fovea.bare(seat.name)
-                + ". QUESTION: Which is it, from the player's words?\nCHOICES: " + up + "; " + stay + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-            let u0 = Date()
-            let uraw = (try? await llm.complete(system: nil, prompt: uq, options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.one("answer", from: [up, stay])))) ?? ""
-            noteQ("plan", "Do you get up?", uraw, since: u0)
-            if ((JSONExtract.object(uraw)?["answer"] as? String) ?? "") == up {
-                let note = Placer.placePerson(&r, meS, zone: .beside(seat.name))
-                r.log.append("move: you stand up beside " + Fovea.bare(seat.name) + (note.isEmpty ? "" : " (" + note + ")"))
-                a.spot = "standing by " + Fovea.bare(seat.name)
-                log.append("you stand up")
-                placedByPlan = true
-            }
-        }
-        // 1b. Sitting down: only ask when standing and the player's words actually mention sitting
-        // or taking a seat/stool/chair/booth. If their narration explicitly says "sit down" / "take a seat"
-        // (and not "stand up"), honour it directly instead of risking a flaky yes/no override.
-        let sitCue = #"(?i)\b(sit|sits|sitting|sat|seat|stool|chair|booth|bench|settle|perch|pull up|take a|join)\b"#
-        if let meNow = r.player, meNow.on == nil, !log.contains("you stand up"),
-           (input + " " + body + " " + walk).range(of: sitCue, options: .regularExpression) != nil {
-            let actNarration = Self.speechAndNarration(input).narration
-            let explicitSit = actNarration.range(
-                of: #"(?i)\b(sit|sits|sitting|sat)\s+(down|back down|beside|next to|on|in|at)\b|\b(take|takes|have|pull up)\s+a\s+(seat|stool|chair)\b|\bsettle\s+(into|onto|down)\b"#,
-                options: .regularExpression
-            ) != nil && actNarration.range(of: #"(?i)\b(stand|get)\s+up\b"#, options: .regularExpression) == nil
-            let wantsSit: Bool
-            if explicitSit {
-                wantsSit = true
-            } else {
-                // Two pictures, not yes or no: "I walk over and sit down next to the bartender" got a
-                // "no" (the model read "sitting at the bar" as already seated, so not sitting down now).
-                let sits = "the player ends this moment sitting on a seat"
-                let standsThere = "the player ends this moment standing"
-                let sq = "THE PLAYER JUST SAID: \"" + clip(input, 200) + "\"" + (body.isEmpty ? "" : " (their body: " + clip(body, 60) + ")")
-                    + "\nThe player is standing right now. QUESTION: Which is it, from the player's words?\nCHOICES: " + sits + "; " + standsThere
-                    + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                let sitAsked = Date()
-                let sraw = (try? await llm.complete(system: nil, prompt: sq, options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.one("answer", from: [sits, standsThere])))) ?? ""
-                noteQ("plan", "Do you sit down?", sraw, since: sitAsked)
-                wantsSit = ((JSONExtract.object(sraw)?["answer"] as? String) ?? "") == sits
-            }
-            if wantsSit, let me1 = r.player {
-                let anchor: Thing? = target.flatMap { r.named($0.name) }
-                let takenIDs = Set(r.people.filter { $0.id != me1.id }.compactMap(\.on))
-                let occupiedCells = Set(r.people.filter { $0.id != me1.id }.map { Cell(x: $0.x, y: $0.y) })
-                let near = anchor ?? me1
-                func freeCell(on seat: Thing) -> Cell? {
-                    let cells = seat.cells
-                    if cells.count <= 1 && takenIDs.contains(seat.id) { return nil }
-                    let open = cells.filter { !occupiedCells.contains($0) }
-                    return open.min {
-                        hypot(Double($0.x) + 0.5 - near.centre.x, Double($0.y) + 0.5 - near.centre.y)
-                            < hypot(Double($1.x) + 0.5 - near.centre.x, Double($1.y) + 0.5 - near.centre.y)
-                    }
-                }
-                // Sitting down next to someone: only seats beside them (including an open cushion on
-                // a multi-seat booth/sofa/bench they're sitting on); otherwise a stool is brought.
-                let seatPairs: [(seat: Thing, cell: Cell, dist: Double)] = r.objects.compactMap { s in
-                    guard Rules.seats.contains(s.icon), let cell = freeCell(on: s) else { return nil }
-                    let dist = hypot(Double(cell.x) + 0.5 - near.centre.x, Double(cell.y) + 0.5 - near.centre.y)
-                    guard anchor == nil || dist <= 2.2 else { return nil }
-                    return (s, cell, dist)
-                }
-                .sorted { $0.dist < $1.dist }
-                let seats = Array(seatPairs.prefix(4))
-                var opts: [String] = seats.map { pair in
-                    let clean = Fovea.bare(pair.seat.name).replacingOccurrences(of: #"(?i)^(the|a|an) "#, with: "", options: .regularExpression)
-                    if let a0 = anchor, a0.on == pair.seat.id {
-                        return "the " + clean + " right beside " + Cards.first(a0.name)
-                    }
-                    return "the " + clean + String(format: ", %.0f m from ", pair.dist) + (anchor.map { Cards.first($0.name) } ?? "you")
-                }
-                let bring = anchor.map { "bring a stool over beside " + Cards.first($0.name) }
-                if let b = bring { opts.append(b) }
-                if !opts.isEmpty {
-                    let cq = "The player sits down" + (anchor.map { " next to " + $0.name } ?? "") + ". Which seat do they take? The closest free one beside the person is the usual choice.\nCHOICES: " + opts.joined(separator: "; ") + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                    let seatAsked = Date()
-                    let craw = (try? await llm.complete(system: nil, prompt: cq, options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.one("answer", from: opts)))) ?? ""
-                    noteQ("plan", "Which seat do you take?", craw, since: seatAsked)
-                    let said = (JSONExtract.object(craw)?["answer"] as? String) ?? opts[0]
-                    if let i = opts.firstIndex(of: said), i < seats.count {
-                        let pick = seats[i]
-                        // Place on the specific unoccupied cell (so a 2-seat booth puts you beside them, not on top of them).
-                        if let k = r.index(me1.id) { r.things[k].x = pick.cell.x; r.things[k].y = pick.cell.y; r.things[k].on = pick.seat.id }
-                        let sharing = anchor.map { $0.on == pick.seat.id ? " beside " + $0.name : "" } ?? ""
-                        r.log.append("move: you → on " + Fovea.bare(pick.seat.name) + sharing)
-                        a.spot = "on " + Fovea.bare(pick.seat.name) + sharing
-                    } else if let p = anchor {
-                        let stool = Thing(kind: .object, name: "stool", icon: "stool")
-                        if Placer.place(&r, stool, zone: .beside(p.name)).placed, let placed = r.objects.last(where: { $0.icon == "stool" }) {
-                            if let i = r.index(me1.id) { r.things[i].x = placed.x; r.things[i].y = placed.y; r.things[i].on = placed.id }
-                            r.log.append("move: you bring a stool over beside " + p.name + " and sit")
-                            a.spot = "on a stool beside " + p.name
-                        }
-                    }
-                    if let w = target { Placer.turn(&r, me1.id, toward: w.name) }
-                    log.append("you sit: " + a.spot)
-                    placedByPlan = true
-                }
-            }
         }
         a.room = r
         // 2. The person you face: what they do, given where everyone is.
@@ -5227,7 +5295,7 @@ final class StoryEngine {
         let near: [Thing] = r.objects.filter { $0.icon != "rug" && RoomGrid.distance($0, p) < 2.2 }
             .sorted { RoomGrid.distance($0, p) < RoomGrid.distance($1, p) }
         let reach: [String] = Array(Array(Set(p.holding + near.map { Fovea.bare($0.name) })).sorted().prefix(8))
-        let places: [String] = Zone.menu(r, people: true)
+        let places: [String] = Zone.placementMenu(r, includePeople: true)
         // A short chain of questions, the way a person thinks before acting: what am I doing, what
         // did they just do, do I want to engage, do I need to move, do I need something, is it here.
         var ctx = "You think through one moment of an interactive story as " + who + ", before it is written, so it fits the room.\n"
@@ -5275,16 +5343,16 @@ final class StoryEngine {
         let engage = !avoids
         chain.append(engage ? "engages" : "would rather not engage")
         var moved: Zone? = nil
-        // Never scatter a companion who just walked into a new scene with you (LOOK's gets_up was
-        // about getting up to leave the previous room, not abandoning you across the new street!).
-        let getsUp = !arrivedThisTurn && !arrivedTogetherThisTurn && pv("gets_up").lowercased().hasPrefix("y")
+        // Never scatter a companion who just walked/sat with you or arrived with you.
+        let alreadyArrangedCompanion = arrangedByAI && arrangedCompanions.contains(who)
+        let getsUp = !arrivedThisTurn && !arrivedTogetherThisTurn && !alreadyArrangedCompanion && pv("gets_up").lowercased().hasPrefix("y")
         if getsUp {
             let m = await ask("Where does " + first + " go?", "Where does " + who + " go?\nPLACES: " + places.joined(separator: "; ") + "\nOutput ONLY one JSON object:\n{\"where\":\"one of PLACES\"}\nThe form:", JSONGrammar.one("where", from: places), 30)
             let said = (m["where"] as? String) ?? ""
             // The code checks the move against the map: a real place with room for them.
-            if let z = Zone.parse(said), places.contains(said) {
+            if let z = Placer.resolveZone(said, in: r) {
                 var test = r
-                let note = Placer.placePerson(&test, p, zone: z)
+                let note = Placer.placePerson(&test, p, zone: z, allowSit: false)
                 if note.isEmpty, let after = test.named(who), RoomGrid.distance(after, p) >= 1 {
                     r = test
                     if let i = r.index(p.id) { r.things[i].pastMoves = [z.text] + Array(p.pastMoves.prefix(7)) }
@@ -5517,12 +5585,25 @@ final class StoryEngine {
             var p = Thing(kind: .person, name: name)
             p.doing = person.doing
             if !person.holding.isEmpty { p.holding = [person.holding] }
+            let dining = RoomBuilder.diningTypes.contains(r.type)
             let counter = person.staff ? r.objects.first(where: { Rules.staffed.contains($0.icon) }) : nil
-            let openTable = !person.staff ? r.objects.first(where: { $0.icon == "table" }) : nil
-            let zone: Zone = counter.map { .behind($0.name) } ?? openTable.map { .beside($0.name) } ?? .farCorner
-            let note = Placer.placePerson(&r, p, zone: zone)
+            let hintZone = person.whereHint.isEmpty ? nil : Placer.resolveZone(person.whereHint, in: r)
+            let freeTable: Thing? = !person.staff ? (
+                r.objects.first(where: { tb in
+                    tb.on == nil && tb.icon == "table"
+                        && !r.people.contains(where: { RoomGrid.distance($0, tb) <= 1.8 })
+                }) ?? r.objects.first(where: { $0.on == nil && $0.icon == "table" })
+            ) : nil
+            let zone: Zone = counter.map { .behind($0.name) } ?? hintZone ?? freeTable.map { .at($0.name) } ?? .farCorner
+            let note = Placer.placePerson(&r, p, zone: zone, allowSit: false)
+            if person.sitting && !person.staff {
+                let res = Placer.seatPerson(&r, p.id, at: zone, preferTable: dining)
+                let whereDesc = res.table.map { "at " + Fovea.bare($0.name) } ?? zone.text
+                r.log.append("enter: " + name + " sitting " + whereDesc + " (redraw)")
+            } else {
+                r.log.append("enter: " + name + " " + zone.text + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
+            }
             Placer.turn(&r, p.id, toward: "you")
-            r.log.append("enter: " + name + " " + zone.text + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
         }
         return name
     }
@@ -7521,13 +7602,15 @@ extension StoryEngine {
         ("head to a wall", "end", nil),
     ]
 
-    /// After a new scene (or the opening) is narrated from its initial map shell, runs a focused
-    /// 4-step AI scene redraw over the FULL reply, updating the map live as each answer lands:
-    /// 1. Scene summary, interior ambience, and new physical landmarks/furniture/props inside the new place.
-    /// 2. (On new scenes) Local staff and background patrons/diners present in the new place.
-    /// 3. (On new scenes) Onward doors, shopfronts, or exits revealed inside the new place.
-    /// 4. (On new scenes) Positions, posture, facing, and current activity for you, arriving companions,
-    ///    and every newly cast local person.
+    /// After a new scene (or the opening) is narrated from its initial map shell, runs focused
+    /// AI scene-redraw & placement questions over the FULL reply, updating the map live as each lands:
+    /// 1a. (New scenes) Place summary and interior ambience (kept separate so furniture is never truncated).
+    /// 1b. Concrete new physical landmarks, furniture, fixtures, or props inside the new place (+ placement).
+    /// 2.  (New scenes) Local staff and background patrons/diners, with initial location & posture clues.
+    /// 3.  (New scenes) Onward doors, shopfronts, or exits revealed inside the new place.
+    /// 4a. (New scenes) Where you and your arriving companion(s) end up (table/area, sitting/standing, facing).
+    /// 4b. (New scenes) Where each local staff member and patron is arranged around the room.
+    /// 4c. (New scenes) Fast AI layout check catching any mismatch between the arrival scene and the map.
     /// Returns true when Q4 settled the full new scene (so `rebuild()` skips contradictory duplicates).
     private func redrawNewScene(story: String, from: String, together: Bool, isOpening: Bool) async -> Bool {
         guard let a0 = adventure, var r = a0.room, r.name.caseInsensitiveCompare(a0.location) == .orderedSame else { return false }
@@ -7578,6 +7661,7 @@ extension StoryEngine {
         // Companions who traveled with the player into this room (before local staff/patrons are cast).
         let arrivedCompanions: [String] = r.people.filter { $0.kind == .person }.map(\.name)
         let arrivedCompanionSet = Set(arrivedCompanions.map { $0.lowercased() })
+        let dining = RoomBuilder.diningTypes.contains(r.type)
 
         let onMap: [String] = r.things.filter { $0.kind == .object }.map(\.name) + r.things.flatMap { $0.holding } + r.things.map(\.wearing).filter { !$0.isEmpty }
         let who: [String] = ["nobody", "you"] + a0.cast.filter { !$0.isPlayer }.map(\.name)
@@ -7589,39 +7673,49 @@ extension StoryEngine {
         base += "\nALREADY ON THE MAP: " + (onMap.isEmpty ? "nothing" : onMap.joined(separator: ", "))
         base += "\n\n" + story + "\n\n"
 
-        // Redraw Q1: Scene description, interior ambience, and concrete new landmarks/furniture/fixtures/props inside the new place.
-        let q1Header = isOpening
+        // Redraw Q1a (new scenes only): concise place description and interior ambience on its own so Q1b furniture isn't starved of tokens.
+        var placeDesc: String? = nil
+        var insideLine: String? = nil
+        var changedQ1 = false
+        if !isOpening {
+            let q1a = base
+                + "QUESTION: Looking ONLY at " + r.name + " (where the scene ends): write place_desc (1-2 short concrete sentences describing " + r.name + " itself) and inside (one short line on its interior sounds, smells, and light).\n"
+                + "Output ONLY one JSON object:\n{\"place_desc\":\"1-2 concrete sentences describing \(r.name)\",\"inside\":\"one short line on sounds, smells, and light inside \(r.name)\"}\nThe form:"
+            let m1a = await ask("Redraw: what is this place like?", q1a, JSONGrammar.redrawPlaceEssence, 130)
+            guard !Task.isCancelled else { return false }
+            let pdRaw = str(m1a, "place_desc")
+            if pdRaw.count > 16, !Self.echoesPrompt(pdRaw) { placeDesc = pdRaw; changedQ1 = true }
+            let inRaw = str(m1a, "inside")
+            if inRaw.count > 8, !Self.echoesPrompt(inRaw) { insideLine = inRaw; changedQ1 = true }
+            if changedQ1 { publish(r, placeDesc: placeDesc, inside: insideLine) }
+        }
+
+        // Redraw Q1b: Concrete new physical landmarks, furniture, fixtures, or props inside this place.
+        let q1bHeader = isOpening
             ? "QUESTION: List the solid physical landmarks, furniture, fixtures, or props this opening actually described that are NOT already on the map (at most 4, in the story's own words). Skip anything already on the map under another name, and skip non-solid things (sounds, smells, rain, light, cobblestones/sky/walls). Empty list if nothing new.\n"
-            : "QUESTION: Looking ONLY at " + r.name + " (where the scene ends): (a) write place_desc: 1-2 short concrete sentences describing " + r.name + " itself; (b) write inside: one short line on the interior sounds, smells, and light of " + r.name + "; (c) list up to 4 solid physical landmarks, furniture, fixtures, or props inside " + r.name + " that are NOT already on the map (e.g. a glowing hearth, a street lamp, a bench, a counter, a corner table, a chalkboard menu). Skip anything from " + (from.isEmpty ? "the old room" : from) + ", skip anything already on the map under another name, and skip non-solid things (sounds, smells, rain, light, walls/doors/latches). Empty things list if nothing new.\n"
-        let q1Schema = isOpening
-            ? "\nOutput ONLY one JSON object:\n{\"things\":[{\"name\":\"a short name\",\"sort\":\"one sort\",\"kind\":\"one of KINDS\",\"wall\":\"one wall answer\",\"len\":1,\"stools\":0,\"who\":\"one of WHO\"}]}\nThe form:"
-            : "\nOutput ONLY one JSON object:\n{\"place_desc\":\"1-2 concrete sentences describing \(r.name)\",\"inside\":\"one short line on sounds, smells, and light inside \(r.name)\",\"things\":[{\"name\":\"a short name\",\"sort\":\"one sort\",\"kind\":\"one of KINDS\",\"wall\":\"one wall answer\",\"len\":1,\"stools\":0,\"who\":\"one of WHO\"}]}\nThe form:"
-        let q1Parts: [String] = [
+            : "QUESTION: Looking ONLY inside " + r.name + " (where the scene ends), list up to 4 solid physical landmarks, furniture, fixtures, or props described in the scene that are NOT already in ALREADY ON THE MAP (e.g. a glowing hearth, stacked wooden crates, a fireplace, a street lamp, a bench, a piano, a chalkboard menu, menus on the tables). Skip anything already on the map under another name (like service counter or tables already listed), skip anything from " + (from.isEmpty ? "the old room" : from) + ", and skip non-solid things (sounds, smells, rain, light, walls/doors/floors/ceilings). Empty list [] if nothing new.\n"
+        let q1bParts: [String] = [
             base,
-            q1Header,
+            q1bHeader,
             "name: the thing itself, 2-4 plain words.\n",
-            "sort: not solid = smell, smoke, sound, light, rain, feeling; body = part of a person; building = wall, window, door, latch, sky, pavement; furniture = big or fixed in place on the ground/floor (a table, chair, counter, stove, hearth, fireplace, piano, bench, street lamp, lamp post, tree, newsstand, awning); worn = on someone's body (hat, coat, scarf, apron, ring); small = lifted with one hand and set on a surface (glass, cup, tray, book, notebook, bottle, key)\n",
+            "sort: not solid = smell, smoke, sound, light, rain, feeling; body = part of a person; building = wall, window, door, latch, sky, pavement; furniture = big or fixed in place on the ground/floor (a table, chair, counter, stove, hearth, fireplace, piano, bench, crates, street lamp, lamp post, tree, newsstand, awning); worn = on someone's body (hat, coat, scarf, apron, ring); small = lifted with one hand and set on a surface (glass, cup, menu, bottle, tray, book, newspaper, key)\n",
             "kind: furniture only, one of KINDS; small for everything else\n",
             "wall: furniture only, how it meets a wall (free; free, space all round; against a wall; against a wall, space in front; against a wall, walkway behind; head to a wall); free for everything else\n",
             "len: its long side in whole metres. stools: 0. who: for worn things, who wears it, from WHO; nobody for everything else\n",
             "KINDS: " + Rules.kinds.joined(separator: "; ") + "\nWHO: " + who.joined(separator: "; "),
-            q1Schema,
+            "\nOutput ONLY one JSON object:\n{\"things\":[{\"name\":\"a short name\",\"sort\":\"one sort\",\"kind\":\"one of KINDS\",\"wall\":\"one wall answer\",\"len\":1,\"stools\":0,\"who\":\"one of WHO\"}]}\nThe form:",
         ]
-        let q1Grammar = isOpening
-            ? JSONGrammar.roomEntities(sorts: Self.sortLabels.map(\.1), kinds: Rules.kinds, walls: Self.wallLabels.map(\.0), who: who, max: 4)
-            : JSONGrammar.redrawSceneAndEntities(sorts: Self.sortLabels.map(\.1), kinds: Rules.kinds, walls: Self.wallLabels.map(\.0), who: who, max: 4)
-        let m1 = await ask(isOpening ? "Anything the opening added?" : "Redraw: what did this new scene add?", q1Parts.joined(), q1Grammar, isOpening ? 260 : 360)
+        let m1b = await ask(isOpening ? "Anything the opening added?" : "Redraw: what furniture or landmarks appeared?",
+                            q1bParts.joined(),
+                            JSONGrammar.roomEntities(sorts: Self.sortLabels.map(\.1), kinds: Rules.kinds, walls: Self.wallLabels.map(\.0), who: who, max: 4),
+                            260)
         guard !Task.isCancelled else { return false }
-        let placeDescRaw = str(m1, "place_desc")
-        let placeDesc = (!isOpening && placeDescRaw.count > 16 && !Self.echoesPrompt(placeDescRaw)) ? placeDescRaw : nil
-        let insideRaw = str(m1, "inside")
-        let insideLine = (!isOpening && insideRaw.count > 8 && !Self.echoesPrompt(insideRaw)) ? insideRaw : nil
-        let listed: [[String: Any]] = ((m1["things"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        let listed: [[String: Any]] = ((m1b["things"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
         let castNames = Set(a0.cast.map { $0.name.lowercased() })
         var furniture: [Thing] = []
         var smalls: [String] = []
         var seen: [String] = onMap
-        var changedQ1 = (placeDesc != nil || insideLine != nil)
+        var changedEntities = false
         for d in listed.prefix(4) {
             let name = str(d, "name")
             guard name.count >= 3, !Self.echoesPrompt(name), !castNames.contains(name.lowercased()),
@@ -7637,7 +7731,7 @@ extension StoryEngine {
                 if let t, let i = r.index(t.id) {
                     r.things[i].wearing = r.things[i].wearing.isEmpty ? name : r.things[i].wearing + ", " + name
                     r.log.append("edit: " + name + " → on " + owner + " (redraw)")
-                    changedQ1 = true
+                    changedEntities = true
                 }
                 continue
             }
@@ -7659,20 +7753,20 @@ extension StoryEngine {
         if !furniture.isEmpty {
             let menu = Zone.menu(r)
             let lines = furniture.enumerated().map { "\($0.offset + 1) = the " + Zone.short($0.element.name) }
-            let q = base + "QUESTION: Where does each of these new things go in " + r.name + ", as the story has it?\n" + lines.joined(separator: "\n") + "\nPLACES: " + menu.joined(separator: "; ")
+            let q = base + "ROOM LAYOUT NOW:\n" + RoomBuilder.layoutSummary(r) + "\nQUESTION: Where does each of these new things go in " + r.name + ", as the story has it?\n" + lines.joined(separator: "\n") + "\nPLACES: " + menu.joined(separator: "; ")
                 + "\nOutput ONLY one JSON object, one of PLACES for each number:\n{" + furniture.indices.map { "\"\($0 + 1)\":\"one of PLACES\"" }.joined(separator: ",") + "}\nThe form:"
             let pm = await ask("Where do the new things go?", q, JSONGrammar.roomRetry(allowed: furniture.map { _ in menu }), 24 + 16 * furniture.count)
             guard !Task.isCancelled else { return false }
             for (i, t) in furniture.enumerated() {
                 let rawZone = str(pm, String(i + 1))
-                let z = Zone.parse(rawZone) ?? Adventure.zone(from: rawZone, in: r) ?? RoomBuilder.defaultZone(t.icon, in: r)
+                let z = Placer.resolveZone(rawZone, in: r) ?? RoomBuilder.defaultZone(t.icon, in: r)
                 if Placer.place(&r, t, zone: z).placed {
                     r.log.append("place: " + t.name + " → " + z.text + " (redraw)")
                 } else {
                     Placer.fallback(&r, t, near: z)
                     r.log.append("move: " + t.name + " → nearest allowed spot (redraw)")
                 }
-                changedQ1 = true
+                changedEntities = true
             }
         }
         let tops = Array(Set(r.objects.filter { Rules.surfaces.contains($0.icon) && $0.on == nil }.map { Zone.short($0.name) })).sorted()
@@ -7689,38 +7783,41 @@ extension StoryEngine {
                 if said.hasSuffix("'s hands"), Self.holdable(item), let p = r.people.first(where: { Cards.first($0.name) + "'s hands" == said }), let i = r.index(p.id), r.things[i].holding.count < 3 {
                     r.things[i].holding.append(item)
                     r.log.append("edit: " + item + " → in " + p.name + "'s hands (redraw)")
-                    changedQ1 = true
+                    changedEntities = true
                 } else if let top = tops.first(where: { $0 == said }) ?? tops.first,
                           Placer.place(&r, Thing(kind: .object, name: item, icon: "small"), zone: .on(top)).placed {
                     r.log.append("place: " + item + " → on the " + top + " (redraw)")
-                    changedQ1 = true
+                    changedEntities = true
                 }
             }
         }
-        if changedQ1 { publish(r, placeDesc: placeDesc, inside: insideLine) }
+        if changedEntities { publish(r) }
 
         // For the opening scene, furnishRoom already ran the full opening placement questions.
         if isOpening { return false }
 
-        // Redraw Q2: Local staff and background patrons/diners present inside this newly entered scene.
-        let objectsAfterQ1 = r.objects.filter { $0.icon != "rug" }.map(\.name).joined(separator: ", ")
+        // Redraw Q2: Local staff and background patrons/diners present inside this newly entered scene,
+        // capturing each person's location clue (`where_hint`) and sitting/standing posture right from the prose.
         let arrivedLine = arrivedCompanions.isEmpty ? "(nobody — you arrived alone)" : arrivedCompanions.joined(separator: ", ")
         let q2People = base
-            + "MAP OBJECTS IN " + r.name.uppercased() + ": " + (objectsAfterQ1.isEmpty ? "none" : objectsAfterQ1)
+            + "ROOM LAYOUT NOW:\n" + RoomBuilder.layoutSummary(r)
             + "\nARRIVED WITH YOU (already on the map — do NOT list these): " + arrivedLine
             + "\n\nQUESTION: Who ELSE is present inside " + r.name + " right now besides you and ARRIVED WITH YOU? List up to 4 people:\n"
-            + "1. Any specific local staff or people the arrival scene described (e.g. a waiter with a tray, bartender, host, shopkeeper, baker, musician).\n"
-            + "2. If the arrival scene describes a lively or occupied public venue (murmur of voices, diners, clinking silverware, crowd, other tables), ALSO include 1 to 3 concrete individual background patrons fitting the place and era (e.g. 'The patron by the window', 'The gentleman at the counter', 'The woman at the corner table' — give each a distinct 2-4 word label, never generic plurals like 'patrons' or 'crowd').\n"
-            + "Never list the player, anyone in ARRIVED WITH YOU, or anyone left behind in " + (from.isEmpty ? "the previous place" : from) + ". Return an empty list [] if " + r.name + " is empty or private.\n"
-            + "Output ONLY one JSON object:\n{\"people\":[{\"name\":\"proper name if given, else 'The waiter' or 'The patron by the window'\",\"role\":\"2-4 plain words\",\"pronouns\":\"he/him, she/her, or they/them\",\"staff\":\"yes or no\",\"doing\":\"what they are doing right now, a few words\",\"holding\":\"one small item in their hands like 'a tray', or empty\"}]}\nThe form:"
-        let rawPeople = await askRaw("Redraw: who is in this new place?", q2People, JSONGrammar.redrawPeople(max: 4), 260)
+            + "1. Any specific local staff or people the arrival scene described (e.g. a waiter, bartender, host, shopkeeper, baker, musician).\n"
+            + "2. If the arrival scene describes a lively or occupied public venue (diners, other tables, crowd), ALSO include 1 to 3 distinct individual background patrons fitting the scene (e.g. 'The woman with fur-lined gloves', 'The old man with a newspaper' — never generic plurals like 'patrons' or 'crowd').\n"
+            + "For each person, include where_hint (where in the room the scene puts them, e.g. 'behind the service counter', 'moving between tables', 'at a window table', 'in the corner', 'near the entrance') and sitting ('yes' if seated at a table/stool, 'no' if standing or walking).\n"
+            + "Never list the player, anyone in ARRIVED WITH YOU, or anyone left behind in " + (from.isEmpty ? "the previous place" : from) + ". Return [] if " + r.name + " is empty or private.\n"
+            + "Output ONLY one JSON object:\n{\"people\":[{\"name\":\"proper name if given, else 'The waiter' or 'The woman at the window table'\",\"role\":\"2-4 plain words\",\"pronouns\":\"he/him, she/her, or they/them\",\"staff\":\"yes or no\",\"where_hint\":\"where the scene puts them\",\"sitting\":\"yes or no\",\"doing\":\"what they are doing right now, a few words\",\"holding\":\"one small item in their hands like 'a tray', or empty\"}]}\nThe form:"
+        let rawPeople = await askRaw("Redraw: who is in this new place?", q2People, JSONGrammar.redrawPeople(max: 4), 320)
         guard !Task.isCancelled else { return false }
         let existingCastNow = (adventure ?? a0).cast.map(\.name)
         let locals = Self.parseRedrawPeople(rawPeople, playerName: a0.playerName, existingCast: existingCastNow)
+        var localMetaByName: [String: RedrawPerson] = [:]
         if !locals.isEmpty, var aNow = adventure {
             var addedAny = false
             for person in locals {
-                if addScenePerson(&aNow, room: &r, person, storyText: story) != nil {
+                if let addedName = addScenePerson(&aNow, room: &r, person, storyText: story) {
+                    localMetaByName[addedName.lowercased()] = person
                     addedAny = true
                 }
             }
@@ -7731,7 +7828,6 @@ extension StoryEngine {
                 }
                 adventure = aNow
                 library.save(aNow)
-                // Re-read r in case syncGrid adjusted anything cleanly while keeping all new people.
                 if let synced = adventure?.room, synced.id == r.id { r = synced }
             }
         }
@@ -7756,7 +7852,6 @@ extension StoryEngine {
                       !r.doors.contains(where: { $0.leadsTo.caseInsensitiveCompare(to) == .orderedSame || Self.similar($0.leadsTo, to) }) else { continue }
                 let preferred = Wall(rawValue: str(w, "wall").lowercased())
                 let orderedWalls: [Wall] = preferred.map { p in [p] + Wall.allCases.filter { $0 != p } } ?? Wall.allCases
-                // Pick an open wall slot that does not collide with existing doors or windows.
                 var placedSlot: (Wall, Int)? = nil
                 for wall in orderedWalls {
                     let len = r.length(of: wall)
@@ -7780,118 +7875,187 @@ extension StoryEngine {
             if addedWay { publish(r) }
         }
 
-        // Redraw Q4: Where are you, your arriving companion(s), AND all local staff/patrons positioned now?
+        // Helper for placing one person cleanly with hard geometry invariants (standing never auto-sits;
+        // sitting in a dining venue always pairs with a real table).
+        func applyPlacement(personID: UUID, whereText: String, sitting: Bool, besidePlayer: Bool = false, preferTable: Bool = dining, nearAnchor: Thing? = nil, isStaff: Bool = false, tag: String) -> String? {
+            guard let person = r.thing(personID) else { return nil }
+            let whoName = person.kind == .player ? "you" : person.name
+            if besidePlayer, let meNow = r.player, person.kind != .player {
+                if sitting {
+                    let sharedTable = Placer.nearestTable(r, to: meNow)
+                    let z: Zone = sharedTable.map { .at($0.name) } ?? .beside(meNow.name)
+                    let res = Placer.seatPerson(&r, personID, at: z, near: meNow, preferTable: preferTable)
+                    let desc = res.table.map { "sitting at " + Fovea.bare($0.name) } ?? res.seat.map { "on " + Fovea.bare($0.name) } ?? "beside you"
+                    r.log.append("move: " + whoName + " → " + desc + " (" + tag + ")")
+                    return desc
+                } else {
+                    let note = Placer.placePerson(&r, person, zone: .beside(meNow.name), allowSit: false)
+                    r.log.append("move: " + whoName + " → beside you" + (note.isEmpty ? "" : " (" + note + ")") + " (" + tag + ")")
+                    return "beside you"
+                }
+            }
+            let resolved = Placer.resolveZone(whereText, in: r)
+            if sitting && !isStaff {
+                let z = resolved ?? (preferTable ? .centre : .beside(person.name))
+                let res = Placer.seatPerson(&r, personID, at: z, near: nearAnchor, preferTable: preferTable)
+                let desc = res.table.map { "sitting at " + Fovea.bare($0.name) } ?? res.seat.map { "on " + Fovea.bare($0.name) } ?? z.text
+                r.log.append("move: " + whoName + " → " + desc + " (" + tag + ")")
+                return desc
+            } else {
+                var z: Zone? = resolved ?? (isStaff ? r.objects.first(where: { Rules.staffed.contains($0.icon) }).map { Zone.behind($0.name) } : nil)
+                // Staff at a counter who are standing work behind or beside it, never sitting on a customer's chair.
+                if isStaff, case .at(let n)? = z, let obj = r.named(n), Rules.staffed.contains(obj.icon) {
+                    let behindCells = Placer.cells(.behind(obj.name), in: r, forPeople: true)
+                    let freeBehind = Set(Placer.freeCells(r, except: personID)).intersection(behindCells)
+                    if !freeBehind.isEmpty { z = .behind(obj.name) }
+                }
+                if let z {
+                    let note = Placer.placePerson(&r, person, zone: z, allowSit: false)
+                    r.log.append("move: " + whoName + " → " + z.text + (note.isEmpty ? "" : " (" + note + ")") + " (" + tag + ")")
+                    return z.text
+                }
+            }
+            return nil
+        }
+
+        // Redraw Q4a: Where are YOU and your arriving companion(s) positioned at the end of the arrival scene?
         guard let me0 = r.player else { return false }
         let npcList = r.people.filter { $0.kind == .person }
-        let zones = Zone.menu(r, people: true)
+        let companionNPCs = npcList.filter { arrivedCompanionSet.contains($0.name.lowercased()) }
+        let localNPCs = npcList.filter { !arrivedCompanionSet.contains($0.name.lowercased()) }
+        let curatedZones = Zone.placementMenu(r, includePeople: false, includeBareWalls: false)
         var faces: [String] = ["you", "the door"]
         if !r.windows.isEmpty { faces.append("the window") }
         faces += npcList.map(\.name)
-        faces += Array(r.objects.filter { !Rules.rule($0.icon).small && $0.icon != "rug" }.map(\.name).prefix(6))
-        let objectsNow = r.objects.filter { $0.icon != "rug" }.map(\.name).joined(separator: ", ")
-        let doorsNow = r.doors.map { $0.wall.rawValue + " wall (" + $0.leadsTo + ")" }.joined(separator: "; ")
-        let localNames = npcList.map(\.name).filter { !arrivedCompanionSet.contains($0.lowercased()) }
-        let peopleDesc = npcList.isEmpty ? "(nobody else)" : npcList.map(\.name).joined(separator: "; ")
-        let togetherNote = together && !arrivedCompanions.isEmpty
-            ? "\nARRIVED TOGETHER WITH YOU (keep beside_player=\"yes\"): " + arrivedCompanions.joined(separator: ", ")
-            : (arrivedCompanions.isEmpty ? "" : "\nARRIVED WITH YOU: " + arrivedCompanions.joined(separator: ", "))
-        let localsNote = localNames.isEmpty ? "" : "\nLOCALS IN THIS PLACE (staff/patrons — place staff near you or the counter/tables, and seat patrons at distinct tables/stools around the room with beside_player=\"no\"): " + localNames.joined(separator: ", ")
-        let q4 = base
-            + "UPDATED MAP OBJECTS: " + (objectsNow.isEmpty ? "none" : objectsNow)
-            + (doorsNow.isEmpty ? "" : "\nUPDATED EXITS: " + doorsNow)
-            + "\nALL PEOPLE HERE: " + peopleDesc + togetherNote + localsNote
-            + "\nPLACES (pick exact strings from this list): " + (["stays put"] + zones).joined(separator: "; ")
+        faces += Array(r.objects.filter { $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" }.map(\.name).prefix(6))
+
+        let compLine = companionNPCs.isEmpty ? "(you arrived alone)" : companionNPCs.map(\.name).joined(separator: "; ")
+        let togetherNote = together && !companionNPCs.isEmpty
+            ? "\nNOTE: You arrived hand-in-hand / together with " + companionNPCs.map(\.name).joined(separator: ", ") + " — keep beside_player=\"yes\" so they stay right beside you (or at the same table if you sat down)."
+            : ""
+        let q4a = base
+            + "ROOM LAYOUT NOW:\n" + RoomBuilder.layoutSummary(r)
+            + "\nARRIVING COMPANIONS: " + compLine + togetherNote
+            + "\nPLACES (pick exact strings from this list): " + (["stays put"] + curatedZones).joined(separator: "; ")
             + "\nFACES: " + faces.joined(separator: "; ")
-            + "\n\nQUESTION: At the END of this arrival scene inside " + r.name + ", where is the player on the map, are they sitting or standing, and what are they facing? And for EACH person in ALL PEOPLE HERE: are they right beside the player (arriving companion standing/sitting with you -> beside_player \"yes\"; staff or other patrons -> \"no\"), which exact spot from PLACES are they at, are they sitting, what are they facing, and what are they doing right now (a few words)?\n"
-            + "Output ONLY one JSON object:\n{\"player_where\":\"exact string from PLACES\",\"player_sitting\":\"yes or no\",\"player_facing\":\"one of FACES\",\"people\":[{\"name\":\"exact name from ALL PEOPLE HERE\",\"beside_player\":\"yes or no\",\"where\":\"exact string from PLACES\",\"sitting\":\"yes or no\",\"facing\":\"one of FACES\",\"doing\":\"a few words\"}]}\nThe form:"
-        let m4 = await ask("Redraw: where is everyone now?", q4, JSONGrammar.redrawPositions(people: npcList.map(\.name), zones: zones, faces: faces), 90 + 65 * npcList.count)
+            + "\n\nQUESTION: At the END of this arrival scene inside " + r.name + ", where is the player (standing near the entrance/centre, or already seated at a table?), are they sitting or standing, and who/what do they face? And for each person in ARRIVING COMPANIONS: are they right beside the player (beside_player \"yes\" or \"no\"), which spot from PLACES are they at, are they sitting, what do they face, and what are they doing right now?\n"
+            + "Output ONLY one JSON object:\n{\"player_where\":\"exact string from PLACES\",\"player_sitting\":\"yes or no\",\"player_facing\":\"one of FACES\",\"people\":[{\"name\":\"exact companion name\",\"beside_player\":\"yes or no\",\"where\":\"exact string from PLACES\",\"sitting\":\"yes or no\",\"facing\":\"one of FACES\",\"doing\":\"a few words\"}]}\nThe form:"
+        let m4a = await ask("Redraw: where are you and your companion?", q4a, JSONGrammar.redrawPositions(people: companionNPCs.map(\.name), zones: curatedZones, faces: faces), 110 + 65 * companionNPCs.count)
         guard !Task.isCancelled else { return false }
 
         var newSpot: String? = nil
-        let pWhere = str(m4, "player_where")
-        let pSit = JSONExtract.flag(m4["player_sitting"]) ?? str(m4, "player_sitting").lowercased().hasPrefix("y")
-        let pFace = str(m4, "player_facing")
-        if !pWhere.isEmpty, pWhere != "stays put", let z = Zone.parse(pWhere) ?? Adventure.zone(from: pWhere, in: r) {
-            let note = Placer.placePerson(&r, me0, zone: z)
-            r.log.append("move: you → " + z.text + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
-            newSpot = z.text
-        }
-        if pSit, let meNow = r.player, meNow.on == nil {
-            let taken = Set(r.people.compactMap(\.on))
-            if let seat = r.objects
-                .filter({ Rules.seats.contains($0.icon) && !taken.contains($0.id) })
-                .min(by: { RoomGrid.distance($0, meNow) < RoomGrid.distance($1, meNow) }),
-               let idx = r.index(meNow.id) {
-                r.things[idx].x = seat.x; r.things[idx].y = seat.y; r.things[idx].on = seat.id
-                r.log.append("move: you → on " + Fovea.bare(seat.name) + " (redraw)")
-                newSpot = "on " + Fovea.bare(seat.name)
-            }
+        var doingUpdates: [String: String] = [:]
+        let pWhere = str(m4a, "player_where")
+        let pSit = JSONExtract.flag(m4a["player_sitting"]) ?? str(m4a, "player_sitting").lowercased().hasPrefix("y")
+        let pFace = str(m4a, "player_facing")
+        if (!pWhere.isEmpty && pWhere.lowercased() != "stays put") || pSit {
+            newSpot = applyPlacement(personID: me0.id, whereText: pWhere.isEmpty ? "the centre" : pWhere, sitting: pSit, preferTable: dining, tag: "redraw")
         }
         if !pFace.isEmpty, let meNow = r.player {
             Placer.turn(&r, meNow.id, toward: pFace)
         }
 
-        let entries: [[String: Any]] = ((m4["people"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
-        var handledNPCs = Set<UUID>()
-        var doingUpdates: [String: String] = [:]
-        for entry in entries {
-            let rawName = str(entry, "name")
-            let matched = Looks.person(rawName, in: npcList.map(\.name))
-            guard !matched.isEmpty, let npc = r.named(matched), npc.isPerson, !handledNPCs.contains(npc.id) else { continue }
-            handledNPCs.insert(npc.id)
-            let isCompanion = arrivedCompanionSet.contains(npc.name.lowercased())
-            let beside = JSONExtract.flag(entry["beside_player"]) ?? str(entry, "beside_player").lowercased().hasPrefix("y")
+        let compEntries: [[String: Any]] = ((m4a["people"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        var handledCompanions = Set<UUID>()
+        for entry in compEntries {
+            let matched = Looks.person(str(entry, "name"), in: companionNPCs.map(\.name))
+            guard !matched.isEmpty, let npc = r.named(matched), npc.isPerson, !handledCompanions.contains(npc.id) else { continue }
+            handledCompanions.insert(npc.id)
+            let beside = (JSONExtract.flag(entry["beside_player"]) ?? str(entry, "beside_player").lowercased().hasPrefix("y")) || together
             let wStr = str(entry, "where")
-            let sit = JSONExtract.flag(entry["sitting"]) ?? str(entry, "sitting").lowercased().hasPrefix("y")
+            let sit = (JSONExtract.flag(entry["sitting"]) ?? str(entry, "sitting").lowercased().hasPrefix("y")) || (beside && pSit)
             let face = str(entry, "facing")
             let doingRaw = str(entry, "doing")
             if doingRaw.count > 2, !Self.echoesPrompt(doingRaw), !["none", "nothing", "n/a"].contains(doingRaw.lowercased()) {
                 doingUpdates[npc.name] = clip(doingRaw, 80)
                 if let idx = r.index(npc.id) { r.things[idx].doing = clip(doingRaw, 80) }
             }
-            let anchorName = r.player?.name ?? "you"
-            if (beside && isCompanion) || (together && isCompanion && (wStr.isEmpty || wStr == "stays put")) {
-                let note = Placer.placePerson(&r, npc, zone: .beside(anchorName))
-                r.log.append("move: " + npc.name + " → beside you" + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
-            } else if beside, !isCompanion {
-                let note = Placer.placePerson(&r, npc, zone: .beside(anchorName))
-                r.log.append("move: " + npc.name + " → beside you" + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
-            } else if !wStr.isEmpty, wStr != "stays put", let z = Zone.parse(wStr) ?? Adventure.zone(from: wStr, in: r) {
-                let note = Placer.placePerson(&r, npc, zone: z)
-                r.log.append("move: " + npc.name + " → " + z.text + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
-            }
-            if sit, let npcNow = r.thing(npc.id), npcNow.on == nil {
-                let taken = Set(r.people.compactMap(\.on))
-                let near = beside ? (r.player ?? npcNow) : npcNow
-                if let seat = r.objects
-                    .filter({ Rules.seats.contains($0.icon) && !taken.contains($0.id) && RoomGrid.distance($0, near) <= 2.5 })
-                    .min(by: { RoomGrid.distance($0, near) < RoomGrid.distance($1, near) }),
-                   let idx = r.index(npcNow.id) {
-                    r.things[idx].x = seat.x; r.things[idx].y = seat.y; r.things[idx].on = seat.id
-                    r.log.append("move: " + npc.name + " → on " + Fovea.bare(seat.name) + " (redraw)")
-                } else {
-                    // Seat a patron/guest on a fresh chair at their spot if no free chair was nearby.
-                    var chair = Thing(kind: .object, name: "chair", icon: "chair")
-                    chair.x = npcNow.x; chair.y = npcNow.y
-                    r.things.append(chair)
-                    if let idx = r.index(npcNow.id) { r.things[idx].on = chair.id }
-                    r.log.append("place: chair → under " + npc.name + " (redraw)")
-                }
-            }
-            let targetFace = !face.isEmpty ? face : (isCompanion ? "you" : "the centre")
-            Placer.turn(&r, npc.id, toward: targetFace)
+            _ = applyPlacement(personID: npc.id, whereText: wStr, sitting: sit, besidePlayer: beside, preferTable: dining, nearAnchor: r.player, tag: "redraw")
+            Placer.turn(&r, npc.id, toward: face.isEmpty ? "you" : face)
         }
-        // Only keep arriving hand-in-hand companions beside you if Q4 omitted them — never pull local
-        // staff or seated patrons onto the player's square!
         if together, let meNow = r.player {
-            for npc in npcList where arrivedCompanionSet.contains(npc.name.lowercased()) && !handledNPCs.contains(npc.id) {
-                if RoomGrid.distance(meNow, npc) > 1.6 {
-                    let note = Placer.placePerson(&r, npc, zone: .beside(meNow.name))
-                    r.log.append("move: " + npc.name + " → beside you" + (note.isEmpty ? "" : " (" + note + ")") + " (redraw)")
+            for npc in companionNPCs where !handledCompanions.contains(npc.id) {
+                if RoomGrid.distance(meNow, npc) > 1.6 || (pSit && npc.on == nil) {
+                    _ = applyPlacement(personID: npc.id, whereText: "", sitting: pSit, besidePlayer: true, preferTable: dining, nearAnchor: meNow, tag: "redraw")
                     Placer.turn(&r, npc.id, toward: "you")
                 }
             }
         }
+        publish(r, spot: newSpot, doingUpdates: doingUpdates)
+
+        // Redraw Q4b: Dedicated placement pass for local staff & patrons (now that you & your companion are placed).
+        if !localNPCs.isEmpty {
+            let localZones = Zone.placementMenu(r, includePeople: false, includeBareWalls: false)
+            let localRoster = localNPCs.map { npc -> String in
+                let meta = localMetaByName[npc.name.lowercased()]
+                let roleTag = meta.map { $0.staff ? "staff: " + $0.role : "patron: " + $0.role } ?? "local"
+                let hintTag = (meta?.whereHint ?? "").isEmpty ? "" : "; scene clue: " + meta!.whereHint
+                let actTag = npc.doing.isEmpty ? "" : "; doing: " + npc.doing
+                return "- " + npc.name + " (" + roleTag + hintTag + actTag + ")"
+            }.joined(separator: "\n")
+            let q4b = base
+                + "ROOM LAYOUT NOW (you & your companion are already placed):\n" + RoomBuilder.layoutSummary(r)
+                + "\nLOCAL STAFF & PATRONS TO PLACE:\n" + localRoster
+                + "\nPLACES (pick exact strings from this list): " + localZones.joined(separator: "; ")
+                + "\nFACES: " + faces.joined(separator: "; ")
+                + "\n\nQUESTION: Place EACH person in LOCAL STAFF & PATRONS TO PLACE cleanly in " + r.name + " to match the arrival scene:\n"
+                + "- Staff (waiters, bartenders, hosts, shopkeepers) are standing/working (sitting=\"no\") behind the counter/bar or moving near the tables/centre.\n"
+                + "- Seated patrons sit (sitting=\"yes\") at distinct tables or seats matching their scene clue (e.g. window patron -> at a window table, corner patron -> at a corner table). Spread patrons across different tables and never put them on top of you.\n"
+                + "- Someone walking in or near the entrance stands (sitting=\"no\") at the corner by the door.\n"
+                + "Output ONLY one JSON object:\n{\"people\":[{\"name\":\"exact name from LOCAL STAFF & PATRONS TO PLACE\",\"where\":\"exact string from PLACES\",\"sitting\":\"yes or no\",\"facing\":\"one of FACES\"}]}\nThe form:"
+            let m4b = await ask("Redraw: where are the staff and patrons?", q4b, JSONGrammar.redrawLocalPositions(people: localNPCs.map(\.name), zones: localZones, faces: faces), 70 + 55 * localNPCs.count)
+            guard !Task.isCancelled else { return false }
+            let localEntries: [[String: Any]] = ((m4b["people"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+            var handledLocals = Set<UUID>()
+            for entry in localEntries {
+                let matched = Looks.person(str(entry, "name"), in: localNPCs.map(\.name))
+                guard !matched.isEmpty, let npc = r.named(matched), npc.isPerson, !handledLocals.contains(npc.id) else { continue }
+                handledLocals.insert(npc.id)
+                let meta = localMetaByName[npc.name.lowercased()]
+                let isStaff = meta?.staff ?? false
+                let wStr = str(entry, "where")
+                let sit = !isStaff && (JSONExtract.flag(entry["sitting"]) ?? str(entry, "sitting").lowercased().hasPrefix("y"))
+                let face = str(entry, "facing")
+                _ = applyPlacement(personID: npc.id, whereText: wStr, sitting: sit, besidePlayer: false, preferTable: dining, isStaff: isStaff, tag: "redraw")
+                Placer.turn(&r, npc.id, toward: face.isEmpty ? "the centre" : face)
+            }
+            publish(r)
+        }
+
+        // Redraw Q4c: Fast AI layout sanity check — review the resulting room arrangement against the
+        // arrival scene and fix up to 2 clear contradictions (e.g. a window patron at the wrong table,
+        // standing staff accidentally seated, or separated companions).
+        if !npcList.isEmpty {
+            let checkZones = Zone.placementMenu(r, includePeople: false, includeBareWalls: false)
+            let q4c = "You double-check a room arrangement against what an arrival scene just described.\n"
+                + "THE SCENE (" + r.name + "):\n" + clip(story, 1200)
+                + "\n\nCURRENT ROOM ARRANGEMENT:\n" + RoomBuilder.layoutSummary(r)
+                + "\nPLACES (for any fix): " + checkZones.joined(separator: "; ")
+                + "\nFACES (for any fix): " + faces.joined(separator: "; ")
+                + "\n\nQUESTION: Does anyone's current position or sitting/standing posture clearly contradict the scene (for example: someone described at a window table ended up by the door, staff who should be standing/serving are sitting, a seated patron has no table, or companions who arrived together are separated)? If everything looks reasonable, return {\"fixes\":[]}. Otherwise list up to 2 fixes.\n"
+                + "Output ONLY one JSON object:\n{\"fixes\":[{\"name\":\"you or exact person name\",\"where\":\"exact string from PLACES\",\"sitting\":\"yes or no\",\"facing\":\"one of FACES\"}]}\nThe form:"
+            let rawFixes = await askRaw("Redraw: check the room arrangement", q4c, JSONGrammar.redrawLayoutCheck(people: npcList.map(\.name), zones: checkZones, faces: faces), 140)
+            guard !Task.isCancelled else { return false }
+            let fixes = Self.parseRedrawLayoutFixes(rawFixes)
+            if !fixes.isEmpty {
+                for fix in fixes {
+                    if Self.isPlayerReference(fix.name, playerName: a0.playerName), let meNow = r.player {
+                        newSpot = applyPlacement(personID: meNow.id, whereText: fix.whereText, sitting: fix.sitting, preferTable: dining, tag: "check") ?? newSpot
+                        if !fix.facing.isEmpty { Placer.turn(&r, meNow.id, toward: fix.facing) }
+                    } else {
+                        let matched = Looks.person(fix.name, in: npcList.map(\.name))
+                        if !matched.isEmpty, let npc = r.named(matched), npc.isPerson {
+                            let isStaff = localMetaByName[npc.name.lowercased()]?.staff ?? false
+                            let isComp = arrivedCompanionSet.contains(npc.name.lowercased())
+                            _ = applyPlacement(personID: npc.id, whereText: fix.whereText, sitting: fix.sitting && !isStaff, besidePlayer: isComp && together && fix.whereText.lowercased().contains("you"), preferTable: dining, isStaff: isStaff, tag: "check")
+                            if !fix.facing.isEmpty { Placer.turn(&r, npc.id, toward: fix.facing) }
+                        }
+                    }
+                }
+                publish(r, spot: newSpot)
+            }
+        }
+
         publish(r, spot: newSpot, doingUpdates: doingUpdates)
         return true
     }
@@ -8322,9 +8486,10 @@ extension StoryEngine {
             if got > 0 { await show(r, pause: 0.2) }
         }
         for bar in r.objects where Rules.staffed.contains(bar.icon) && bar.on == nil {
+            let said = stoolsFor[bar.id] ?? (bar.icon == "bar" ? 4 : 0)
+            guard said > 0 else { continue }
             let atBar = Set(Placer.cells(.at(Zone.short(bar.name)), in: r, forPeople: true))
             let already = r.objects.filter { Rules.seats.contains($0.icon) && atBar.contains(Cell(x: $0.x, y: $0.y)) }.count
-            let said = stoolsFor[bar.id] ?? 4
             let want = min(max(0, said - already), max(bar.w, bar.d) + 1)
             var got = 0
             for _ in 0..<want {

@@ -315,6 +315,78 @@ enum ReadChecks {
         check(stSoloWithHost?.companions == ["Margot Fairley"] && stSoloWithHost?.roomType == "restaurant" && stSoloWithHost?.together == true,
               "parseSceneTransition should keep only invited companion: \(String(describing: stSoloWithHost))")
 
+        // Zone.parse must preserve explicit table targets over generic area words ("at a window table" -> .at("window table")).
+        check(Zone.parse("at a window table") == .at("window table"), "Zone.parse('at a window table') gave \(String(describing: Zone.parse("at a window table")))")
+        check(Zone.parse("at the centre table") == .at("centre table"), "Zone.parse('at the centre table') gave \(String(describing: Zone.parse("at the centre table")))")
+        check(Zone.parse("near the window") == .window, "Zone.parse('near the window') should still be .window")
+
+        // Restaurant template builds horizontal wall counter + 2 chairs per dining table, and Adventure.zone
+        // must never confuse "by the window" with "The waiter".
+        var bistro = RoomBuilder.shell(name: "The Saint-Germain Bistro", type: "restaurant", size: "large", from: "Left Bank street", metres: (12, 8))
+        bistro.doors = [Opening(wall: .west, at: 4, leadsTo: "Left Bank street"), Opening(wall: .north, at: 6, leadsTo: "Kitchen")]
+        bistro.windows = [Opening(wall: .south, at: 6, width: 2, view: "wet cobblestones")]
+        RoomBuilder.furnish(&bistro, RoomBuilder.template("restaurant").pieces)
+        let counterObj = bistro.objects.first { $0.icon == "counter" }
+        check(counterObj != nil && counterObj!.w == 3 && counterObj!.d == 1,
+              "restaurant service counter should be horizontal 3×1 along wall (got \(counterObj.map { "\($0.w)×\($0.d)" } ?? "nil"))")
+        let chairCount = bistro.objects.filter { $0.icon == "chair" }.count
+        check(chairCount >= 6, "restaurant template should place 2 chairs per table (>=6, got \(chairCount))")
+        let bistroPlayer = Thing(kind: .player, name: "You", x: 3, y: 4)
+        let bistroMargot = Thing(kind: .person, name: "Margot Fairley", x: 4, y: 4)
+        let bistroWaiter = Thing(kind: .person, name: "The waiter", x: 5, y: 2)
+        bistro.things += [bistroPlayer, bistroMargot, bistroWaiter]
+        let parsedCornerWindow = Adventure.zone(from: "in the cozy corner by the window", in: bistro)
+        check(parsedCornerWindow != .beside("The waiter"),
+              "Adventure.zone('in the cozy corner by the window') must not match 'The waiter' (got \(String(describing: parsedCornerWindow)))")
+        // Standing staff placed with allowSit: false must never auto-sit on a nearby chair.
+        Placer.placePerson(&bistro, bistroWaiter, zone: .at("the service counter"), allowSit: false)
+        check(bistro.named("The waiter")?.on == nil, "standing waiter placed with allowSit:false must stay standing")
+        // Curated placement menu should list tables cleanly without duplicate generic chairs or bare walls.
+        let pMenu = Zone.placementMenu(bistro, includePeople: true, includeBareWalls: false)
+        check(pMenu.contains("at the window table") && !pMenu.contains("by the east wall"),
+              "placementMenu should feature tables and omit bare walls: \(pMenu)")
+
+        // Unified AI RoomArrangement: "We take a seat in the cozy corner by the window" moves & seats BOTH you and Margot at the same table.
+        let arrParsed = StoryEngine.parseRoomArrangement(
+            #"{"moves":"yes","where":"at the window table","posture":"sitting","companion_comes":"yes","companion_posture":"sitting","facing":"Margot Fairley"}"#
+        )
+        check(arrParsed != nil && arrParsed!.moves && arrParsed!.posture == .sitting && arrParsed!.companionComes && arrParsed!.companionPosture == .sitting,
+              "parseRoomArrangement failed: \(String(describing: arrParsed))")
+        if let arr = arrParsed, let sampleSetup = CuratedExperiences.all.first {
+            var adv = Adventure(setup: sampleSetup, title: "Test", minutes: 15)
+            adv.location = bistro.name
+            adv.rooms = [bistro]
+            adv.roomID = bistro.id
+            adv.whereabouts = [Whereabout(name: "Margot Fairley", at: bistro.name, here: true, engaged: true)]
+            let res = StoryEngine.applyRoomArrangement(&adv, arr, targetName: "Margot Fairley")
+            let meNow = adv.room?.player
+            let margotNow = adv.room?.named("Margot Fairley")
+            check(res.changed && meNow?.on != nil && margotNow?.on != nil && meNow?.on != margotNow?.on,
+                  "applyRoomArrangement should seat both player and companion on two distinct chairs (me:\(String(describing: meNow?.on)), margot:\(String(describing: margotNow?.on)))")
+            if let rAfter = adv.room, let meNow, let margotNow, let wt = rAfter.named("window table") {
+                check(RoomGrid.distance(meNow, wt) <= 2.0 && RoomGrid.distance(margotNow, wt) <= 2.0,
+                      "both player and companion should be seated right at the window table")
+            }
+        }
+
+        // Redraw people location/posture clues, layout check fixes, and sticky holding release parser.
+        let hintedLocals = StoryEngine.parseRedrawPeople(
+            #"{"people":[{"name":"a waiter","role":"waiter","pronouns":"he/him","staff":"yes","where_hint":"behind the service counter","sitting":"no","doing":"wiping glasses","holding":"a cloth"},{"name":"The woman with fur-lined gloves","role":"patron","pronouns":"she/her","staff":"no","where_hint":"at a window table","sitting":"yes","doing":"sipping coffee","holding":"a coffee cup"}]}"#,
+            playerName: "Sam", existingCast: ["Margot Fairley"]
+        )
+        check(hintedLocals.count == 2 && hintedLocals[0].whereHint == "behind the service counter" && !hintedLocals[0].sitting
+              && hintedLocals[1].whereHint == "at a window table" && hintedLocals[1].sitting,
+              "parseRedrawPeople should preserve where_hint and sitting clues: \(hintedLocals)")
+        let fixes = StoryEngine.parseRedrawLayoutFixes(
+            #"{"fixes":[{"name":"The waiter","where":"behind the service counter","sitting":"no","facing":"the centre"}]}"#
+        )
+        check(fixes.count == 1 && fixes[0].name == "The waiter" && !fixes[0].sitting && fixes[0].whereText == "behind the service counter",
+              "parseRedrawLayoutFixes failed: \(fixes)")
+        check(StoryEngine.releasedHolding("'nothing' (she set the novel down)"), "releasedHolding should accept quoted 'nothing' with note")
+        check(StoryEngine.releasedHolding("she set the novel down"), "releasedHolding should accept separated 'set <obj> down'")
+        check(!StoryEngine.releasedHolding("menu"), "releasedHolding should be false for 'menu'")
+        check(!StoryEngine.releasedHolding("same as before"), "releasedHolding should be false for 'same as before'")
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

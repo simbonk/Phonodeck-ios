@@ -593,30 +593,19 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    /// New-scene redraw Q1: concise scene description, interior ambience, and newly described physical things.
-    static func redrawSceneAndEntities(sorts: [String], kinds: [String], walls: [String], who: [String], max n: Int) -> String {
-        [
-            "root ::= \"{\" ws " + [
-                key("place_desc") + " s220",
-                key("inside") + " s120",
-                key("things") + " things",
-            ].joined(separator: " \",\" ws ") + " ws \"}\"",
-            #"things ::= "[" ws ( th ( "," ws th ){0,\#(max(0, n - 1))} )? ws "]""#,
-            "th ::= \"{\" ws " + [key("name") + " s40", key("sort") + " so", key("kind") + " kd", key("wall") + " wl",
-                                 key("len") + " dg", key("stools") + " dg", key("who") + " wh"].joined(separator: " \",\" ws ") + " ws \"}\"",
-            #"dg ::= [0-9]"#,
-            choice("so", sorts),
-            choice("kd", kinds),
-            choice("wl", walls),
-            choice("wh", who),
-            capped("s40", 40),
-            capped("s120", 120),
-            capped("s220", 220),
-            common,
-        ].joined(separator: "\n")
-    }
+    /// New-scene redraw Q1a: concise scene description and interior ambience (separate from furniture so neither truncates the other).
+    static let redrawPlaceEssence = [
+        "root ::= \"{\" ws " + [
+            key("place_desc") + " s220",
+            key("inside") + " s120",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        capped("s120", 120),
+        capped("s220", 220),
+        common,
+    ].joined(separator: "\n")
 
-    /// New-scene redraw Q2: staff and background patrons/diners present inside a newly entered scene.
+    /// New-scene redraw Q2: staff and background patrons/diners present inside a newly entered scene,
+    /// including a brief location clue and posture from the arrival prose.
     static func redrawPeople(max n: Int = 4) -> String {
         let rep = n <= 1 ? "( person )?" : "( person ( \",\" ws person ){0,\(n - 1)} )?"
         return [
@@ -627,6 +616,8 @@ enum JSONGrammar {
                 key("role") + " s40",
                 key("pronouns") + " pr",
                 key("staff") + " yn",
+                key("where_hint") + " s40",
+                key("sitting") + " yn",
                 key("doing") + " s60",
                 key("holding") + " s40",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
@@ -658,14 +649,14 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
-    /// New-scene redraw Q4: player and everyone in the room — positions, posture, facing, and current activity.
+    /// New-scene redraw Q4a: player and arriving companion(s) — position, posture, facing, and activity.
     static func redrawPositions(people: [String], zones: [String], faces: [String]) -> String {
         let z = safe(["stays put"] + zones, max: 60)
         let f = safe(faces.isEmpty ? ["the door"] : faces, max: 50)
         let nm = safe(people, max: 50)
         let peopleRule = nm.isEmpty
             ? #"people ::= "[" ws "]""#
-            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 8) - 1))} )? ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 4) - 1))} )? ws "]""#
         return [
             "root ::= \"{\" ws " + [
                 key("player_where") + " zn",
@@ -689,6 +680,74 @@ enum JSONGrammar {
             capped("s60", 60),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q4b: local staff and patrons — table/area placement, posture, and facing.
+    static func redrawLocalPositions(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(faces.isEmpty ? ["the centre"] : faces, max: 50)
+        let nm = safe(people, max: 50)
+        let peopleRule = nm.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 6) - 1))} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + key("people") + " people ws \"}\"",
+            peopleRule,
+            nm.isEmpty ? "" : "p ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            nm.isEmpty ? "" : choice("nm", nm),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("fc", f.isEmpty ? ["the centre"] : f),
+            choice("yn", ["yes", "no"]),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q4c: fast AI layout sanity check (0 to 2 corrective fixes).
+    static func redrawLayoutCheck(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(zones, max: 60)
+        let f = safe(faces.isEmpty ? ["you"] : faces, max: 50)
+        let nm = safe(["you"] + people, max: 50)
+        return [
+            "root ::= \"{\" ws " + key("fixes") + " fixes ws \"}\"",
+            #"fixes ::= "[" ws ( fx ( "," ws fx ){0,2} )? ws "]""#,
+            "fx ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("nm", nm),
+            choice("zn", z.isEmpty ? ["the centre"] : z),
+            choice("fc", f.isEmpty ? ["you"] : f),
+            choice("yn", ["yes", "no"]),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Unified in-room AI movement, seating, posture, and companion-togetherness plan.
+    static func roomArrangement(zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(["stays"] + faces, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("moves") + " yn",
+                key("where") + " zn",
+                key("posture") + " pos",
+                key("companion_comes") + " yn",
+                key("companion_posture") + " pos",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("yn", ["yes", "no"]),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("pos", ["sitting", "standing", "stays"]),
+            choice("fc", f.isEmpty ? ["stays"] : f),
+            common,
+        ].joined(separator: "\n")
     }
 }
 

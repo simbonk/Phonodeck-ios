@@ -10,6 +10,8 @@ enum RoomBuilder {
     static let sizes: [(String, Int, Int)] = [("small", 4, 4), ("medium", 7, 6), ("large", 10, 8), ("huge", 14, 12)]
     /// In the open air: no walls, no windows, no doors drawn (the ways on are just directions).
     static let outdoor: Set<String> = ["street", "porch", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+    /// Venues where seated guests sit at tables, counters, or bars rather than isolated wall chairs.
+    static let diningTypes: Set<String> = ["restaurant", "café", "dining room", "bar"]
 
     /// One object of a template: its name, kind and zone.
     struct Piece { var name: String; var icon: String; var zone: Zone }
@@ -19,26 +21,29 @@ enum RoomBuilder {
         func p(_ n: String, _ i: String, _ z: Zone) -> Piece { Piece(name: n, icon: i, zone: z) }
         switch type {
         case "bar":
-            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .beside("the bar")), p("bar stool", "stool", .beside("the bar")),
-                              p("a table", "table", .centre), p("a chair", "chair", .beside("a table")), p("a corner table", "table", .farCorner),
+            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .at("the bar")), p("bar stool", "stool", .at("the bar")),
+                              p("a table", "table", .centre), p("a chair", "chair", .beside("a table")), p("a chair", "chair", .beside("a table")),
+                              p("a corner table", "table", .farCorner), p("a chair", "chair", .beside("a corner table")), p("a chair", "chair", .beside("a corner table")),
                               p("bottles", "small", .on("the bar"))])
         case "bakery":
             return ("medium", [p("the front counter", "counter", .wall(.north)), p("pastry display case", "shelf", .wall(.east)),
                                p("bread shelves", "shelf", .wall(.west)), p("the baking oven", "fireplace", .farCorner),
-                               p("a small café table", "table", .window), p("a chair", "chair", .beside("a small café table")),
+                               p("a small café table", "table", .window), p("a chair", "chair", .beside("a small café table")), p("a chair", "chair", .beside("a small café table")),
                                p("baskets of warm loaves", "small", .on("the front counter"))])
         case "café":
-            return ("medium", [p("the counter", "counter", .wall(.north)), p("a window table", "table", .window), p("a chair", "chair", .beside("a window table")),
-                               p("a centre table", "table", .centre), p("a chair", "chair", .beside("a centre table")), p("a plant", "plant", .doorCorner)])
+            return ("medium", [p("the counter", "counter", .wall(.north)),
+                               p("a window table", "table", .window), p("a window chair", "chair", .beside("a window table")), p("a window chair", "chair", .beside("a window table")),
+                               p("a centre table", "table", .centre), p("a centre chair", "chair", .beside("a centre table")), p("a centre chair", "chair", .beside("a centre table")),
+                               p("a plant", "plant", .doorCorner)])
         case "restaurant":
             return ("large", [p("the service counter", "counter", .wall(.north)),
-                              p("a window table", "table", .window), p("a chair", "chair", .beside("a window table")),
-                              p("a centre table", "table", .centre), p("a chair", "chair", .beside("a centre table")),
-                              p("a corner table", "table", .farCorner), p("a chair", "chair", .beside("a corner table"))])
+                              p("a window table", "table", .window), p("a window chair", "chair", .beside("a window table")), p("a window chair", "chair", .beside("a window table")),
+                              p("a centre table", "table", .centre), p("a centre chair", "chair", .beside("a centre table")), p("a centre chair", "chair", .beside("a centre table")),
+                              p("a corner table", "table", .farCorner), p("a corner chair", "chair", .beside("a corner table")), p("a corner chair", "chair", .beside("a corner table"))])
         case "dining room":
             return ("medium", [p("the dining table", "table", .centre), p("a dining chair", "chair", .beside("the dining table")),
-                               p("a dining chair", "chair", .beside("the dining table")), p("a sideboard", "shelf", .wall(.north)),
-                               p("a floor lamp", "lamp", .farCorner)])
+                               p("a dining chair", "chair", .beside("the dining table")), p("a dining chair", "chair", .beside("the dining table")),
+                               p("a sideboard", "shelf", .wall(.north)), p("a floor lamp", "lamp", .farCorner)])
         case "kitchen":
             return ("medium", [p("the stove", "fireplace", .wall(.north)), p("the kitchen table", "table", .centre), p("a chair", "chair", .beside("the kitchen table")),
                                p("a cupboard", "shelf", .wall(.east))])
@@ -154,8 +159,14 @@ enum RoomBuilder {
     /// Puts each template piece in its zone (or the nearest legal spot), logging every decision.
     static func furnish(_ r: inout Room, _ pieces: [Piece]) {
         for pc in pieces {
-            guard r.objects.count < 10 else { break }
-            let t = Thing(kind: .object, name: pc.name, icon: pc.icon)
+            guard r.objects.count < 14 else { break }
+            var t = Thing(kind: .object, name: pc.name, icon: pc.icon)
+            // A bar or service counter against a wall runs lengthwise along that wall with a staff walkway behind.
+            if (pc.icon == "bar" || pc.icon == "counter"), case .wall = pc.zone {
+                t.w = 3; t.d = 1
+                t.along = "staff"
+                t.space = "behind"
+            }
             let out = Placer.place(&r, t, zone: pc.zone)
             if out.placed {
                 r.log.append("place: " + pc.name + " → " + pc.zone.text)
@@ -164,6 +175,94 @@ enum RoomBuilder {
                 r.log.append("move: " + pc.name + " → " + pc.zone.text + " refused (" + out.reason + "), nearest allowed spot")
             }
         }
+    }
+
+    /// Concise, spatial plain-English summary of a room's layout, seating availability, and current
+    /// positions of everyone in it — so AI placement questions can see the actual room cleanly.
+    static func layoutSummary(_ r: Room) -> String {
+        var lines: [String] = []
+        if !r.doors.isEmpty {
+            let ds = r.doors.map { $0.wall.rawValue + " wall → " + ($0.leadsTo.isEmpty ? "outside" : $0.leadsTo) }
+            lines.append("Exits: " + ds.joined(separator: "; "))
+        }
+        if !r.windows.isEmpty {
+            let ws = r.windows.map { $0.wall.rawValue + " wall" + ($0.view.isEmpty ? "" : " (" + Fovea.clip($0.view, 50) + ")") }
+            lines.append("Windows: " + ws.joined(separator: "; "))
+        }
+        func areaTag(_ t: Thing) -> String {
+            let nearWindow = r.windows.contains { w in
+                r.cells(of: w).contains { abs($0.x - t.x) <= 2 && abs($0.y - t.y) <= 2 }
+            }
+            if nearWindow { return "near the window" }
+            let nearDoor = r.doors.contains { d in
+                r.cells(of: d).contains { abs($0.x - t.x) <= 2 && abs($0.y - t.y) <= 2 }
+            }
+            if nearDoor { return "near the door" }
+            let cx = t.centre.x / Double(max(1, r.width)), cy = t.centre.y / Double(max(1, r.depth))
+            let cornerX = cx <= 0.25 || cx >= 0.75, cornerY = cy <= 0.25 || cy >= 0.75
+            if cornerX && cornerY { return "in a corner" }
+            if cy <= 0.25 { return "by the north wall" }
+            if cy >= 0.75 { return "by the south wall" }
+            if cx <= 0.25 { return "by the west wall" }
+            if cx >= 0.75 { return "by the east wall" }
+            return "in the centre"
+        }
+        let fixtures = r.objects.filter { $0.on == nil && !Rules.rule($0.icon).small && !Rules.seats.contains($0.icon) && $0.icon != "rug" }
+        let seatByID = Dictionary(uniqueKeysWithValues: r.objects.filter { Rules.seats.contains($0.icon) }.map { ($0.id, $0) })
+        var fixtureLines: [String] = []
+        for f in fixtures {
+            var desc = f.name + " (" + areaTag(f)
+            if Rules.surfaces.contains(f.icon) {
+                let adjSeats = r.objects.filter { $0.on == nil && Rules.seats.contains($0.icon) && RoomGrid.distance($0, f) <= 1.8 }
+                if !adjSeats.isEmpty {
+                    let seatIDs = Set(adjSeats.map(\.id))
+                    let seatedHere = r.people.filter { p in p.on.map { seatIDs.contains($0) } ?? false }
+                    let freeCount = max(0, adjSeats.count - seatedHere.count)
+                    if seatedHere.isEmpty {
+                        desc += ", \(freeCount) free " + (freeCount == 1 ? "seat" : "seats")
+                    } else {
+                        let who = seatedHere.map { $0.kind == .player ? "you" : $0.name }.joined(separator: ", ")
+                        desc += ", \(freeCount) free, seated: " + who
+                    }
+                } else if Rules.staffed.contains(f.icon) {
+                    desc += ", staff walkway behind"
+                }
+            }
+            desc += ")"
+            fixtureLines.append(desc)
+        }
+        // Include standalone sofas/benches/armchairs not paired with a table.
+        let standaloneSeats = r.objects.filter { o in
+            o.on == nil && Rules.seats.contains(o.icon) && (o.w > 1 || o.d > 1 || ["sofa", "bench", "bed"].contains(o.icon) || !["chair", "stool", "window chair", "centre chair", "corner chair", "dining chair", "bar stool"].contains(Zone.short(o.name)))
+                && Placer.nearestTable(r, to: o) == nil
+        }
+        for s in standaloneSeats {
+            let seatedHere = r.people.filter { $0.on == s.id }.map { $0.kind == .player ? "you" : $0.name }
+            let occ = seatedHere.isEmpty ? "free" : "occupied by " + seatedHere.joined(separator: ", ")
+            fixtureLines.append(s.name + " (" + areaTag(s) + ", " + occ + ")")
+        }
+        if !fixtureLines.isEmpty { lines.append("Areas & seating: " + fixtureLines.joined(separator: "; ")) }
+        var peopleLines: [String] = []
+        for p in r.people {
+            let who = p.kind == .player ? "You" : p.name
+            let pos: String
+            if let sid = p.on, let seat = seatByID[sid] {
+                if let tb = Placer.nearestTable(r, to: seat) {
+                    pos = "sitting on " + Fovea.bare(seat.name) + " at " + Fovea.bare(tb.name)
+                } else {
+                    pos = "sitting on " + Fovea.bare(seat.name) + " (" + areaTag(seat) + ")"
+                }
+            } else if let tb = Placer.nearestTable(r, to: p) {
+                let behind = Rules.staffed.contains(tb.icon) && Placer.cells(.behind(tb.name), in: r).contains(Cell(x: p.x, y: p.y))
+                pos = (behind ? "standing behind " : "standing by ") + Fovea.bare(tb.name)
+            } else {
+                pos = "standing " + areaTag(p)
+            }
+            let act = p.kind == .player || p.doing.isEmpty ? "" : " (" + Fovea.clip(p.doing, 45) + ")"
+            peopleLines.append(who + ": " + pos + act)
+        }
+        if !peopleLines.isEmpty { lines.append("People now: " + peopleLines.joined(separator: "; ")) }
+        return lines.joined(separator: "\n")
     }
 
     /// A room from its template alone (the model's answers missing or unusable).
@@ -344,8 +443,9 @@ extension Adventure {
         // first thing called "stool" (which was your own, so you never moved).
         if let me = r.player, let p = r.people.first(where: { p in
             p.id != me.id && p.isPerson && {
-                let f = p.name.split(separator: " ").first.map { String($0).lowercased() } ?? ""
-                return f.count > 1 && s.range(of: "\\b(next to|beside|by|near|close to|with|across from)\\s+" + NSRegularExpression.escapedPattern(for: f) + "\\b(?!')", options: .regularExpression) != nil
+                let articles: Set<String> = ["the", "a", "an", "mr", "mrs", "ms", "miss", "dr", "sir", "madam"]
+                let f = Cards.first(p.name).lowercased()
+                return f.count > 2 && !articles.contains(f) && s.range(of: "\\b(next to|beside|by|near|close to|with|across from)\\s+(?:the\\s+)?" + NSRegularExpression.escapedPattern(for: f) + "\\b(?!')", options: .regularExpression) != nil
             }()
         }) {
             let taken = Set(r.people.filter { $0.id != me.id }.compactMap(\.on))
@@ -357,7 +457,7 @@ extension Adventure {
         }
         if let z = Zone.parse(s) {
             switch z {
-            case .on(let n), .beside(let n), .behind(let n): return r.named(n) == nil ? nil : z
+            case .on(let n), .beside(let n), .behind(let n), .at(let n): return r.named(n) == nil ? nil : z
             default: return z
             }
         }
