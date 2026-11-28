@@ -126,6 +126,7 @@ enum ReadChecks {
         // speaksForPlayer must never flag an NPC saying "You said earlier..." inside spoken quotes.
         check(!Continuity.speaksForPlayer("She leans forward. \"You said earlier you didn't have much.\" Her eyes search yours."), "NPC quote starting with \"You said\" should not trigger speaksForPlayer")
         check(Continuity.speaksForPlayer("\"I'll take coffee,\" you say softly."), "narration tag \"you say\" after quote should trigger speaksForPlayer")
+        check(Continuity.selfIntroduction("What's your name? My name is bob.") == "Bob", "lowercase self-introduction 'my name is bob' should return Bob")
 
         // VoiceCast clause-aware speaker attribution, shared surname, & distinct voice assignment.
         let vcCast = [

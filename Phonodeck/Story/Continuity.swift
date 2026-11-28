@@ -86,21 +86,22 @@ enum Continuity {
 
     /// A name the player gives for themselves: "My name is Ada", "I'm Ada Byron", "call me Ada".
     static func selfIntroduction(_ input: String) -> String? {
-        let plain = #"(?i:my name is|my name's|name's|call me|they call me|the name is|mine is|mine's)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
+        let plain = #"(?i:my name is|my name's|name's|call me|they call me|the name is|mine is|mine's)\s+([a-zA-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
         let short = #"(?i:\bi'm|\bi am|\bim)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
-        let notNames: Set<String> = ["Sorry", "Fine", "Good", "Okay", "Ok", "Not", "Just", "Here", "So", "Tired", "Exhausted", "Hungry", "Lost", "New", "From",
-                                     "Looking", "Going", "Trying", "Can", "Could", "Would", "Will", "Do", "Does", "Is", "And", "What", "Who", "How", "Where", "Please", "The", "A", "An", "Very", "Really", "Happy", "Glad", "Sure", "Well", "Alright", "All", "In", "On", "At"]
+        let notNames: Set<String> = ["sorry", "fine", "good", "okay", "ok", "not", "just", "here", "so", "tired", "exhausted", "hungry", "lost", "new", "from",
+                                     "looking", "going", "trying", "can", "could", "would", "will", "do", "does", "is", "and", "what", "who", "how", "where", "please", "the", "a", "an", "very", "really", "happy", "glad", "sure", "well", "alright", "all", "in", "on", "at", "back", "done", "ready", "cold", "wet", "soaked", "warm", "home", "away", "off", "out"]
         for pattern in [plain, short] {
             guard let re = try? NSRegularExpression(pattern: pattern),
                   let m = re.firstMatch(in: input, range: NSRange(location: 0, length: (input as NSString).length)),
                   m.numberOfRanges > 1 else { continue }
             var name = (input as NSString).substring(with: m.range(at: 1))
             let words = name.split(separator: " ").map(String.init)
-            guard let first = words.first, !notNames.contains(first) else { continue }
+            guard let first = words.first, first.count >= 2, !notNames.contains(first.lowercased()) else { continue }
             // A second capitalised word is only a surname when Apple's tagger reads the pair as a
             // name: dictation capitalises a restart ("My name is Bob Can you tell me…").
-            if words.count > 1, notNames.contains(words[1]) || words[1].first?.isUppercase != true || !taggedAsName(words[1], in: input) { name = first }
-            return name
+            if words.count > 1, notNames.contains(words[1].lowercased()) || words[1].first?.isUppercase != true || !taggedAsName(words[1], in: input) { name = first }
+            // Capitalise a lowercase typed or dictated name ("my name is bob" -> "Bob").
+            return name.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         }
         return nil
     }

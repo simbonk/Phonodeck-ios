@@ -5586,7 +5586,7 @@ final class StoryEngine {
     /// The player says their own name in the story ("I'm Ada"): from now on it is theirs in this
     /// story, and the people they meet may use it.
     private func learnPlayerName(_ a: inout Adventure, input: String) -> Bool {
-        guard a.nameless, let name = Continuity.selfIntroduction(input) else { return false }
+        guard a.nameless || a.playerName.isEmpty, let name = Continuity.selfIntroduction(input) else { return false }
         if a.playerName.caseInsensitiveCompare(name) != .orderedSame {
             a.playerName = name
             if let i = a.lore.firstIndex(where: \.isPlayer) { a.lore[i].name = name }
