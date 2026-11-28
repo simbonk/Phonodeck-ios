@@ -23,6 +23,7 @@ Phonodeck is an offline-first, voice-driven interactive story engine ("precursor
 
 ## 2. Immersion & Product Non-Negotiables
 
+- **Living prose over rigid parameter checklists:** Keep storyteller prompts short, warm, and positive—never bury a small on-device model under dozens of rigid prohibitions that make characters feel like stiff ghosts. Keep conversations genuinely two-way by gently nudging characters to ask natural, curious questions back (~every other turn) so the player never carries the whole dialogue alone.
 - **Audio & UI immersion come first:**
   - Wrong character voices or chat bubbles flashing sentences and deleting them break immersion immediately. Always stream only filter-accepted sentences (`presence.accepted`) to the chat bubble, and use LLM-verified speaker attribution on multi-character replies.
   - **Kokoro default narrator voice** is `am_michael`. Multi-voice character casting assigns distinct voices that never collide with the narrator.

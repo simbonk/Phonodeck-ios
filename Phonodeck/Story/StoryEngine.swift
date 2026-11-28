@@ -3083,6 +3083,13 @@ final class StoryEngine {
                     events.append("It is " + y + ": everyday details, prices, and references belong to that time.")
                 }
             }
+            // Keep conversation naturally two-way (~every other turn): if someone is with you and
+            // the previous reply didn't ask you a spoken question, nudge them to show real curiosity.
+            let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
+            if someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
+               !Self.hasSpokenQuestion(lastReply) {
+                events.append("Keep the conversation two-way: after reacting, let them show genuine curiosity about you and ask one natural, specific question (never a list of options).")
+            }
             // Place the grounding and character portrait cleanly in SYSTEM, and keep the final
             // user message as the player's actual words/action so the model stays in natural
             // conversational flow instead of form-filling mode.
@@ -6745,6 +6752,11 @@ final class StoryEngine {
     /// Slips a reply makes that code can see: a person's pronouns that contradict their fact, a time
     /// of day earlier than the story clock (or two far-apart times at once), narration that left
     /// second person, and things handed to the player that the story never gave them.
+    /// True when the reply includes at least one spoken question inside dialogue quotes.
+    static func hasSpokenQuestion(_ text: String) -> Bool {
+        VoiceCast.extractQuotes(text).contains { $0.contains("?") }
+    }
+
     /// One tiny batched LLM call that maps every numbered spoken quote in `reply` to the exact
     /// character speaking it (e.g. `{"1":"Walter Pruitt","2":"Dolores Vega","3":"Walter Pruitt"}`).
     /// Skipped (0 LLM calls) if the reply has no spoken quotes or fewer than two characters are present.

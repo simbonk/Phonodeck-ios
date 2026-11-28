@@ -127,6 +127,8 @@ enum ReadChecks {
         check(!Continuity.speaksForPlayer("She leans forward. \"You said earlier you didn't have much.\" Her eyes search yours."), "NPC quote starting with \"You said\" should not trigger speaksForPlayer")
         check(Continuity.speaksForPlayer("\"I'll take coffee,\" you say softly."), "narration tag \"you say\" after quote should trigger speaksForPlayer")
         check(Continuity.selfIntroduction("What's your name? My name is bob.") == "Bob", "lowercase self-introduction 'my name is bob' should return Bob")
+        check(StoryEngine.hasSpokenQuestion("He sets the glass down. \"Where'd you blow in from, Bob?\""), "quoted question should trigger hasSpokenQuestion")
+        check(!StoryEngine.hasSpokenQuestion("He sets the glass down. \"Coffee's still hot.\""), "statement without question mark should not trigger hasSpokenQuestion")
 
         // VoiceCast clause-aware speaker attribution, shared surname, & distinct voice assignment.
         let vcCast = [
