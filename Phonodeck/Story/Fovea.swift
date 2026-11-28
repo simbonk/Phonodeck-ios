@@ -131,7 +131,9 @@ enum Fovea {
         } else if t.isPerson, let by = r.objects.filter({ $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" })
                     .min(by: { RoomGrid.distance($0, t) < RoomGrid.distance($1, t) }), RoomGrid.distance(by, t) < 1.6 {
             let staff = Rules.staffed.contains(by.icon) && Placer.cells(.behind(by.name), in: r).contains(Cell(x: t.x, y: t.y))
-            s += (staff ? ", behind " : ", by ") + bare(by.name)
+            s += (staff ? ", standing behind " : ", standing by ") + bare(by.name)
+        } else if t.isPerson {
+            s += ", standing"
         }
         if t.isPerson {
             if RoomGrid.faces(t, me) {
@@ -345,7 +347,7 @@ enum Fovea {
     /// stays in natural conversational flow rather than freezing under dozens of prohibitions.
     static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false) -> String {
         var s = talk ? """
-        You are telling an intimate, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid words that sound great read aloud).
+        You are telling an intimate, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         This is a real conversation between real people, not a script. Let the person the player is talking with feel genuinely alive—warm, specific, opinionated, funny, tired, or guarded in their own distinct voice. They listen closely to what the player actually said, react naturally (a small gesture or look if it fits, then their real spoken words), and follow the human thread of the talk. They share stories, memories, opinions, small details from their life, tease, disagree, or ask something back whenever it genuinely fits the moment.
 
@@ -356,7 +358,7 @@ enum Fovea {
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
         - Leave natural room for the player to answer—never a list of options.
         """ : """
-        You are telling an immersive, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid words that sound great read aloud).
+        You are telling an immersive, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         Make the place and the people feel unmistakably real—ordinary, solid humans with their own rhythms, small habits, and distinct voices. Paint the place richly when the player arrives or looks around; otherwise focus on what changes and how the people react in their own words.
 
@@ -527,11 +529,19 @@ enum Fovea {
             // what it is for.
             let month = monthOf(a.storyTime)
             let date = [y, month, a.storyTime.components(separatedBy: ",").first ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
-            var g = (instruction ? "OPENING" : "ARRIVING") + ": this is an interactive audio story; the player hears it and answers you, so it ends with room for them. Make it feel completely real, like stepping into a film: weave these into living prose, in this order, never as a list: "
-            g += "1) the date and the time of day" + (date.isEmpty ? (when.isEmpty ? "" : " (" + when + ")") : " (" + date + ")") + "; "
-            let cityFrom = a.setup.world.isEmpty ? a.setup.place : a.setup.world
-            g += "2) the city" + (cityFrom.isEmpty ? "" : " (as the story gives it: " + clip(cityFrom, 60) + ")") + "; "
-            g += "3) the weather outside" + ((r?.outside ?? "").isEmpty ? "" : " (" + clip(r!.outside, 120) + ")") + "; "
+            let setting = a.setup.world.isEmpty ? a.setup.place : a.setup.world
+            let settingLine: String = {
+                let d = date.isEmpty ? when : date
+                if setting.isEmpty { return d }
+                if !y.isEmpty, setting.contains(y), !d.isEmpty {
+                    let tOnly = d.replacingOccurrences(of: y + ", ", with: "").replacingOccurrences(of: y, with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+                    return tOnly.isEmpty ? clip(setting, 70) : clip(setting, 70) + ", " + tOnly
+                }
+                return [d, clip(setting, 70)].filter { !$0.isEmpty }.joined(separator: " — ")
+            }()
+            var g = (instruction ? "OPENING" : "ARRIVING") + ": this is an interactive audio story; the player hears it and answers you, so end with room for them. Write continuous, living prose as if stepping straight into a film—never open with bare date/time fragments or bullet-style headers, and use plain text with no italics or asterisks. "
+            if !settingLine.isEmpty { g += "Ground the moment naturally in " + settingLine + ". " }
+            if let out = r?.outside, !out.isEmpty { g += "Outside: " + clip(out, 120) + ". " }
             // Everyone the map has in the room, by name (names the player hasn't heard become roles
             // later), with what they are doing: each gets a line, even someone behind you.
             var here: [String] = []
@@ -541,10 +551,10 @@ enum Fovea {
                     here.append(p.name + (gridSpot(a, p.name).map { ", " + $0 } ?? "") + (d.isEmpty ? "" : ", " + clip(d, 60)))
                 }
             }
-            g += "4) inside " + (a.location.isEmpty ? "this place" : a.location) + ((r?.inside ?? "").isEmpty ? "" : " (" + clip(r!.inside, 120) + ")") + ": "
-                + (here.isEmpty ? "who is here and what they are doing, as the map has it. " : "everyone here, each caught in one true detail (their look, their voice, a habit): " + here.joined(separator: "; ") + ". ")
-                + "People move and talk like real people: their own rhythm and words, small imperfect habits, things left unsaid. "
-            g += "Then the rest. Every line serves the feeling: " + (a.setup.feeling.isEmpty ? "what the player came for" : a.setup.feeling) + "."
+            g += "Inside " + (a.location.isEmpty ? "this place" : a.location) + ((r?.inside ?? "").isEmpty ? "" : " (" + clip(r!.inside, 120) + ")") + ": "
+                + (here.isEmpty ? "show who is here and what they are doing, as the map has it. " : "show everyone here, each caught in one true detail (their look, their voice, a small habit): " + here.joined(separator: "; ") + ". ")
+                + "People move and talk like real people—their own rhythm and words, small imperfect habits, things left unsaid. "
+            g += "Every line serves the feeling: " + (a.setup.feeling.isEmpty ? "what the player came for" : a.setup.feeling) + "."
             l.append(g)
             if let card = Cards.placeCard(a), !card.desc.isEmpty { l.append("THE PLACE: " + clip(card.desc, 200)) }
         }

@@ -864,15 +864,15 @@ final class StoryEngine {
                         + (c.wants.isEmpty ? "" : "\nWHAT THEY WANT: " + clip(c.wants, 160))
                         + (c.privateLife.isEmpty ? "" : "\nPRIVATE: " + clip(c.privateLife, 180))
                         + (known.isEmpty ? "" : "\nALREADY ON FILE (never repeat someone else's memory):\n" + known.map { "- " + clip($0, 150) }.joined(separator: "\n"))
-                        + "\nQUESTION: Bring " + c.name + " to life as a real, specific, slightly imperfect human who fits SETTLED, WHEN AND WHERE, and their work. Output ONLY one JSON object:\n"
+                        + "\nQUESTION: Bring " + c.name + " to life as a real, specific, slightly imperfect human who fits SETTLED, WHEN AND WHERE, and their work. Give exactly 3 separate strings in \"life\" and 3 separate strings in \"depths\" (each sentence in third person starting with " + c.name + ", no calendar years or ages). Output ONLY one compact JSON object:\n"
                         + "{\"looks\":\"face, build, one striking detail matching their exact age (<=14 words)\","
                         + "\"wears\":\"what they wear (<=14 words)\","
                         + "\"voice\":\"cadence, tone, accent, or verbal tic (<=14 words)\","
                         + "\"habit\":\"one small physical habit (<=14 words)\","
-                        + "\"life\":[\"three true human-scale sentences starting with their name: where they were before, a memory here, something they are proud of; no calendar years or ages\"],"
-                        + "\"depths\":[\"three private sentences starting with their name, easiest to share first: a small worry/hope, a regret/loss, and what they tell almost nobody; no calendar years or ages\"]}\nThe form:"
+                        + "\"life\":[\"where they were before\",\"a concrete memory here\",\"something here they are proud of\"],"
+                        + "\"depths\":[\"a small worry or hope they might admit early\",\"a regret or loss that sits with them\",\"what they tell almost nobody\"]}\nThe form:"
                     let q0 = Date()
-                    let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 460, temperature: 0.65, repetitionPenalty: 1.1))) ?? ""
+                    let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 560, temperature: 0.65, repetitionPenalty: 1.1))) ?? ""
                     noteQ("cards", "Portrait of " + Cards.first(c.name), raw, since: q0)
                     guard !Task.isCancelled else { return }
                     let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
@@ -885,13 +885,15 @@ final class StoryEngine {
                         a.lore[k].wears = v("wears")
                         a.lore[k].voice = v("voice")
                         a.lore[k].habit = v("habit")
-                        let gotDepths = ((m["depths"] as? [Any]) ?? []).map { JSONExtract.text($0) }
+                        let rawDepths = ((m["depths"] as? [Any]) ?? []).map { JSONExtract.text($0) }
+                        let gotDepths = Self.unpackSentences(rawDepths, max: 3)
                             .filter { $0.count > 12 && !Self.echoesPrompt($0) }
                         if !gotDepths.isEmpty {
                             a.lore[k].depths = Array(gotDepths.prefix(3)).map { clip($0, 180) }
                         }
                     }
-                    let life = ((m["life"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    let rawLife = ((m["life"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    let life = Self.unpackSentences(rawLife, max: 3)
                     for l in life.prefix(3) where l.count > 12 && !Self.echoesPrompt(l) && !a.facts.contains(where: { Self.similar($0, l) }) {
                         a.facts.append(Cards.mentions(c, in: l) ? l : c.name + ": " + l)
                     }
@@ -911,7 +913,7 @@ final class StoryEngine {
                 // One small check per person (everything written about them side by side: their
                 // facts, their look, how they know the others, what they keep private), then one for
                 // the rest. A short list is one a small model can actually hold up against itself.
-                enum Line { case fact(Int), looks(Int), ties(Int), privateLife(Int) }
+                enum Line { case fact(Int), looks(Int), ties(Int), privateLife(Int), depth(Int, Int) }
                 var groups: [(who: String, fixed: [String], lines: [(String, Line)])] = []
                 var claimed: Set<Int> = []
                 let pronoun = { (f: String) in f.hasSuffix(" uses he/him.") || f.hasSuffix(" uses she/her.") || f.hasSuffix(" uses they/them.") }
@@ -925,6 +927,9 @@ final class StoryEngine {
                     if !c.looks.isEmpty { l.append((c.name + " looks: " + c.looks, .looks(k))) }
                     if !c.ties.isEmpty { l.append((c.name + ", how they know the others: " + c.ties, .ties(k))) }
                     if !c.privateLife.isEmpty { l.append((c.name + ", private: " + c.privateLife, .privateLife(k))) }
+                    for (di, d) in c.depths.enumerated() where !d.isEmpty {
+                        l.append((c.name + ", kept close: " + d, .depth(k, di)))
+                    }
                     if !l.isEmpty { groups.append((c.name + (c.role.isEmpty ? "" : " (" + c.role + ")"), fixed, l)) }
                 }
                 // Even one line is checked: a lone "It is early morning" is exactly the kind that
@@ -956,6 +961,7 @@ final class StoryEngine {
                             case .looks(let k): return (a.lore[k].looks, "how they look: face, build, one striking detail, at most 14 words")
                             case .ties(let k): return (a.lore[k].ties, "how they know the others: one short sentence")
                             case .privateLife(let k): return (a.lore[k].privateLife, "one concrete thing they keep to themselves, one sentence")
+                            case .depth(let k, let di): return (a.lore[k].depths[di], "one private sentence starting with their name, no calendar years or ages, at most 22 words")
                             }
                         }()
                         stage = "Mending a line that didn't fit"
@@ -968,6 +974,7 @@ final class StoryEngine {
                         guard !Task.isCancelled else { return }
                         var fixedLine = (((JSONExtract.object(rraw) ?? Self.salvageJSON(rraw))["line"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         if case .looks(let k) = line.1, fixedLine.hasPrefix(a.lore[k].name + " looks: ") { fixedLine = String(fixedLine.dropFirst((a.lore[k].name + " looks: ").count)) }
+                        if case .depth(let k, _) = line.1, fixedLine.hasPrefix(a.lore[k].name + ", kept close: ") { fixedLine = String(fixedLine.dropFirst((a.lore[k].name + ", kept close: ").count)) }
                         var holds = false
                         if fixedLine.count > 8, !Self.echoesPrompt(fixedLine), !Self.similar(fixedLine, was) {
                             // The mended line is checked once on its own: a yes keeps it.
@@ -985,11 +992,15 @@ final class StoryEngine {
                         case .looks(let k): a.lore[k].looks = holds ? fixedLine : ""
                         case .ties(let k): a.lore[k].ties = holds ? fixedLine : ""
                         case .privateLife(let k): a.lore[k].privateLife = holds ? fixedLine : ""
+                        case .depth(let k, let di): a.lore[k].depths[di] = holds ? fixedLine : ""
                         }
                     }
                 }
                 if !groups.isEmpty {
                     a.facts = a.facts.enumerated().filter { !dropFacts.contains($0.offset) }.map(\.element)
+                    for k in a.lore.indices where !a.lore[k].depths.isEmpty {
+                        a.lore[k].depths.removeAll { $0.isEmpty }
+                    }
                     stage = ""
                     adventure = a
                     library.save(a)
@@ -4001,7 +4012,7 @@ final class StoryEngine {
         guard lm != nil else { return }
         let shown: [String] = ((lm?["people"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count > 2 }
         asked.append("Who does the moment show? → " + (shown.isEmpty ? "nobody" : shown.joined(separator: "; ")))
-        let me1 = Cards.first(start.playerName).lowercased()
+        let playerRoleWords = Continuity.wordSet(start.setup.who + " " + (start.cast.first(where: \.isPlayer)?.desc ?? ""))
         let distinctRoles: Set<String> = [
             "baker", "bartender", "waiter", "waitress", "cook", "chef", "barber", "clerk", "cashier",
             "shopkeeper", "proprietor", "innkeeper", "host", "hostess", "driver", "cabby", "officer",
@@ -4011,22 +4022,24 @@ final class StoryEngine {
         ]
         for who in shown {
             let l = who.lowercased()
-            if ["you", "the player", "yourself"].contains(l) || (!me1.isEmpty && l.contains(me1)) { continue }
+            if Self.isPlayerReference(who, playerName: start.playerName) { continue }
             // Named as someone on file: nothing to ask.
             if start.cast.contains(where: { c in l.contains(c.name.lowercased()) || Continuity.wordSet(who).contains(Cards.first(c.name).lowercased()) }) { continue }
             let whoWords = Continuity.wordSet(who)
-            // A distinct occupation not held by anyone on file ("the baker" when the cast is a bookshop
-            // owner and a poet) is unambiguously someone new — never let a 4B model merge them into Margot.
-            let hasDistinctRole = !whoWords.isDisjoint(with: distinctRoles)
-                && !start.cast.contains { c in !whoWords.intersection(distinctRoles).isDisjoint(with: Continuity.wordSet(c.role + " " + c.name)) }
+            // A distinct occupation not held by anyone on file (or the player) is unambiguously
+            // someone new — never let a 4B model merge them into an existing character.
+            let matchedDistinct = whoWords.intersection(distinctRoles)
+            let hasDistinctRole = !matchedDistinct.isEmpty
+                && matchedDistinct.isDisjoint(with: playerRoleWords)
+                && !start.cast.contains { c in !matchedDistinct.isDisjoint(with: Continuity.wordSet(c.role + " " + c.name)) }
             var isNew = hasDistinctRole
             var roleSaid = hasDistinctRole ? who : ""
             if !hasDistinctRole {
-                let castList = start.cast.map { $0.name + roleOf($0) }.joined(separator: "; ")
+                let castList = start.cast.filter { !$0.isPlayer }.map { $0.name + roleOf($0) }.joined(separator: "; ")
                 let pm = await ask("Who is " + clip(who, 40) + "?",
-                                   "In this moment the story shows \"" + who + "\". Is that someone new, or one of PEOPLE?\nPEOPLE: " + castList
-                                   + "\nIf their job or description does not match any role in PEOPLE, answer \"someone new\".\nOutput ONLY one JSON object:\n{\"who\":\"someone new or exact name from PEOPLE\",\"role\":\"2-3 plain words if someone new, else empty\"}",
-                                   JSONGrammar.pickOne("who", from: ["someone new"] + start.cast.map(\.name), free: "role", chars: 40), 50)
+                                   "In this moment the story shows \"" + who + "\". Is that the player (\"you\"), one of PEOPLE, or someone new?\nPEOPLE: " + castList
+                                   + "\nAnswer \"the player\" if it refers to you, an exact name from PEOPLE if it matches one of them, or \"someone new\" if it is another person.\nOutput ONLY one JSON object:\n{\"who\":\"the player, someone new, or exact name from PEOPLE\",\"role\":\"2-3 plain words if someone new, else empty\"}",
+                                   JSONGrammar.pickOne("who", from: ["the player", "someone new"] + start.cast.filter { !$0.isPlayer }.map(\.name), free: "role", chars: 40), 50)
                 guard pm != nil else { return }
                 let picked = ((pm?["who"] as? String) ?? (pm?["answer"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if picked.lowercased() != "someone new" {
@@ -4036,7 +4049,7 @@ final class StoryEngine {
                 isNew = true
                 roleSaid = ((pm?["role"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            guard isNew else { continue }
+            guard isNew, !Self.isPlayerReference(roleSaid, playerName: start.playerName) else { continue }
             asked.append("Who is " + who + "? → someone new" + (roleSaid.isEmpty ? "" : " (" + roleSaid + ")"))
             // Their name if the story gives one ("Mr. Elias"), otherwise what they are ("The police inspector").
             let named = who.first?.isUppercase == true && !["the ", "a ", "an "].contains { who.lowercased().hasPrefix($0) }
@@ -4412,10 +4425,16 @@ final class StoryEngine {
         do {
             func head(_ s: String) -> String { s.lowercased().split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? "" }
             let worn = start.facts.filter { $0.hasPrefix("You wear") }.map { Continuity.wordSet($0) }
+            let handedCue = reply.range(of: #"(?i)\b(hands?|gives?|passes?|offers?|folds?|holds? out)\b"#, options: .regularExpression) != nil
             var heads = Set(start.carrying.filter { c in !held.contains(where: { Self.similar($0, c) }) }.map(head))
             held = held.filter { h in
                 let k = head(h)
                 if k.count > 2, worn.contains(where: { $0.contains(k) }) { refused.append(h + " (you wear it)"); return false }
+                if Rules.clothing.contains(k), !handedCue, !Continuity.grounded(h, in: mineSaid, share: 0.5),
+                   !start.carrying.contains(where: { Self.similar($0, h) }) {
+                    refused.append(h + " (clothes you wear)")
+                    return false
+                }
                 if k.count > 2, !heads.insert(k).inserted { refused.append(h + " (the same thing as one you have)"); return false }
                 return true
             }
@@ -5138,10 +5157,44 @@ final class StoryEngine {
         return head.isEmpty ? nil : "The " + head.joined(separator: " ")
     }
 
+    /// True when a person label from the model ("you", "you (the rifleman)", "the player", or the
+    /// player's own name) refers to the player rather than an NPC.
+    static func isPlayerReference(_ text: String, playerName: String) -> Bool {
+        let l = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if l.isEmpty { return false }
+        if ["you", "the player", "player", "yourself", "myself", "me"].contains(l) { return true }
+        for pre in ["you ", "you(", "you,", "you-", "you—", "yourself ", "the player ", "the player(", "the player,", "player ", "player("] where l.hasPrefix(pre) {
+            return true
+        }
+        let words = Continuity.wordSet(l)
+        if !words.isDisjoint(with: ["you", "yourself", "player"]) { return true }
+        let me1 = Cards.first(playerName).lowercased()
+        if !me1.isEmpty, words.contains(me1) { return true }
+        return false
+    }
+
+    /// Unpacks a list of sentences that a small model sometimes packs into a single comma- or
+    /// period-separated string (e.g. `depths: ["I hope..., I wish..., nobody knows..."]`).
+    static func unpackSentences(_ items: [String], max: Int) -> [String] {
+        let cleaned = items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard cleaned.count == 1, let only = cleaned.first, max > 1, only.count > 90 else {
+            return Array(cleaned.prefix(max))
+        }
+        let bySentence = only.replacingOccurrences(of: #"([.!?])\s+(?=[A-Z"])"#, with: "$1\n", options: .regularExpression)
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count > 12 }
+        if bySentence.count >= 2 { return Array(bySentence.prefix(max)) }
+        let byClause = only.replacingOccurrences(of: #",\s+(?=(?:I|he|she|they|nobody|no one|everyone|[A-Z][a-z]{2,})\s+\w)"#, with: "\n", options: .regularExpression)
+            .split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ,")) }.filter { $0.count > 12 }
+        if byClause.count >= 2 { return Array(byClause.prefix(max)) }
+        return [only]
+    }
+
     private func addNewcomer(_ a: inout Adventure, name raw: String, role rawRole: String, about text: String, engaged: Bool) -> String? {
         let trim = CharacterSet(charactersIn: " .,\n\"'")
         var name = raw.trimmingCharacters(in: trim)
         let role = rawRole.trimmingCharacters(in: trim)
+        guard !Self.isPlayerReference(name, playerName: a.playerName),
+              !Self.isPlayerReference(role, playerName: a.playerName) else { return nil }
         for art in ["the ", "a ", "an ", "her ", "his ", "their ", "your ", "my "] where name.lowercased().hasPrefix(art) && name.count > art.count + 2 {
             name = "The " + name.dropFirst(art.count)
             break
@@ -6613,10 +6666,16 @@ final class StoryEngine {
         return nil
     }
 
-    /// Pulls the finished fields out of a JSON object that was cut off (a review that looped or ran
-    /// out of room): complete strings, and the complete items of an unfinished list.
+    /// Pulls every finished top-level field out of a JSON object that was cut off (a room build,
+    /// portrait, or review that ran out of tokens): complete strings, numbers, booleans, nested
+    /// objects, and every complete element of an unfinished array (including `"things"`, `"doors"`,
+    /// `"windows"`, `"life"`, `"depths"`, etc.).
     static func salvageJSON(_ s: String) -> [String: Any] {
-        let c = Array(s)
+        var text = s
+        if let r = text.range(of: "```json") { text = String(text[r.upperBound...]) }
+        else if let r = text.range(of: "```") { text = String(text[r.upperBound...]) }
+        guard let brace = text.firstIndex(of: "{") else { return [:] }
+        let c = Array(text[brace...])
         var out: [String: Any] = [:]
         func readString(_ i: inout Int) -> String? {   // c[i] is the opening quote
             var j = i + 1, buf = ""
@@ -6643,30 +6702,68 @@ final class StoryEngine {
                 else if ch == "}" { depth -= 1; if depth == 0 { break } }
                 j += 1
             }
-            guard j < c.count, let data = String(c[i...j]).data(using: .utf8),
+            guard j < c.count else { return nil }
+            let rawObj = String(c[i...j]).replacingOccurrences(of: ",\\s*([}\\]])", with: "$1", options: .regularExpression)
+            guard let data = rawObj.data(using: .utf8),
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
             i = j + 1
             return o
         }
-        for key in ["fixes", "facts", "unanswered", "scene", "time", "timeline", "people", "next"] {
-            guard let r = s.range(of: "\"" + key + "\"\\s*:\\s*", options: .regularExpression) else { continue }
-            var i = s.distance(from: s.startIndex, to: r.upperBound)
-            guard i < c.count else { continue }
+        func readPrimitive(_ i: inout Int) -> Any? {
+            let start = i
+            while i < c.count, !c[i].isWhitespace, c[i] != ",", c[i] != "}", c[i] != "]" { i += 1 }
+            guard i > start else { return nil }
+            let tok = String(c[start..<i])
+            if tok == "true" { return true }
+            if tok == "false" { return false }
+            if let n = Int(tok) { return n }
+            if let d = Double(tok) { return d }
+            return nil
+        }
+        var i = 1   // right after the opening "{"
+        while i < c.count {
+            skipSpace(&i)
+            guard i < c.count else { break }
+            if c[i] == "}" { break }
+            if c[i] == "," { i += 1; continue }
+            guard c[i] == "\"", let key = readString(&i) else { break }
+            skipSpace(&i)
+            guard i < c.count, c[i] == ":" else { break }
+            i += 1
+            skipSpace(&i)
+            guard i < c.count else { break }
             if c[i] == "\"" {
-                if let v = readString(&i) { out[key] = v }
+                guard let v = readString(&i) else { break }
+                out[key] = v
             } else if c[i] == "[" {
                 i += 1
                 var items: [Any] = []
+                var closed = false
                 while i < c.count {
                     skipSpace(&i)
                     guard i < c.count else { break }
-                    if c[i] == "]" { break }
+                    if c[i] == "]" { i += 1; closed = true; break }
                     if c[i] == "," { i += 1; continue }
-                    if c[i] == "\"", let v = readString(&i) { items.append(v); continue }
-                    if c[i] == "{", let o = readObject(&i) { items.append(o); continue }
+                    if c[i] == "\"" {
+                        if let v = readString(&i) { items.append(v); continue }
+                        break
+                    }
+                    if c[i] == "{" {
+                        if let o = readObject(&i) { items.append(o); continue }
+                        break
+                    }
+                    if let p = readPrimitive(&i) { items.append(p); continue }
                     break
                 }
-                out[key] = items
+                if !items.isEmpty || closed { out[key] = items }
+                if !closed { break }
+            } else if c[i] == "{" {
+                guard let o = readObject(&i) else { break }
+                out[key] = o
+            } else if let p = readPrimitive(&i) {
+                out[key] = p
+            } else {
+                break
             }
         }
         return out
@@ -7146,6 +7243,15 @@ extension StoryEngine {
         // First: which word names the object? It has to be one of the name's own words, and not
         // "none": a material, a smell or a glow names no object and stops here.
         var what = "a thing in the room"
+        // Known clothing nouns ("cold boots", "wool apron", "grey coat") are settled in code
+        // (0 LLM calls, and never pulled into "not solid" by adjectives like "cold").
+        let lastBare = bare.lowercased().split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? ""
+        if Rules.clothing.contains(lastBare) {
+            headKnown[key] = lastBare
+            what = "worn or carried by someone"
+            whatIsKnown[key] = what
+            return what
+        }
         // A one-word name is its own naming word: nothing to ask ("key" came back as "bar").
         let oneWord = !bare.contains(" ")
         let said = oneWord ? bare.lowercased() : (await noun(nounQuestion(name))).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .\"'"))
@@ -7416,7 +7522,7 @@ extension StoryEngine {
         base += "\n\n" + story + "\n\n"
 
         // 1. The shell.
-        let q1 = base + "QUESTION: What is this room's type, and how big would a real one like it be, in metres (true to its time and place: a 1920s speakeasy, a ship's cabin, a cathedral)? Width is west to east, depth is north to south. List its doors (which wall, where each leads, whether you reach it by a door or by stairs up or down, and what lies beyond it: what kind of room or place, and two or three things there, true to the story; one leads back the way the player came) and its windows (windows in the walls only, never skylights; which wall, and what is seen through them; none outdoors). Then one line on the room's air inside: only its smells and ambience (smoky, damp, warm; no people, no action), and one on the weather and world outside.\nTYPES: " + RoomBuilder.types.joined(separator: "; ") + "\nIndoors, or in the open air (a street, a riverbank, a park, a field, a beach)? In the open air there are no walls and no windows: its doors are just the ways you can go from there.\nOutput ONLY one JSON object:\n{\"where\":\"indoors or in the open air\",\"type\":\"one of TYPES\",\"width\":9,\"depth\":7,\"doors\":[{\"wall\":\"north, south, east or west\",\"leads_to\":\"where it goes\",\"by\":\"a door or stairs\",\"beyond\":\"what kind of place it is and two or three things there\"}],\"windows\":[{\"wall\":\"north, south, east or west\",\"view\":\"what is seen\"}],\"inside\":\"its smells and ambience, one line\",\"outside\":\"the weather and world outside, one line\"}\nThe form:"
+        let q1 = base + "QUESTION: What is this room's type, and how big would a real one like it be, in metres (true to its time and place: a 1920s speakeasy, a ship's cabin, a cathedral)? Width is west to east, depth is north to south. List its doors (which wall, where each leads, whether you reach it by a door or by stairs up or down, and what lies beyond it: what kind of room or place, and two or three physical things there—no people; one leads back the way the player came) and its windows (windows in the walls only, never skylights; which wall, and what is seen through them; none outdoors). Then one line on the room's air inside: only its smells and ambience (smoky, damp, warm; no people, no action), and one on the weather and world outside.\nTYPES: " + RoomBuilder.types.joined(separator: "; ") + "\nIndoors, or in the open air (a street, a riverbank, a park, a field, a beach)? In the open air there are no walls and no windows: its doors are just the ways you can go from there.\nOutput ONLY one compact JSON object:\n{\"where\":\"indoors or in the open air\",\"type\":\"one of TYPES\",\"width\":9,\"depth\":7,\"doors\":[{\"wall\":\"north, south, east or west\",\"leads_to\":\"where it goes\",\"by\":\"a door or stairs\",\"beyond\":\"what kind of place it is and two or three physical things there (no people)\"}],\"windows\":[{\"wall\":\"north, south, east or west\",\"view\":\"what is seen\"}],\"inside\":\"its smells and ambience, one line\",\"outside\":\"the weather and world outside, one line\"}\nThe form:"
         let m1 = await ask("How big is this room, in metres?", q1, JSONGrammar.roomShell(types: RoomBuilder.types), 260)
         guard !Task.isCancelled else { return }
         var type = str(m1, "type").lowercased()
@@ -7487,9 +7593,10 @@ extension StoryEngine {
         r.doors = doors
         var windows: [Opening] = []
         if !RoomBuilder.outdoor.contains(type) {
+            // Only actual ceiling/skylight views are excluded — a normal wall window can look out at "stormy sky" or "stars".
+            let skylightWords: Set<String> = ["skylight", "skylights", "overhead", "ceiling", "roof"]
             for w in ((m1["windows"] as? [Any]) ?? []).compactMap({ $0 as? [String: Any] }).prefix(2) {
-                // Windows are in the walls; a skylight or anything overhead is not on a floor plan.
-                guard Set(str(w, "view").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)).isDisjoint(with: Rules.overhead),
+                guard Set(str(w, "view").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)).isDisjoint(with: skylightWords),
                       let wall = Wall(rawValue: str(w, "wall").lowercased()), let at = slot(wall, width: 2) else { continue }
                 windows.append(Opening(wall: wall, at: at, width: 2, view: Self.echoesPrompt(str(w, "view")) ? "" : str(w, "view")))
             }
@@ -7521,7 +7628,7 @@ extension StoryEngine {
             "stools: for a bar or counter, how many stools customers sit on along it (most have three to six); for a table, how many chairs around it (a kitchen or dining table usually two to six); 0 for everything else\n",
             "who: for worn things, who wears or carries it, from WHO; nobody for everything else\n",
             "KINDS: " + Rules.kinds.joined(separator: "; ") + "\nWHO: " + who.joined(separator: "; "),
-            "\nOutput ONLY one JSON object:\n{\"things\":[{\"name\":\"a short name\",\"sort\":\"one sort\",\"kind\":\"one of KINDS\",\"wall\":\"one wall answer\",\"len\":2,\"stools\":0,\"who\":\"one of WHO\"}]}\nThe form:",
+            "\nOutput ONLY one compact single-line JSON object (no extra spaces or newlines):\n{\"things\":[{\"name\":\"a short name\",\"sort\":\"one sort\",\"kind\":\"one of KINDS\",\"wall\":\"one wall answer\",\"len\":2,\"stools\":0,\"who\":\"one of WHO\"}]}\nThe form:",
         ]
         let m2: [String: Any]
         if useTemplateFast {
@@ -7531,7 +7638,7 @@ extension StoryEngine {
             let askTitle = inventForUnknownRoom ? "What belongs in " + placeName + "?" : "What does the story name in this room?"
             m2 = await ask(askTitle, q2,
                            JSONGrammar.roomEntities(sorts: Self.sortLabels.map(\.1), kinds: Rules.kinds,
-                                                    walls: wallLabels.map(\.0), who: who, max: 7), 420)
+                                                    walls: wallLabels.map(\.0), who: who, max: 7), 560)
             guard !Task.isCancelled else { return }
         }
         let castNames = Set(a0.cast.map { $0.name.lowercased() })

@@ -204,6 +204,38 @@ enum ReadChecks {
             }
         }
 
+        // Player references ("you (the rifleman)", "The you (the rifleman)") must never become NPCs.
+        for ref in ["you", "you (the rifleman)", "The you (the rifleman)", "the player", "yourself"] {
+            check(StoryEngine.isPlayerReference(ref, playerName: ""), "isPlayerReference(\"\(ref)\") should be true")
+        }
+        check(StoryEngine.isPlayerReference("Simon", playerName: "Simon Vance"), "isPlayerReference should match player's first name")
+        for npc in ["the widow", "the young man", "another soldier", "Mother"] {
+            check(!StoryEngine.isPlayerReference(npc, playerName: "Simon Vance"), "isPlayerReference(\"\(npc)\") should be false")
+        }
+
+        // Portrait life/depths packed into a single comma- or period-separated string must unpack into separate tiers.
+        let packedDepths = ["I hope the dry cloak will keep my daughter warm before her wedding day, I wish my other son had come back from his fight instead of dying at Gettysburg, nobody knows how often I sit awake listening to the rain"]
+        let unpackedDepths = StoryEngine.unpackSentences(packedDepths, max: 3)
+        check(unpackedDepths.count == 3, "unpackSentences should split comma-spliced depths into 3 items (got \(unpackedDepths.count))")
+        let packedLife = ["Mother was a baker's daughter who fled the city for this quiet roadside, she remembers tasting her mother's sugar-cake recipe during winter storms, she is proud that her stall survived the war"]
+        let unpackedLife = StoryEngine.unpackSentences(packedLife, max: 3)
+        check(unpackedLife.count == 3, "unpackSentences should split comma-spliced life into 3 items (got \(unpackedLife.count))")
+        let alreadySplit = ["First depth sentence.", "Second depth sentence.", "Third depth sentence."]
+        check(StoryEngine.unpackSentences(alreadySplit, max: 3) == alreadySplit, "unpackSentences should keep already-split arrays intact")
+
+        // Generic salvageJSON must recover "things" and portrait fields when a response truncates mid-array.
+        let cutRoom = """
+        { "things": [ { "name": "the long wooden counter", "sort": "furniture", "kind": "counter", "len": 6, "stools": 0, "who": "Mother" }, { "name": "the damp wool apron", "sort": "worn", "kind": "other", "len": 1, "stools": 0, "who": "Mother" }, { "name": "rusty tin coffee cu
+        """
+        let salvagedRoom = StoryEngine.salvageJSON(cutRoom)
+        let salvagedThings = ((salvagedRoom["things"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        check(salvagedThings.count == 2 && (salvagedThings.first?["name"] as? String) == "the long wooden counter",
+              "salvageJSON should recover 2 complete room things from truncated JSON (got \(salvagedThings.count))")
+        let cutShell = #"{"where":"indoors","type":"shop","width":6,"depth":5,"doors":[{"wall":"west","leads_to":"street"}],"windows":[{"wall":"east","view":"wo"#
+        let salvagedShell = StoryEngine.salvageJSON(cutShell)
+        check((salvagedShell["width"] as? Int) == 6 && ((salvagedShell["doors"] as? [Any])?.count == 1),
+              "salvageJSON should recover numbers and finished arrays from truncated room shell")
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

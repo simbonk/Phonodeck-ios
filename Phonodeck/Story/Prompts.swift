@@ -123,9 +123,9 @@ enum Prompts {
      "asks_room":"yes only if the player asks about the room itself: what or who is here, where something is, what something looks like, what is out the window. A question about someone's life, a story, plans or feelings is no",
      "skips_hours":"how many hours the player's own message skips ahead ('12 hours pass', 'the next morning', 'we wait until dark'), as a number; 0 if it skips no time",
      "weather":"only if the player's own message changes the weather or the sky ('the fog clears up', 'it starts to snow'): the new weather in a few of their words; otherwise empty",
-     "look":["up to 3 lookups you need before writing what happens next; [] if the moment needs nothing more"]}
+     "look":["0 to 3 exact command strings from THE LOOKUPS below (e.g. \"who is here\", \"what is served\"), or [] if none apply"]}
     The message is often dictated: read slips by their sense in this scene ("I'm pretty cool" from someone soaked in the rain is "cold"; "so I doubled will do" at a bar is "a double will do"), and fill every field from that reading.
-    The lookups: "who is here", "where am I", "what I have", "what is around", "the time", "outside" (weather, windows), "the ways out" (doors), "what is served" (drinks, food, goods here), "look at <a name from CARDS>", "where is <a person>", "belongings of <a person>" (what is theirs here: what they hold, wear or own, like "what belongs to you?"), "known to <a person>" (what they know about the player), "history with <a person>" (what has passed between them and the player), "backstory of <a person>" (when the player asks about their life, past or hopes), "ties of <a person>" (how they know the others here), "whose is <a thing>" ("does this hat belong to you?", "whose glass is this?"), "remember <a topic from earlier in the story>" (anything said before: "who is Sarah?", "what did you mean about the studio?"), "other question" (the player asked something none of these cover).
+    THE LOOKUPS: "who is here", "where am I", "what I have", "what is around", "the time", "outside" (weather, windows), "the ways out" (doors), "what is served" (drinks, food, goods here), "look at <a name from CARDS>", "where is <a person>", "belongings of <a person>" (what is theirs here: what they hold, wear or own, like "what belongs to you?"), "known to <a person>" (what they know about the player), "history with <a person>" (what has passed between them and the player), "backstory of <a person>" (when the player asks about their life, past or hopes), "ties of <a person>" (how they know the others here), "whose is <a thing>" ("does this hat belong to you?", "whose glass is this?"), "remember <a topic from earlier in the story>" (anything said before: "who is Sarah?", "what did you mean about the studio?"), "other question" (the player asked something none of these cover).
     Look up only what this moment needs, the way an eye only sees what it looks at: the person the player asks about, the things around them if they look around, their own things if they reach for them, an earlier moment if they bring one back. Moving to another seat, table or corner of the same place is "staying". Going out a door, down a street or to another building is going.
     """
 
@@ -175,7 +175,7 @@ enum Prompts {
         "What is " + who + " doing at the end of the moment, in a few words? {\"doing\":\"a few words\"}"
     }
     static let rebuildCarrying = """
-    What does the player have on them at the end of the moment? Leave out anything they gave away, paid, ate, drank or put down; ordering something is not having it. {"has":["2-5 words each"]}
+    What objects does the player hold or carry in their hands or pockets at the end of the moment? Leave out who the player is, parts of their body, clothes they are already wearing, and anything they gave away, paid, ate, drank or put down; ordering something is not having it. {"has":["2-5 words each"]}
     """
     static let rebuildThings = """
     What notable things did the story show in the place the player is in? {"things":["2-6 words each, e.g. 'a cast-iron stove'"]}
@@ -196,7 +196,7 @@ enum Prompts {
         "What does " + who + " want right now, and why (the reason behind what they say and do, true to who they are)? And what did " + who + " learn about the player in this moment, only from what the player said or showed? And did something that matters happen between " + who + " and the player in this moment, because of what the player plainly did or said (a kindness, a slight, a secret shared)? Usually nothing. {\"wants\":\"what they want for themselves, because of what, e.g. 'to show you her sketches, because nobody has asked to see them'\",\"learned\":\"one short line, e.g. 'you are new in town', or empty\",\"between\":\"one short line starting 'You', in the player's own deeds, or empty\"}"
     }
     static let rebuildPeopleShown = """
-    List every person this moment shows here with the player, other than the player: everyone in the scene, including people already known. Use their name if the story gives one, otherwise how the story describes them ('a man in a peaked cap'). Not people only talked about. {"people":["each person, a few words"]}
+    List every OTHER person this moment shows here with the player: everyone in the scene besides the player, including people already known. NEVER list the player ('you', 'yourself', or the player's own role/description). Use their name if the story gives one, otherwise how the story describes them ('a man in a peaked cap'). Not people only talked about. {"people":["each other person, a few words"]}
     """
     /// Asked before the reply, only when the player's message reads like someone arriving or being met.
     static let newcomer = """
