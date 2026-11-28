@@ -3144,7 +3144,8 @@ final class StoryEngine {
         a.gmWait = Date().timeIntervalSince(ticked)
         lapFrom = Date()
         var firstWord = true
-        let defaultVoiceSpeaker = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
+        let engagedName = a.whereabouts.first(where: { $0.here != false && $0.engaged == true })?.name ?? ""
+        let defaultVoiceSpeaker = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : (!focusThisTurn.isEmpty ? focusThisTurn : engagedName)
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
         if narrate {
             narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker)

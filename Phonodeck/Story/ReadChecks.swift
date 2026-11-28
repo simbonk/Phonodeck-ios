@@ -142,6 +142,18 @@ enum ReadChecks {
         var curSp: String? = "Walter Pruitt"
         let segs = vc.segment("\"My name's Dolores,\" the friendly regular says.", inQuote: &inQ, currentSpeaker: &curSp)
         check(segs.first(where: \.isDialogue)?.speaker?.name == "Dolores Reyes", "post-quote tag should attribute quote to Dolores")
+        // Streamed sentence splitting must keep post-quote dialogue tags ("the bartender asks") attached.
+        let openQuote = "\"Care for a refill while that storm keeps us all indoors?\" the bartender asks, finally setting his glass down.\n"
+        if let cut = Narrator.sentenceEnd(in: openQuote) {
+            let chunk = String(openQuote[..<cut])
+            check(chunk.contains("the bartender asks"), "Narrator.sentenceEnd split before post-quote tag: \"\(chunk)\"")
+            var inQ2 = false
+            var curSp2: String? = "Dolores Reyes"
+            let segs2 = vc.segment(chunk, inQuote: &inQ2, currentSpeaker: &curSp2)
+            check(segs2.first(where: \.isDialogue)?.speaker?.name == "Walter Pruitt", "post-quote tag \"the bartender asks\" should override Dolores to Walter")
+        } else {
+            check(false, "Narrator.sentenceEnd returned nil on completed quote with tag")
+        }
 
         // Two-male shared-surname cast (Earl Hollis & Marcus Hollis) with empty defaultSpeaker.
         let hollisCast = [

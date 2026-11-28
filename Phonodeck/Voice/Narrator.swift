@@ -271,10 +271,10 @@ final class Narrator: NSObject {
             let raw = String(buffer[..<cut])
             buffer = String(buffer[cut...])
             let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
+            if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
             endedWithNewline = raw.hasSuffix("\n")
             let sentence = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !sentence.isEmpty {
-                if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
                 enqueue(sentence)
             }
         }
@@ -290,10 +290,10 @@ final class Narrator: NSObject {
         let raw = buffer
         buffer = ""
         let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
+        if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
         endedWithNewline = false
         let rest = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if !rest.isEmpty {
-            if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
             enqueue(rest)
         }
         streamDone = true
@@ -332,8 +332,10 @@ final class Narrator: NSObject {
     }
 
     /// Where a sentence ends: after . ! ? or a line break, once a few more characters have arrived
-    /// (so "Mr." or "3.5" mid-stream are not split too early).
+    /// (so "Mr." or "3.5" mid-stream are not split too early, and a post-quote dialogue tag like
+    /// `"Care for a refill?" the bartender asks.` stays attached to its quote for VoiceCast).
     static func sentenceEnd(in s: String) -> String.Index? {
+        let tagVerbs = #"(?i)\b(says|said|asks|asked|replies|replied|answers|answered|adds|added|mutters|muttered|whispers|whispered|murmurs|murmured|chuckles|chuckled|laughs|laughed|calls|called|continues|continued|repeats|repeated|offers|offered|teases|teased|tells|told|sighs|sighed|grumbles|grumbled|speaks|spoke)\b"#
         var i = s.startIndex
         var length = 0
         while i < s.endIndex {
@@ -343,8 +345,31 @@ final class Narrator: NSObject {
             if c == "\n", length > 1 { return next }
             if ".!?…".contains(c), length > 24 {
                 var j = next
-                while j < s.endIndex, "\"'”’)".contains(s[j]) { j = s.index(after: j) }
-                if j < s.endIndex, s[j] == " " || s[j] == "\n" { return j }
+                var closedQuote = false
+                while j < s.endIndex, "\"'”’)".contains(s[j]) {
+                    if s[j] == "\"" || s[j] == "”" { closedQuote = true }
+                    j = s.index(after: j)
+                }
+                if j < s.endIndex, s[j] == "\n" { return j }
+                if j < s.endIndex, s[j] == " " {
+                    if closedQuote {
+                        // Hold past a closing quote followed by space when a post-quote attribution
+                        // tag ("the bartender asks", "he says", "Walter murmurs") is coming next.
+                        var k = s.index(after: j)
+                        while k < s.endIndex, s[k] == " " { k = s.index(after: k) }
+                        if k == s.endIndex { return nil }
+                        if s[k] == "\"" || s[k] == "“" || s[k] == "\n" { return j }
+                        if s[k].isLowercase { i = next; continue }
+                        let tail = String(s[k...].prefix(36))
+                        if tail.range(of: tagVerbs, options: .regularExpression) != nil {
+                            i = next; continue
+                        }
+                        if tail.count < 22 && !tail.contains("\n") && !tail.contains("\"") && !tail.contains("“") {
+                            return nil
+                        }
+                    }
+                    return j
+                }
             }
             i = next
         }
