@@ -71,12 +71,12 @@ enum Zone: Hashable {
             if Rules.staffed.contains(o.icon) { add(.behind(n)) }
         }
         let genericSeats: Set<String> = ["chair", "stool", "window chair", "centre chair", "corner chair", "dining chair", "bar stool", "reading chair"]
-        for o in room.objects where $0.on == nil && Rules.seats.contains(o.icon) {
+        for o in room.objects where o.on == nil && Rules.seats.contains(o.icon) {
             let n = Self.short(o.name)
             let isMultiSeat = o.w > 1 || o.d > 1 || ["sofa", "bench", "bed"].contains(o.icon)
             if isMultiSeat || !genericSeats.contains(n) { add(.on(n)) }
         }
-        for o in room.objects where $0.on == nil && !Rules.rule(o.icon).small && !Rules.surfaces.contains(o.icon) && !Rules.seats.contains(o.icon) && o.icon != "rug" {
+        for o in room.objects where o.on == nil && !Rules.rule(o.icon).small && !Rules.surfaces.contains(o.icon) && !Rules.seats.contains(o.icon) && o.icon != "rug" {
             add(.beside(Self.short(o.name)))
         }
         if !room.windows.isEmpty { add(.window) }
