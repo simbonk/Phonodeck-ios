@@ -4676,9 +4676,11 @@ final class StoryEngine {
                     if let i = now.lore.firstIndex(where: \.isPlayer) { now.lore[i].name = cleanName }
                     let knowsLine = "your name is " + cleanName
                     for w in now.whereabouts where w.here != false {
-                        if let i = now.lore.firstIndex(where: { $0.kind == .person && !$0.isPlayer && $0.name.caseInsensitiveCompare(w.name) == .orderedSame }),
-                           !now.lore[i].knows.contains(where: { $0.caseInsensitiveCompare(knowsLine) == .orderedSame }) {
-                            now.lore[i].knows.append(knowsLine)
+                        let key = w.name.lowercased()
+                        var known: [String] = now.knows[key] ?? []
+                        if !known.contains(where: { Self.similar($0, knowsLine) }) {
+                            known.append(knowsLine)
+                            now.knows[key] = Self.keepKnown(known)
                         }
                     }
                     filed.append("Your name: " + cleanName)
