@@ -3580,7 +3580,7 @@ final class StoryEngine {
             if ["What's still hanging?", "Did you get an answer?"].contains(label) || label.hasSuffix("want, and what did they learn?") {
                 return [:]
             }
-            if let d = diff, label != "Does it last?", label != "Did anyone give their name?", !label.hasPrefix("What object is ") {
+            if let d = diff, label != "Does it last?", label != "Did anyone give their name?", label != "Did you give your name?", !label.hasPrefix("What object is ") {
                 switch label {
                 case "How long did that take?", "Everyone now?", "What do you have?", "What's still hanging?", "Did you get an answer?", "Anything lasting?":
                     return (d[label] as? [String: Any]) ?? [:]
@@ -4646,6 +4646,45 @@ final class StoryEngine {
                 }
                 now.lore[i].known = true
                 filed.append("Name put right: " + real + " was called \"" + first + "\"")
+            }
+        }
+
+        // Did the player introduce themselves in any natural way ("Bob, nice to meet you", "Just Bobby",
+        // "I go by Robert")? Runs in background while you listen and stops forever once your name is set.
+        if (adventure ?? start).playerName.isEmpty, !playerSaid.isEmpty {
+            let pq = """
+            Did the player introduce themselves and give their OWN name in THE PLAYER above (for example "My name is Bob", "Call me Sam", "Bob, nice to meet you", "I go by Robert")? Do NOT return another character's name. If the player did not give their own name, answer "no".
+            Output ONLY one JSON object:
+            {"gave":"yes or no","name":"their name or empty"}
+            """
+            let pm = await ask("Did you give your name?", pq, JSONGrammar.yesNo("gave", then: "name", chars: 30), 36)
+            guard pm != nil else { return }
+            let gave = JSONExtract.text(pm?["gave"]).lowercased().hasPrefix("y")
+            let rawName = JSONExtract.text(pm?["name"]).trimmingCharacters(in: CharacterSet(charactersIn: " .,\"'!?"))
+            let bad: Set<String> = ["", "no", "none", "nobody", "unknown", "you", "me", "player", "stranger", "traveler", "traveller", "guest", "customer", "driver", "newcomer"]
+            let firstWord = rawName.split(separator: " ").first.map(String.init) ?? ""
+            let groundedInSaid = firstWord.count >= 2 && Continuity.wordSet(playerSaid).contains(firstWord.lowercased())
+            let isNPC = start.cast.contains { $0.name.caseInsensitiveCompare(rawName) == .orderedSame || Cards.first($0.name).caseInsensitiveCompare(firstWord) == .orderedSame }
+            if gave, groundedInSaid, !bad.contains(firstWord.lowercased()), !isNPC {
+                let cleanName = rawName.split(separator: " ").prefix(2)
+                    .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                    .joined(separator: " ")
+                asked.append("Did you give your name? → " + cleanName)
+                commit { now in
+                    guard now.playerName.isEmpty else { return }
+                    now.playerName = cleanName
+                    if let i = now.lore.firstIndex(where: \.isPlayer) { now.lore[i].name = cleanName }
+                    let knowsLine = "your name is " + cleanName
+                    for w in now.whereabouts where w.here != false {
+                        if let i = now.lore.firstIndex(where: { $0.kind == .person && !$0.isPlayer && $0.name.caseInsensitiveCompare(w.name) == .orderedSame }),
+                           !now.lore[i].knows.contains(where: { $0.caseInsensitiveCompare(knowsLine) == .orderedSame }) {
+                            now.lore[i].knows.append(knowsLine)
+                        }
+                    }
+                    filed.append("Your name: " + cleanName)
+                }
+            } else {
+                asked.append("Did you give your name? → no")
             }
         }
 
