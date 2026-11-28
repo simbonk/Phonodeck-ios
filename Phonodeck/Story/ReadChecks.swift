@@ -236,6 +236,40 @@ enum ReadChecks {
         check((salvagedShell["width"] as? Int) == 6 && ((salvagedShell["doors"] as? [Any])?.count == 1),
               "salvageJSON should recover numbers and finished arrays from truncated room shell")
 
+        // AI SceneTransition parser & hard invariants (stay / return / new + companion togetherness).
+        let stVisited = ["The Left Bank Bookshop"]
+        let stPresent = ["Margot Fairley"]
+        let stNew = StoryEngine.parseSceneTransition(
+            #"{"move":"new","place":"The Corner Restaurant","type":"dining room","indoors":"yes","with_you":["Margot"],"together":"yes"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stNew?.mode == .newPlace && stNew?.place == "The Corner Restaurant" && stNew?.roomType == "dining room" && stNew?.indoors == true
+              && stNew?.companions == ["Margot Fairley"] && stNew?.together == true,
+              "parseSceneTransition new restaurant failed: \(String(describing: stNew))")
+        let stSlip = StoryEngine.parseSceneTransition(
+            #"{"move":"return","place":"The Corner Restaurant","type":"dining room","indoors":"yes","with_you":["Margot Fairley"],"together":"no"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stSlip?.mode == .newPlace && stSlip?.place == "The Corner Restaurant",
+              "parseSceneTransition should promote unvisited return destination to newPlace: \(String(describing: stSlip))")
+        let stReturn = StoryEngine.parseSceneTransition(
+            #"{"move":"return","place":"left bank bookshop","type":"","indoors":"","with_you":["Margot Fairley"],"together":"no"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stReturn?.mode == .returning && stReturn?.place == "The Left Bank Bookshop",
+              "parseSceneTransition return to visited bookshop failed: \(String(describing: stReturn))")
+        let stStay = StoryEngine.parseSceneTransition(
+            #"{"move":"stay","place":"","type":"","indoors":"","with_you":[],"together":"no"}"#,
+            currentLocation: "The Left Bank Bookshop", visitedPlaces: [], presentPeople: stPresent
+        )
+        check(stStay?.mode == .stay && stStay?.place == "", "parseSceneTransition stay failed: \(String(describing: stStay))")
+
+        // Immovable street/room fixtures must never be placed in someone's hands.
+        check(!StoryEngine.holdable("a brass street lamp"), "street lamp must never be holdable")
+        check(!StoryEngine.holdable("a wooden bench"), "wooden bench must never be holdable")
+        check(!StoryEngine.holdable("a wet newspaper rack"), "newspaper rack must never be holdable")
+        check(StoryEngine.holdable("a leather notebook"), "leather notebook should remain holdable")
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

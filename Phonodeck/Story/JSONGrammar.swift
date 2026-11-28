@@ -567,4 +567,81 @@ enum JSONGrammar {
             .joined(separator: " \",\" ws ") + " ws \"}\"",
         common,
     ].joined(separator: "\n")
+
+    /// Unified AI scene-transition decision: stay here, return to a previously visited place,
+    /// or move into a brand-new place (with its room type, indoors/outdoors, companions, and closeness).
+    static func sceneTransition(types: [String], people: [String]) -> String {
+        let who = safe(people, max: 50)
+        let typeOpts = safe(types, max: 30) + [""]
+        return [
+            "root ::= \"{\" ws " + [
+                key("move") + " mv",
+                key("place") + " s50",
+                key("type") + " ty",
+                key("indoors") + " ind",
+                key("with_you") + " wy",
+                key("together") + " yn",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("mv", ["stay", "return", "new"]),
+            "ty ::= " + typeOpts.map { "\"\\\"" + $0 + "\\\"\"" }.joined(separator: " | "),
+            #"ind ::= "\"yes\"" | "\"no\"" | "\"\"""#,
+            who.isEmpty ? #"wy ::= "[" ws "]""# : #"wy ::= "[" ws ( nm ( "," ws nm ){0,3} )? ws "]""#,
+            who.isEmpty ? "" : choice("nm", who),
+            choice("yn", ["yes", "no"]),
+            capped("s50", 50),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q2: doors, entrances, staircases, or onward destinations revealed by the arrival prose.
+    static func roomWays(max n: Int = 2) -> String {
+        let rep = n <= 1 ? "( way )?" : "( way ( \",\" ws way ){0,\(n - 1)} )?"
+        return [
+            "root ::= \"{\" ws " + key("ways") + " ways ws \"}\"",
+            "ways ::= \"[\" ws " + rep + " ws \"]\"",
+            "way ::= \"{\" ws " + [
+                key("wall") + " wl",
+                key("leads_to") + " s50",
+                key("by") + " by",
+                key("beyond") + " s80",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("wl", ["north", "south", "east", "west"]),
+            choice("by", ["a door", "stairs"]),
+            capped("s50", 50),
+            capped("s80", 80),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q3: player and companion positions, posture, facing, and togetherness after arrival.
+    static func redrawPositions(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(faces.isEmpty ? ["the door"] : faces, max: 50)
+        let nm = safe(people, max: 50)
+        let peopleRule = nm.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 5) - 1))} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + [
+                key("player_where") + " zn",
+                key("player_sitting") + " yn",
+                key("player_facing") + " fc",
+                key("people") + " people",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            peopleRule,
+            nm.isEmpty ? "" : "p ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("beside_player") + " yn",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            nm.isEmpty ? "" : choice("nm", nm),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("fc", f.isEmpty ? ["the door"] : f),
+            choice("yn", ["yes", "no"]),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
 }
+

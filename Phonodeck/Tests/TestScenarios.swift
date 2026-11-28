@@ -260,6 +260,18 @@ enum TestScenarios {
 > {host} and I head back to where we started. ||
 ? back
 ? here {host}
+
+# r-street-to-restaurant | Stepping out hand-in-hand, then entering a new restaurant must NOT return to the opening room | regressions
+> I take {host} by the hand and we step outside to {outside}. ||
+? moved
+? outdoor-clean
+? here {host}
+? near {host}
+> {host} and I enter the corner restaurant. ||
+? moved
+? room-furnished
+? no-cloned-room
+? here {host}
 """#
 
     static let wide = #"""

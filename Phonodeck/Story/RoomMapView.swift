@@ -52,6 +52,7 @@ struct RoomMapView: View {
                     .onAppear { track(a, room, mark: false) }
                     .onChange(of: signature(a, room)) { _, _ in track(a, room, mark: true) }
                     .onChange(of: room.id) { _, _ in povID = nil }
+                    .onChange(of: here?.id) { _, _ in shownID = nil }
                 sightlineBar(a, room: room, pov: pov)
                 pinnedCards(a, room)
             }
