@@ -831,7 +831,7 @@ struct PresenceFilter {
             echoes += 1
         } else if voicing && startsInQuote {
             keep = false
-        } else if Self.playerVoice.firstMatch(in: unit, range: NSRange(location: 0, length: (unit as NSString).length)) != nil {
+        } else if Continuity.speaksForPlayer(unit) {
             // The reply gives the player words they never said ("...," you note). The player's
             // message is all the player says, so the line goes, and the rest of that quote with it.
             keep = false

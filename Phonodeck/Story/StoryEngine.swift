@@ -1920,10 +1920,11 @@ final class StoryEngine {
         if !read.to.isEmpty, !a.whereabouts.contains(where: { $0.name.caseInsensitiveCompare(read.to) == .orderedSame }) {
             a.whereabouts.append(Whereabout(name: read.to, at: "with you", here: true, engaged: true))
         }
+        let alsoAddressed = read.alsoTo.lowercased().split(separator: " ").first.map(String.init) ?? ""
         for i in a.whereabouts.indices {
             let first = a.whereabouts[i].name.lowercased().split(separator: " ").first.map(String.init) ?? ""
             if first == me || first == "you" || first.isEmpty { continue }
-            let named = first == addressed || said.contains(first)
+            let isTarget = first == addressed || (!alsoAddressed.isEmpty && first == alsoAddressed)
             if leaving {
                 // Only someone the player's own words bring along comes ("with Walter", "take the
                 // bartender"); the person they were just talking to stays where they are.
@@ -1953,7 +1954,7 @@ final class StoryEngine {
                 // "I ask them both": everyone in the room is part of it.
                 a.whereabouts[i].engaged = true
             } else if !addressed.isEmpty {
-                if named {
+                if isTarget {
                     a.whereabouts[i].engaged = true
                     if a.whereabouts[i].here == nil { a.whereabouts[i].here = true }
                 } else if a.whereabouts[i].here != false {
@@ -3169,16 +3170,22 @@ final class StoryEngine {
                     firstWord = false
                     lap("first word of the reply")
                 }
-                if stage != "" {
-                    stage = ""; thinkingSince = nil; forge?.close()
-                    if !narrate { ComputerSounds.shared.stopHum() }
-                }
                 if presence != nil {
                     let ok = presence!.feed(piece)
                     reply = presence!.accepted
-                    streaming = presence!.preview
+                    // Show only sentences that passed the filter (never unjudged pending text that
+                    // might get slapped away and erased from the chat bubble mid-stream).
+                    streaming = reply
+                    if !reply.isEmpty, stage != "" {
+                        stage = ""; thinkingSince = nil; forge?.close()
+                        if !narrate { ComputerSounds.shared.stopHum() }
+                    }
                     if narrate, !ok.isEmpty { narrator.feed(ok) }
                 } else {
+                    if stage != "" {
+                        stage = ""; thinkingSince = nil; forge?.close()
+                        if !narrate { ComputerSounds.shared.stopHum() }
+                    }
                     reply += piece
                     streaming = reply
                     if narrate { narrator.feed(piece) }
@@ -3188,6 +3195,10 @@ final class StoryEngine {
                 let ok = presence!.finish(restore: false)
                 reply = presence!.accepted
                 streaming = reply
+                if !reply.isEmpty, stage != "" {
+                    stage = ""; thinkingSince = nil; forge?.close()
+                    if !narrate { ComputerSounds.shared.stopHum() }
+                }
                 if narrate, !ok.isEmpty { narrator.feed(ok) }
             }
         } catch LLMError.interrupted {
@@ -3199,6 +3210,8 @@ final class StoryEngine {
         let leftRepeats = !narrate && (presence?.echoes ?? 0) > 0 && !lastGM.isEmpty && !Self.tidy(reply).isEmpty && Self.similar(lastGM, Self.tidy(reply))
         if !interrupted, !Task.isCancelled, presence != nil, Self.tidy(reply).isEmpty || leftRepeats {
             redrawn = true
+            streaming = ""
+            if stage.isEmpty { stage = "The storyteller is writing" }
             var f = PresenceFilter(absent: absentPeople(a, input: input, plan: moment),
                                    earlier: a.transcript.filter { $0.role == .gm }.suffix(3).map(\.text), player: input,
                                    answers: answerWords(a, input: input))
@@ -3207,7 +3220,11 @@ final class StoryEngine {
                                                   options: .init(maxTokens: maxOut, temperature: 0.82, topP: 0.92, repetitionPenalty: 1.12)) {
                     let ok = f.feed(piece)
                     reply = f.accepted
-                    streaming = f.preview
+                    streaming = reply
+                    if !reply.isEmpty, stage != "" {
+                        stage = ""; thinkingSince = nil; forge?.close()
+                        if !narrate { ComputerSounds.shared.stopHum() }
+                    }
                     if narrate, !ok.isEmpty { narrator.feed(ok) }
                 }
                 let ok = f.finish(restore: false)
