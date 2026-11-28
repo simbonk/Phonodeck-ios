@@ -118,6 +118,7 @@ enum Fovea {
         if n.range(of: #"^[A-Z][a-z]+'s "#, options: .regularExpression) != nil { return n }
         if l.hasPrefix("a ") { return "the " + l.dropFirst(2) }
         if l.hasPrefix("an ") { return "the " + l.dropFirst(3) }
+        if l.hasPrefix("another ") { return "the " + l.dropFirst(8) }
         return "the " + l
     }
 

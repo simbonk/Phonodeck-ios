@@ -270,6 +270,51 @@ enum ReadChecks {
         check(!StoryEngine.holdable("a wet newspaper rack"), "newspaper rack must never be holdable")
         check(StoryEngine.holdable("a leather notebook"), "leather notebook should remain holdable")
 
+        // Restaurant room type & Fovea.bare article cleanup.
+        check(RoomBuilder.type(for: "The Left Bank Bistro") == "restaurant", "bistro should map to restaurant type")
+        check(RoomBuilder.type(for: "The Corner Restaurant") == "restaurant", "restaurant should map to restaurant type")
+        check(Fovea.bare("another table") == "the table", "Fovea.bare should not produce 'the another table'")
+
+        // replyWindow preserves full ~2,100-char arrival replies and keeps the tail on very long replies.
+        let longArrival = String(repeating: "Bookshop departure sentence. ", count: 60) + "Inside the restaurant, a waiter approaches with a tray."
+        check(StoryEngine.replyWindow(longArrival, max: 3200) == longArrival, "replyWindow should keep normal arrival replies completely intact")
+        let hugeReply = String(repeating: "Bookshop departure. ", count: 220) + "FINAL_ARRIVAL_WAITER_MARKER"
+        let windowed = StoryEngine.replyWindow(hugeReply, max: 1200)
+        check(windowed.contains("FINAL_ARRIVAL_WAITER_MARKER"), "replyWindow must preserve the arrival tail when truncating")
+
+        // Separate-building entrance door must open onto the street, never directly back into the previous building.
+        check(StoryEngine.expectedEntranceBack(from: "The Left Bank Bookshop", wayInExists: false, wayOutLeadsTo: "rain-slicked Left Bank street") == "rain-slicked Left Bank street",
+              "separate building should open onto the street, not back into the previous building")
+        check(StoryEngine.expectedEntranceBack(from: "The Left Bank Bookshop", wayInExists: true, wayOutLeadsTo: "rain-slicked Left Bank street") == "The Left Bank Bookshop",
+              "directly connected room should open back into the previous room")
+
+        // AI redraw people parser: accepts waiter + patrons with pronouns/holding, filters player & existing cast & vague plurals.
+        let redrawPeopleJSON = """
+        {"people":[
+          {"name":"a waiter","role":"waiter","pronouns":"he/him","staff":"yes","doing":"approaching with a tray","holding":"a tray"},
+          {"name":"The patron by the window","role":"diner","pronouns":"she/her","staff":"no","doing":"dining quietly over wine","holding":"a wine glass"},
+          {"name":"Margot Fairley","role":"bookshop owner","pronouns":"she/her","staff":"no","doing":"standing","holding":""},
+          {"name":"you","role":"the player","pronouns":"he/him","staff":"no","doing":"standing","holding":""},
+          {"name":"patrons","role":"crowd","pronouns":"they/them","staff":"no","doing":"talking","holding":""}
+        ]}
+        """
+        let parsedLocals = StoryEngine.parseRedrawPeople(redrawPeopleJSON, playerName: "Sam", existingCast: ["Margot Fairley", "Théo Lambert"])
+        check(parsedLocals.count == 2, "parseRedrawPeople should keep 2 valid locals (got \(parsedLocals.count))")
+        if parsedLocals.count == 2 {
+            check(parsedLocals[0].name == "The waiter" && parsedLocals[0].staff && parsedLocals[0].pronouns == "he/him" && parsedLocals[0].holding == "a tray",
+                  "parseRedrawPeople waiter mismatch: \(parsedLocals[0])")
+            check(parsedLocals[1].name == "The patron by the window" && !parsedLocals[1].staff && parsedLocals[1].pronouns == "she/her",
+                  "parseRedrawPeople patron mismatch: \(parsedLocals[1])")
+        }
+
+        // Single-companion scene transition leaves uninvited background character behind.
+        let stSoloWithHost = StoryEngine.parseSceneTransition(
+            #"{"move":"new","place":"The Left Bank Bistro","type":"restaurant","indoors":"yes","with_you":["Margot Fairley"],"together":"yes"}"#,
+            currentLocation: "The Left Bank Bookshop", visitedPlaces: [], presentPeople: ["Margot Fairley", "Théo Lambert"]
+        )
+        check(stSoloWithHost?.companions == ["Margot Fairley"] && stSoloWithHost?.roomType == "restaurant" && stSoloWithHost?.together == true,
+              "parseSceneTransition should keep only invited companion: \(String(describing: stSoloWithHost))")
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

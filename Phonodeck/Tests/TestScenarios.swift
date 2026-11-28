@@ -261,6 +261,17 @@ enum TestScenarios {
 ? back
 ? here {host}
 
+# r-restaurant-with-host | Taking one companion's hand to a restaurant leaves the bystander behind and draws restaurant staff/patrons | regressions
+> I turn to {host}. || Can I buy you dinner tonight? My treat.
+? stayed
+> I take {host}'s hand. We walk down the street and enter the nearby restaurant. || Let's go.
+? moved
+? room-furnished
+? no-cloned-room
+? here {host}
+? gone {other}
+? newcomer waiter|waitress|host|hostess|patron|diner|server|bartender|proprietor
+
 # r-street-to-restaurant | Stepping out hand-in-hand, then entering a new restaurant must NOT return to the opening room | regressions
 > I take {host} by the hand and we step outside to {outside}. ||
 ? moved

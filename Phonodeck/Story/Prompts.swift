@@ -107,7 +107,7 @@ enum Prompts {
     static let lookQuestion = """
     QUESTION 1 OF 2. Fill in this form about the player's NEW MESSAGE. Output ONLY one JSON object:
     {"to":"the one person the player is speaking to or doing something with in the new message, or \"nobody\". Keep TALKING WITH NOW unless the player clearly names, calls to or turns to someone else, or asks something only that other person could answer",
-     "also_to":"a second person here the player speaks to or invites in the same message, together with \"to\" ('both of you', 'you guys', 'everyone', 'you and your daughter', 'come sit with me, all of you'), or \"nobody\"",
+     "also_to":"ONLY if the player explicitly addresses or invites a SECOND person in addition to \"to\" ('both of you', 'you guys', 'everyone', 'you and the poet', 'all of you'). Singular 'her'/'him' or 'we'/'let's go' with your current partner is \"nobody\"",
      "going":"\"staying\" if the player stays in the place they are in; the name of a place if they go there; \"somewhere new\" if they leave for a place that is not listed",
      "new_place":"only if going somewhere new: the place's short name from the message, 1-4 words (e.g. 'your hotel room', 'the train station'); otherwise empty",
      "takes":"what the player picks up, takes, accepts or keeps hold of in the new message, 1-4 words as the story names it (e.g. 'the barstools', 'the pocket watch'); empty if nothing, and empty if they refuse it or put it down",

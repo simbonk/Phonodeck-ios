@@ -3,7 +3,7 @@ import Foundation
 /// Templates for every type of room, and building a room from a template or from the model's answers.
 enum RoomBuilder {
     static let types = [
-        "bar", "bakery", "café", "dining room", "kitchen", "living room", "bedroom", "office",
+        "bar", "bakery", "café", "restaurant", "dining room", "kitchen", "living room", "bedroom", "office",
         "library", "shop", "workshop", "lobby", "chapel", "train car", "hall", "corridor",
         "ship's deck", "street", "porch", "garden", "clearing", "riverbank", "open air", "other"
     ]
@@ -19,7 +19,7 @@ enum RoomBuilder {
         func p(_ n: String, _ i: String, _ z: Zone) -> Piece { Piece(name: n, icon: i, zone: z) }
         switch type {
         case "bar":
-            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .beside("the bar")), p("another bar stool", "stool", .beside("the bar")),
+            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .beside("the bar")), p("bar stool", "stool", .beside("the bar")),
                               p("a table", "table", .centre), p("a chair", "chair", .beside("a table")), p("a corner table", "table", .farCorner),
                               p("bottles", "small", .on("the bar"))])
         case "bakery":
@@ -28,11 +28,16 @@ enum RoomBuilder {
                                p("a small café table", "table", .window), p("a chair", "chair", .beside("a small café table")),
                                p("baskets of warm loaves", "small", .on("the front counter"))])
         case "café":
-            return ("medium", [p("the counter", "counter", .wall(.north)), p("a small table", "table", .window), p("a chair", "chair", .beside("a small table")),
-                               p("another table", "table", .centre), p("a plant", "plant", .doorCorner)])
+            return ("medium", [p("the counter", "counter", .wall(.north)), p("a window table", "table", .window), p("a chair", "chair", .beside("a window table")),
+                               p("a centre table", "table", .centre), p("a chair", "chair", .beside("a centre table")), p("a plant", "plant", .doorCorner)])
+        case "restaurant":
+            return ("large", [p("the service counter", "counter", .wall(.north)),
+                              p("a window table", "table", .window), p("a chair", "chair", .beside("a window table")),
+                              p("a centre table", "table", .centre), p("a chair", "chair", .beside("a centre table")),
+                              p("a corner table", "table", .farCorner), p("a chair", "chair", .beside("a corner table"))])
         case "dining room":
             return ("medium", [p("the dining table", "table", .centre), p("a dining chair", "chair", .beside("the dining table")),
-                               p("another dining chair", "chair", .beside("the dining table")), p("a sideboard", "shelf", .wall(.north)),
+                               p("a dining chair", "chair", .beside("the dining table")), p("a sideboard", "shelf", .wall(.north)),
                                p("a floor lamp", "lamp", .farCorner)])
         case "kitchen":
             return ("medium", [p("the stove", "fireplace", .wall(.north)), p("the kitchen table", "table", .centre), p("a chair", "chair", .beside("the kitchen table")),
@@ -98,8 +103,9 @@ enum RoomBuilder {
         let table: [(String, [String])] = [
             ("bar", ["bar", "pub", "tavern", "saloon", "speakeasy", "inn", "club", "cantina"]),
             ("bakery", ["bakery", "boulangerie", "patisserie", "pastry", "pieshop"]),
-            ("café", ["café", "cafe", "coffee", "tearoom", "diner", "bistro"]),
-            ("dining room", ["dining", "restaurant", "banquet", "mess", "supper"]),
+            ("restaurant", ["restaurant", "bistro", "brasserie", "trattoria", "osteria", "steakhouse", "eatery"]),
+            ("café", ["café", "cafe", "coffee", "tearoom", "diner"]),
+            ("dining room", ["dining", "banquet", "mess", "supper"]),
             ("kitchen", ["kitchen", "galley", "scullery", "pantry"]),
             ("living room", ["living", "parlour", "parlor", "lounge", "den", "sitting", "drawing", "flat", "apartment", "cottage", "lodge"]),
             ("bedroom", ["bedroom", "bedchamber", "cabin", "quarters", "dormitory", "suite", "hotel", "bunkhouse"]),
@@ -135,7 +141,7 @@ enum RoomBuilder {
         if let m = metres, m.0 >= 2, m.1 >= 2 { (w, d) = (min(16, m.0), min(14, m.1)) }
         // A public room is never a cupboard: a bar, café, shop or hall is at least medium, and any room
         // grows until it has about four square metres for each person and piece in it.
-        let roomy: Set<String> = ["bar", "bakery", "café", "dining room", "living room", "library", "shop", "workshop", "lobby", "chapel", "hall", "kitchen", "street", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+        let roomy: Set<String> = ["bar", "bakery", "restaurant", "café", "dining room", "living room", "library", "shop", "workshop", "lobby", "chapel", "hall", "kitchen", "street", "garden", "clearing", "ship's deck", "riverbank", "open air"]
         // Only when the model gave no size of its own: a 4 m lighthouse kitchen stays 4 m.
         if metres == nil, roomy.contains(type) { w = max(w, 7); d = max(d, 6) }
         for s in sizes where w * d < crowd * 4 && s.1 * s.2 > w * d { (w, d) = (s.1, s.2); if w * d >= crowd * 4 { break } }

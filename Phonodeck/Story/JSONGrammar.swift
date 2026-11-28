@@ -593,7 +593,52 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    /// New-scene redraw Q2: doors, entrances, staircases, or onward destinations revealed by the arrival prose.
+    /// New-scene redraw Q1: concise scene description, interior ambience, and newly described physical things.
+    static func redrawSceneAndEntities(sorts: [String], kinds: [String], walls: [String], who: [String], max n: Int) -> String {
+        [
+            "root ::= \"{\" ws " + [
+                key("place_desc") + " s220",
+                key("inside") + " s120",
+                key("things") + " things",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            #"things ::= "[" ws ( th ( "," ws th ){0,\#(max(0, n - 1))} )? ws "]""#,
+            "th ::= \"{\" ws " + [key("name") + " s40", key("sort") + " so", key("kind") + " kd", key("wall") + " wl",
+                                 key("len") + " dg", key("stools") + " dg", key("who") + " wh"].joined(separator: " \",\" ws ") + " ws \"}\"",
+            #"dg ::= [0-9]"#,
+            choice("so", sorts),
+            choice("kd", kinds),
+            choice("wl", walls),
+            choice("wh", who),
+            capped("s40", 40),
+            capped("s120", 120),
+            capped("s220", 220),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q2: staff and background patrons/diners present inside a newly entered scene.
+    static func redrawPeople(max n: Int = 4) -> String {
+        let rep = n <= 1 ? "( person )?" : "( person ( \",\" ws person ){0,\(n - 1)} )?"
+        return [
+            "root ::= \"{\" ws " + key("people") + " people ws \"}\"",
+            "people ::= \"[\" ws " + rep + " ws \"]\"",
+            "person ::= \"{\" ws " + [
+                key("name") + " s40",
+                key("role") + " s40",
+                key("pronouns") + " pr",
+                key("staff") + " yn",
+                key("doing") + " s60",
+                key("holding") + " s40",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("pr", ["he/him", "she/her", "they/them"]),
+            choice("yn", ["yes", "no"]),
+            capped("s40", 40),
+            capped("s60", 60),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q3: doors, entrances, staircases, or onward destinations revealed by the arrival prose.
     static func roomWays(max n: Int = 2) -> String {
         let rep = n <= 1 ? "( way )?" : "( way ( \",\" ws way ){0,\(n - 1)} )?"
         return [
@@ -613,14 +658,14 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
-    /// New-scene redraw Q3: player and companion positions, posture, facing, and togetherness after arrival.
+    /// New-scene redraw Q4: player and everyone in the room — positions, posture, facing, and current activity.
     static func redrawPositions(people: [String], zones: [String], faces: [String]) -> String {
         let z = safe(["stays put"] + zones, max: 60)
         let f = safe(faces.isEmpty ? ["the door"] : faces, max: 50)
         let nm = safe(people, max: 50)
         let peopleRule = nm.isEmpty
             ? #"people ::= "[" ws "]""#
-            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 5) - 1))} )? ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 8) - 1))} )? ws "]""#
         return [
             "root ::= \"{\" ws " + [
                 key("player_where") + " zn",
@@ -635,11 +680,13 @@ enum JSONGrammar {
                 key("where") + " zn",
                 key("sitting") + " yn",
                 key("facing") + " fc",
+                key("doing") + " s60",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             nm.isEmpty ? "" : choice("nm", nm),
             choice("zn", z.isEmpty ? ["stays put"] : z),
             choice("fc", f.isEmpty ? ["the door"] : f),
             choice("yn", ["yes", "no"]),
+            capped("s60", 60),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
