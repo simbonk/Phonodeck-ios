@@ -29,7 +29,7 @@ Phonodeck is an offline-first, voice-driven interactive story engine ("precursor
   - **Kokoro default narrator voice** is `am_michael`. Multi-voice character casting assigns distinct voices that never collide with the narrator.
 - **Keep `"make it so"` hands-free voice send intact** — never remove or alter this mechanic.
 - **No synthetic/robotic procedural ambient audio** — `AmbientSoundscape` uses real `.m4a` audio files only and stays silent on the player's turn.
-- **Keep startup fast:** The 6 curated experiences ship with hand-crafted `PrebuiltWorlds` (~3s start) alongside the option to render fresh from prompt.
+- **Keep startup fast:** The curated experiences ship with hand-crafted `PrebuiltWorlds` (~3s start) alongside the option to render fresh from prompt.
 - **Honest communication:** Don't gloss over flaws or limitations; call out real latency/RAM trade-offs plainly.
 
 ## 3. Codebase & Verification Conventions

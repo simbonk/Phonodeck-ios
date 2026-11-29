@@ -191,7 +191,8 @@ enum ReadChecks {
             check(got == wantType, "RoomBuilder.type(for: \"\(place)\") gave \"\(got)\", wanted \"\(wantType)\"")
         }
 
-        // All 6 curated PrebuiltWorlds load with valid maps, casts, doors, and clocks.
+        // All curated PrebuiltWorlds load with valid maps, casts, doors, clocks, and clean city · year badges.
+        check(CuratedExperiences.all.count == 4, "Expected 4 curated experiences, got \(CuratedExperiences.all.count)")
         for exp in CuratedExperiences.all {
             let built = PrebuiltWorlds.adventure(for: exp, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""))
             check(built != nil, "PrebuiltWorlds missing for \(exp.title)")
@@ -201,6 +202,9 @@ enum ReadChecks {
                 check(r.objects.count >= 3, "Prebuilt \(exp.title) has too few objects (\(r.objects.count))")
                 check(!r.doors.isEmpty, "Prebuilt \(exp.title) missing doors")
                 check(a.clock != nil, "Prebuilt \(exp.title) missing clock")
+                let badge = Fovea.settingBadge(a)
+                check(badge.contains(" · ") && !Fovea.year(a).isEmpty && !Fovea.city(a).isEmpty,
+                      "Prebuilt \(exp.title) settingBadge should include city and year (got \"\(badge)\")")
             }
         }
 

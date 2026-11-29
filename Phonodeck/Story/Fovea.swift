@@ -25,6 +25,30 @@ enum Fovea {
         return String(pool[r])
     }
 
+    /// The story's city or region, cleanly extracted from `setup.world` (e.g. "Paris, 1926, on the Left Bank" -> "Paris",
+    /// "Portsmouth, New Hampshire, 1863" -> "Portsmouth, New Hampshire").
+    static func city(_ a: Adventure) -> String {
+        let raw = a.setup.world.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        // Strip the year and anything after a comma-year clause (", 1926, on the Left Bank" -> "").
+        var cleaned = raw.replacingOccurrences(of: #",?\s*\b(in\s+)?(1[0-9]{3}|20[0-9]{2})\b.*$"#, with: "", options: .regularExpression)
+        cleaned = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.;:-")))
+        if cleaned.isEmpty {
+            // Fallback when the year came first ("1887, London" -> "London").
+            cleaned = raw.replacingOccurrences(of: #"\b(1[0-9]{3}|20[0-9]{2})\b"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.;:-")))
+        }
+        return clip(cleaned, 36)
+    }
+
+    /// Compact "City · Year" badge for the map and story header (e.g. "Paris · 1926", "London · 1887").
+    static func settingBadge(_ a: Adventure) -> String {
+        let c = city(a)
+        let y = year(a)
+        if !c.isEmpty && !y.isEmpty { return "\(c) · \(y)" }
+        return !c.isEmpty ? c : y
+    }
+
     /// The three things every reply gets: the year, the time and the room.
     /// The month a season part names ("late autumn" → November), for the opening's date line.
     /// Read straight off the story's own time words; empty when they name no season.

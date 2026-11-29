@@ -82,13 +82,22 @@ struct StoryView: View {
         let mood = AmbientSoundscape.mood(for: a)
         let hasAudio = AmbientSoundscape.bundleURL(for: mood) != nil
         let soundOn = ambientEnabled && AmbientSoundscape.shared.currentMood != .none
+        let badge = Fovea.settingBadge(a)
         return HStack(spacing: 10) {
             Button { engine.close() } label: {
                 Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 32, height: 36)
             }
             .accessibilityLabel("Menu")
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PHONODECK").font(.caption.bold()).tracking(1.5).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text("PHONODECK").font(.caption.bold()).tracking(1.5).foregroundStyle(Theme.accent)
+                    if !badge.isEmpty {
+                        Text("· " + badge)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                }
                 Text(a.title).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 6)

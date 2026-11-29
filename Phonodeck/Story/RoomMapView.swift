@@ -102,6 +102,20 @@ struct RoomMapView: View {
                 .disabled(app.engine.busy)
             }
         }
+        let setting = Fovea.settingBadge(a)
+        let clockNow = a.clock.map { Continuity.clockText($0) } ?? ""
+        if !setting.isEmpty || !clockNow.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.accent.opacity(0.85))
+                Text([setting, clockNow].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.fg.opacity(0.85))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
         if !room.inside.isEmpty || !room.outside.isEmpty {
             Text([room.inside, room.outside.isEmpty ? "" : "Outside: " + room.outside].filter { !$0.isEmpty }.joined(separator: " "))
                 .font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
