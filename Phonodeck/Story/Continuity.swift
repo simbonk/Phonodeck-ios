@@ -655,7 +655,7 @@ struct PresenceFilter {
     private let runs: Set<String>
     /// The player's own message, squeezed, so a reply that opens by quoting it loses that line.
     private let playerKey: String
-    private static let boundary = try! NSRegularExpression(pattern: #"[.!?…]["”’]?\s+(?=\S)"#)
+    private static let boundary = try! NSRegularExpression(pattern: #"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bProf)(?<!\bCapt)(?<!\bCmdr)(?<!\bLt)(?<!\bSgt)(?<!\bSt)[.!?…]["”’]?\s+(?=\S)"#)
     private static let arrival = try! NSRegularExpression(
         pattern: #"\b(arrives?|enters?|joins?|returns?|approach(es)?|catch(es)? up|(walks?|comes?|steps?|hurries|runs?|strides?|slips?|wanders?|climbs?|pushes) (in|into|up|over|out|through|back|down|toward|towards)|calls? (out|over|from)|voice (carries|comes|calls|drifts)|on the (phone|radio|line))\b"#,
         options: [.caseInsensitive])
@@ -698,9 +698,12 @@ struct PresenceFilter {
         var names: [String] = []
         for p in absent {
             names.append(p.name)
-            if let first = p.name.split(separator: " ").first.map(String.init), first.count >= 3, first != p.name { names.append(first) }
+            let plain = Cards.withoutTitle(p.name)
+            if plain.count >= 3, plain != p.name { names.append(plain) }
+            let first = Cards.first(p.name)
+            if first.count >= 3, first != p.name, first != plain { names.append(first) }
         }
-        names = names.filter { $0.count >= 3 && $0.first?.isUppercase == true }.sorted { $0.count > $1.count }
+        names = Array(Set(names.filter { $0.count >= 3 && $0.first?.isUppercase == true })).sorted { $0.count > $1.count }
         let roles = absent.flatMap(\.also).filter { $0.count >= 5 }.sorted { $0.count > $1.count }
         var re: NSRegularExpression?
         if !names.isEmpty || !roles.isEmpty {

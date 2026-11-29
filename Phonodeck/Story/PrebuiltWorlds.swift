@@ -13,8 +13,17 @@ enum PrebuiltWorlds {
         CuratedExperiences.apothecaryCure.id,
     ]
 
+    static let guidedMissionIDs: Set<UUID> = [
+        CuratedExperiences.quietOrbit.id,
+        CuratedExperiences.apothecaryCure.id,
+    ]
+
     static func hasPrebuilt(_ id: UUID) -> Bool {
         supportedIDs.contains(id)
+    }
+
+    static func hasGuidedMission(_ id: UUID) -> Bool {
+        guidedMissionIDs.contains(id)
     }
 
     static func summary(for id: UUID) -> String? {
@@ -858,7 +867,7 @@ enum PrebuiltWorlds {
                 CaseClue(
                     id: "tractor_flare",
                     title: "Ion-flare masked tractor pull",
-                    detail: "Chief Engineer Nadia Koval explains a raw tractor beam would light up the night sky like a second sun, EXCEPT she can mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare using the auxiliary deflector—leaving only a faint aurora to eyes below.",
+                    detail: "Chief Engineer Nadia Koval explains a raw tractor beam would light up the night sky like a second sun, EXCEPT her auxiliary deflector is already pre-charged and ready to mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare—leaving only a faint aurora to eyes below, waiting only on your command.",
                     hint: "Share your engineering workaround clearly once the captain arrives.",
                     sourceKind: .person, sourceName: nadia.name, room: engName, gateKind: .open
                 ),
@@ -874,11 +883,12 @@ enum PrebuiltWorlds {
                     title: "Open coastal weather frequency",
                     detail: "Dr. Emil Sato found the glider's primitive shortwave receiver is still tuned to an open coastal weather channel—you could calmly talk the pilot down pretending to be a distant island weather tower while Nadia's masked beam steadies her wings!",
                     hint: "Mention quietly that the shortwave receiver is crackling on the console; only suggest pretending to be a coastal weather tower if the captain asks about their radio, earns your trust, or mentions Nadia's masked pull.",
-                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .requiresClue, gateTarget: "tractor_flare"
+                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .requiresClue, gateTarget: "tractor_flare",
+                    trigger: "their shortwave radio, talking to the pilot, or Nadia's masked tractor pull"
                 ),
             ],
             readyThreshold: 3,
-            finalePrompt: "The captain now has enough reports to make the final rescue call (on The Bridge or over comms): (1) how to stabilize/catch the glider (masked ion-flare beam vs. direct pull vs. remote guidance), (2) whether to speak on their weather radio or stay silent, and (3) how to set them safely on course for the island clinic without breaking cover. When the captain gives clear final orders, play out a vivid, triumphant rescue sequence with the crew executing their exact plan!",
+            finalePrompt: "All key reports are in and the Meridian's systems are ready—no extra data packets or calibration steps are needed! Tell the captain plainly that the crew is ready for their final rescue call (here over comms or back on The Bridge): (1) how to stabilize the glider (masked ion-flare beam vs. direct pull vs. remote guidance), (2) whether to speak on their weather radio or stay silent, and (3) guiding them safely toward the island clinic without breaking cover. The moment the captain gives clear final orders, play out a vivid, triumphant rescue sequence with the crew executing their exact plan!",
             signpost: "Check Engineering Deck (north lift) for Chief Nadia Koval's rescue mechanics, and the Sensor Bay (west door) for Dr. Emil Sato's bio-scans."
         )
 
@@ -905,7 +915,7 @@ enum PrebuiltWorlds {
             scene: "Soft amber telemetry glows across the quiet Bridge of the Meridian as storm-swirled blue clouds turn slowly across the forward viewscreen. At the helm console ahead of you, Helmsman Oren Pike holds silent orbit with steady hands. Beside your command chair, Commander Tala Reyes studies a mission datapad showing a tiny blinking craft fighting the upper atmosphere.",
             things: ["wide orbital viewscreen", "helm control console", "captain's command chair", "tactical and comms station", "mission status datapad"],
             ambience: "A low, comforting bridge hum, soft intermittent sonar-like telemetry chimes, and the quiet shuffle of boots on deck plating.",
-            body: "alert and composed in your command chair",
+            body: "alert and composed",
             feels: "steady, responsible, determined to find a humane solution",
             cast: [tala, oren, nadia, emil],
             whereabouts: [
@@ -1074,14 +1084,16 @@ enum PrebuiltWorlds {
                     title: "Soren's well-meaning 'courage tea' mix-up",
                     detail: "Soren confesses with rosy cheeks: Otto was quietly nervous about the Harvest Festival judging, so Soren slipped what he thought was a 'courage herb' into Otto's tea—accidentally using Old Maren's sleepy silver-poppy instead!",
                     hint: "Act nervous, fidget with your brass gear, and avoid mentioning the tea unless the healer gently asks about Otto's tea/silver-poppy or reassures you kindly.",
-                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "moonleaf_gift"
+                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "moonleaf_gift",
+                    trigger: "Otto's morning tea, sleepy silver-poppy, or reassuring Soren kindly"
                 ),
                 CaseClue(
                     id: "counter_tincture",
                     title: "Soren's amber counter-tincture",
                     detail: "Relieved by your kindness, Soren hands over the corked amber counter-tincture vial—steeping three drops with Old Maren's moonleaf sprig back at The Sunlit Bakery will wake Master Baker Otto gently with zero headache!",
                     hint: "Keep the amber vial tucked half-hidden behind the pendulum until you confess about the tea.",
-                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "botched_charm"
+                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "botched_charm",
+                    trigger: "a cure, remedy, counter-tincture, or how to wake Otto"
                 ),
             ],
             readyThreshold: 3,

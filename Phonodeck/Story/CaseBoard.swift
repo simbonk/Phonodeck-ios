@@ -38,7 +38,54 @@ struct CaseClue: Codable, Hashable, Identifiable {
     var gateKind: GateKind
     /// Person name (for `.trust`), prerequisite clue ID (for `.requiresClue`), or item name (for `.requiresItem`).
     var gateTarget: String = ""
+    /// Natural-language topics/triggers for `.requiresClue` checks (falls back to `title` if empty).
+    var trigger: String = ""
     var discovered: Bool = false
+
+    init(
+        id: String,
+        title: String,
+        detail: String,
+        hint: String,
+        sourceKind: SourceKind,
+        sourceName: String,
+        room: String,
+        gateKind: GateKind,
+        gateTarget: String = "",
+        trigger: String = "",
+        discovered: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.hint = hint
+        self.sourceKind = sourceKind
+        self.sourceName = sourceName
+        self.room = room
+        self.gateKind = gateKind
+        self.gateTarget = gateTarget
+        self.trigger = trigger
+        self.discovered = discovered
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, discovered
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        detail = try c.decode(String.self, forKey: .detail)
+        hint = try c.decodeIfPresent(String.self, forKey: .hint) ?? ""
+        sourceKind = try c.decode(SourceKind.self, forKey: .sourceKind)
+        sourceName = try c.decode(String.self, forKey: .sourceName)
+        room = try c.decodeIfPresent(String.self, forKey: .room) ?? ""
+        gateKind = try c.decode(GateKind.self, forKey: .gateKind)
+        gateTarget = try c.decodeIfPresent(String.self, forKey: .gateTarget) ?? ""
+        trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
+        discovered = try c.decodeIfPresent(Bool.self, forKey: .discovered) ?? false
+    }
 }
 
 struct CaseBoard: Codable, Hashable {
@@ -60,13 +107,14 @@ struct CaseBoard: Codable, Hashable {
         clues.first { $0.id == id }
     }
 
-    /// Clues held by `partner` that are locked behind `.requiresClue` whose prerequisite is ALREADY discovered.
-    func eligibleConfrontations(talkingTo partner: String) -> [CaseClue] {
+    /// Clues held by `partner` (in `room`, if specified) that are locked behind `.requiresClue` whose prerequisite is ALREADY discovered.
+    func eligibleConfrontations(talkingTo partner: String, room: String = "") -> [CaseClue] {
         guard !partner.isEmpty else { return [] }
         return clues.filter { c in
             !c.discovered
                 && c.sourceKind == .person
                 && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+                && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
                 && c.gateKind == .requiresClue
                 && (clue(id: c.gateTarget)?.discovered == true)
         }
@@ -171,26 +219,31 @@ struct CaseBoard: Codable, Hashable {
             out.append("ALREADY DISCOVERED BY THE PLAYER: \(lines)")
         }
 
-        // Subtle locked hints for the current partner (anti-spoiler: NEVER reveal c.detail!).
+        // Subtle locked hints for the current partner ONLY when in their room (anti-spoiler: NEVER reveal c.detail!).
         if !partner.isEmpty {
             let lockedForPartner = clues.filter {
-                !$0.discovered && $0.sourceKind == .person && $0.sourceName.caseInsensitiveCompare(partner) == .orderedSame && !$0.hint.isEmpty
+                !$0.discovered
+                    && $0.sourceKind == .person
+                    && $0.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+                    && ($0.room.isEmpty || $0.room.caseInsensitiveCompare(room) == .orderedSame)
+                    && !$0.hint.isEmpty
             }
             for c in lockedForPartner {
                 out.append("BEHAVIOURAL CUE FOR \(partner.uppercased()) (do NOT spoil their hidden secret yet): \(c.hint)")
             }
         }
 
-        // Natural signposting toward connected rooms that still have clues or crew to check in with.
-        let unvisitedOrPendingRooms: [String] = Array(Set(clues.filter { !$0.discovered }.map(\.room)))
-            .filter { !$0.isEmpty && $0.caseInsensitiveCompare(room) != .orderedSame }
-            .sorted()
-        if !unvisitedOrPendingRooms.isEmpty {
-            out.append("HELPFUL SIGNPOST (mention naturally if the player asks where to go or pauses): \(unvisitedOrPendingRooms.joined(separator: ", ")) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
-        }
-
         if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
+            out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(partner.isEmpty ? "the character" : Cards.first(partner)) confirm everything is ready and invite the player's final command or decision plainly.")
+        } else {
+            // Natural signposting toward connected rooms that still have clues or crew to check in with.
+            let unvisitedOrPendingRooms: [String] = Array(Set(clues.filter { !$0.discovered }.map(\.room)))
+                .filter { !$0.isEmpty && $0.caseInsensitiveCompare(room) != .orderedSame }
+                .sorted()
+            if !unvisitedOrPendingRooms.isEmpty {
+                out.append("HELPFUL SIGNPOST (mention naturally if the player asks where to go or pauses): \(unvisitedOrPendingRooms.joined(separator: ", ")) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
+            }
         }
         return out
     }
@@ -203,6 +256,9 @@ struct CaseBoard: Codable, Hashable {
         } else {
             lines.append("Clues/reports gathered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) (\($0.detail))" }.joined(separator: "; "))
         }
+        if isReadyForFinale {
+            lines.append("Status: All key reports are gathered — ready for the player's final decision or command.")
+        }
         let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
         if !connected.isEmpty {
             lines.append("Other rooms you can go to: \(connected.joined(separator: ", ")).")
@@ -212,8 +268,9 @@ struct CaseBoard: Codable, Hashable {
 
     /// Tiny single-question AI prompt (~0.8s) run ONLY when talking to an NPC who has an eligible locked clue.
     static func confrontationPrompt(clue: CaseClue, partner: String, input: String) -> String {
-        """
-        Decide ONLY whether the player is asking about, pressing on, or gently confronting \(partner) regarding: \(clue.title).
+        let topic = clue.trigger.isEmpty ? clue.title : "\(clue.title) (\(clue.trigger))"
+        return """
+        Decide ONLY whether the player is asking about, mentioning, pressing on, or gently confronting \(partner) regarding: \(topic).
 
         PLAYER: \(Fovea.clip(input, 260))
 

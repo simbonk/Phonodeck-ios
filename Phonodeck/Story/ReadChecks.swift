@@ -570,9 +570,29 @@ enum ReadChecks {
         }
 
         // Guided Multi-Room Adventures: The Quiet Orbit & The Apothecary's Cure
+        check(CuratedExperiences.guidedAdventures.count == 2 && CuratedExperiences.openExperiences.count == 4
+              && CuratedExperiences.guidedAdventures.count + CuratedExperiences.openExperiences.count == CuratedExperiences.all.count,
+              "CuratedExperiences should cleanly partition into 2 guided adventures and 4 open experiences")
+        check(Cards.first("Dr. Emil Sato") == "Emil"
+              && Cards.first("Chief Engineer Nadia Koval") == "Nadia"
+              && Cards.first("Commander Tala Reyes") == "Tala"
+              && Cards.first("Helmsman Oren Pike") == "Oren"
+              && Cards.first("Old Maren") == "Maren"
+              && Cards.first("Master Baker Otto") == "Otto"
+              && Cards.first("The police constable") == "constable",
+              "Cards.first should strip titles/ranks so regex/voice/fovea match given names")
+        do {
+            var pf = PresenceFilter(absent: [.init(name: "Dr. Emil Sato", at: "Sensor Bay")])
+            let out1 = pf.feed("The door opens. Dr. Emil Sato is hunched over the console. Nadia looks up.")
+            let out2 = pf.finish(restore: false)
+            let combined = out1 + out2
+            check(!combined.contains("Dr. Emil Sato") && combined.contains("Nadia looks up"),
+                  "PresenceFilter must catch absent titled NPCs like 'Dr. Emil Sato is hunched over' without splitting on 'Dr.': \(combined)")
+        }
         if var orbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(orbit.rooms.count == 3, "The Quiet Orbit should have 3 prebuilt rooms, got \(orbit.rooms.count)")
             check(orbit.caseBoard?.clues.count == 4, "The Quiet Orbit should have 4 clues")
+            check(!orbit.body.lowercased().contains("command chair"), "Quiet Orbit initial body must not hardcode 'command chair': \(orbit.body)")
             let mp = TurnRouter.movePrompt(in: orbit, input: "We head down to engineering together.", parts: nil)
             check(mp.contains("EXITS / OTHER ROOMS") && mp.contains("Engineering Deck") && mp.contains("Sensor Bay"),
                   "TurnRouter.movePrompt must list connected rooms under EXITS / OTHER ROOMS so going to Engineering Deck returns leave_room")
@@ -581,18 +601,42 @@ enum ReadChecks {
                 let preLines = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
                 check(!preLines.contains("pretending to be a distant island weather tower"),
                       "CaseBoard leaked locked radio_channel detail before unlock!")
-                check(b0.eligibleConfrontations(talkingTo: "Dr. Emil Sato").isEmpty,
+                check(b0.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay").isEmpty,
                       "radio_channel must NOT be eligible before tractor_flare is discovered")
+                // Room-scoping: Emil's Sensor Bay behavioural cue must NEVER leak into Engineering Deck.
+                let wrongRoom = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
+                check(!wrongRoom.contains("BEHAVIOURAL CUE FOR DR. EMIL SATO"),
+                      "CaseBoard leaked Dr. Emil Sato's Sensor Bay cue into Engineering Deck!")
             }
-            // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval and unlocks tractor_flare.
+            // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval, clears stale addressee from previous room, and unlocks tractor_flare.
             orbit.location = "Engineering Deck"
+            for i in orbit.whereabouts.indices where orbit.whereabouts[i].here != false {
+                orbit.whereabouts[i].here = false; orbit.whereabouts[i].engaged = false
+            }
             let rejoinedEng = StoryEngine.rejoin(&orbit)
             check(rejoinedEng.contains("Chief Engineer Nadia Koval"), "Moving to Engineering Deck should rejoin Nadia Koval: \(rejoinedEng)")
+            let arr = StoryEngine.resolveArrivalAddressee(to: "Dr. Emil Sato", alsoTo: "", whereabouts: orbit.whereabouts)
+            check(arr.to == "Chief Engineer Nadia Koval" && arr.autoEngageIndex != nil,
+                  "resolveArrivalAddressee must drop stale previous-room addressee 'Dr. Emil Sato' and engage Nadia: \(arr)")
             if var b = orbit.caseBoard {
+                let openedBridge = b.unlockOpen(room: "The Bridge", talkingTo: "Commander Tala Reyes", inspectedObjects: [])
+                check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Talking to Tala on Bridge should unlock orbital_decay")
                 let openedEng = b.unlockOpen(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval", inspectedObjects: [])
                 check(openedEng.contains(where: { $0.id == "tractor_flare" }), "Talking to Nadia in Engineering should unlock tractor_flare")
-                check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato").contains(where: { $0.id == "radio_channel" }),
-                      "radio_channel should become eligible once tractor_flare is discovered")
+                check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Engineering Deck").isEmpty,
+                      "radio_channel must NOT fire confrontation check while in Engineering Deck")
+                let eligible = b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay")
+                check(eligible.contains(where: { $0.id == "radio_channel" }),
+                      "radio_channel should become eligible in Sensor Bay once tractor_flare is discovered")
+                if let rc = eligible.first {
+                    let cp = CaseBoard.confrontationPrompt(clue: rc, partner: "Dr. Emil Sato", input: "Nadia can mask a tractor pull")
+                    check(cp.contains("Nadia's masked tractor pull"), "confrontationPrompt should include clue trigger hint")
+                }
+                _ = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
+                check(b.isReadyForFinale, "Discovering 3/4 leads should activate isReadyForFinale")
+                let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
+                check(!readyLines.contains("HELPFUL SIGNPOST") && readyLines.contains("READY FOR DECISION / FINALE") && readyLines.contains("PACING:"),
+                      "Once ready for finale, briefingLines must drop HELPFUL SIGNPOST and inject anti-loop PACING")
                 check(CaseBoard.parseConfrontation(#"{"asked":"yes"}"#) && !CaseBoard.parseConfrontation(#"{"asked":"no"}"#),
                       "CaseBoard.parseConfrontation failed")
             }
@@ -608,7 +652,7 @@ enum ReadChecks {
             if var b = cure.caseBoard {
                 let openedGreen = b.unlockOpen(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren", inspectedObjects: [])
                 check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Talking to Old Maren should unlock moonleaf_gift")
-                check(b.eligibleConfrontations(talkingTo: "Soren").contains(where: { $0.id == "botched_charm" }),
+                check(b.eligibleConfrontations(talkingTo: "Soren", room: "The Clockmaker's Workshop").contains(where: { $0.id == "botched_charm" }),
                       "Soren's botched_charm should become eligible after moonleaf_gift")
             }
         }

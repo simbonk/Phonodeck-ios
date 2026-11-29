@@ -16,7 +16,7 @@ struct CuratorQuestion: Equatable {
 
 enum CuratorQuestions {
     static let me = CuratorQuestion(id: "me", kind: .me, q: "About you in the game", h: "These can be made up: play as anyone you like. Your name, age and gender shape the whole story. They're saved in Settings for next time.")
-    static let pick = CuratorQuestion(id: "pick", kind: .pick, q: "Choose an experience", h: "Curated experiences are hand-made worlds built around a feeling — step straight into a ready-built room or render a fresh one from the prompt, or build your own world.")
+    static let pick = CuratorQuestion(id: "pick", kind: .pick, q: "Choose an experience", h: "Pick a Guided Adventure (multi-room mission with clues, story nudges, and an ending), an Open Experience (no plot or pushes — just linger and talk), or build your own world.")
     static let feeling = CuratorQuestion(id: "feeling", q: "What feeling do you want to come away with?", h: "The Phonodeck is a mirror: it gives back what you bring to it. Delivering this feeling is the Game Master's main goal, and the whole story bends toward it. The more specific, the better. Stuck? Tap More ideas.", ph: "e.g. the cosy feeling of a snow day with nowhere to be")
     static let mode = CuratorQuestion(id: "mode", kind: .mode, q: "How do you want to play?", h: "A curated story has a hidden plot with a beginning, middle and end, which bends (or waits) when you're happy elsewhere. The experience simulator has no plot at all: just a richly painted world, your own goal and the feeling.",
                                       c: ["Curated story (a plot that bends to you)", "Experience simulator (no plot, just the world and the feeling)"], single: true)
@@ -160,10 +160,11 @@ struct CuratorView: View {
 
     private var hint: String {
         if q.kind == .pick, let p = preset {
+            let kind = p.simulator ? "Open Experience (no plot or pushes)" : "Guided Adventure (mission, clues & ending)"
             if hasPrebuilt {
-                return "\(p.title) · \(p.feeling). Pick a ready-built room for an instant start, or render everything fresh from the prompt."
+                return "\(p.title) · \(kind). Pick a ready-built start for an instant launch, or render everything fresh from the prompt."
             }
-            return "\(p.title): every detail is filled in (feeling: \(p.feeling)). Edit the description if you like, then tap Build my world."
+            return "\(p.title) · \(kind). Edit the description if you like, then tap Build my world."
         }
         return q.h
     }
@@ -268,22 +269,67 @@ struct CuratorView: View {
                         .font(.subheadline).opacity(0.8)
                 }
             }
-            Caps(text: "Curated experiences", color: Theme.dim).padding(.top, 8)
-            presetGrid(CuratedExperiences.all)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "map.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                    Caps(text: "Guided adventures · Mission & story pushes", color: Theme.accent)
+                }
+                Text("Multi-room stories with a clear goal, clues to uncover, gentle story nudges, and an ending.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.top, 10)
+            presetGrid(CuratedExperiences.guidedAdventures)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.dim)
+                    Caps(text: "Open experiences · No plot, just be there", color: Theme.dim)
+                }
+                Text("No mission, checklist, or story pushes — just step into a rich scene, linger, and talk freely.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+            }
+            .padding(.top, 12)
+            presetGrid(CuratedExperiences.openExperiences)
+
             if !app.library.imported.isEmpty {
-                Caps(text: "Shared with you", color: Theme.dim).padding(.top, 8)
+                Caps(text: "Shared with you", color: Theme.dim).padding(.top, 10)
                 presetGrid(app.library.imported)
             }
             if let p = preset {
                 VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: p.simulator ? "sparkles" : "map.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(p.simulator ? Theme.dim : Theme.accent)
+                        Text(p.simulator
+                             ? "Open Experience — no plot or mission pushes; purely freeform conversation and atmosphere."
+                             : "Guided Adventure — includes Mission Notes, multi-room leads, story nudges, and a climax.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((p.simulator ? Theme.panel : Theme.accent.opacity(0.10)), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.simulator ? Theme.line : Theme.accent.opacity(0.35)))
+                    .padding(.top, 6)
+
                     if PrebuiltWorlds.hasPrebuilt(p.id) {
-                        Caps(text: "How to start \(p.title)", color: Theme.dim).padding(.top, 8)
+                        Caps(text: "How to start \(p.title)", color: Theme.dim).padding(.top, 4)
                         setupModeCard(
                             selected: !renderFresh,
                             icon: "bolt.fill",
-                            title: "Ready-built room & cast",
+                            title: PrebuiltWorlds.hasGuidedMission(p.id) ? "Ready-built rooms & mission" : "Ready-built room & cast",
                             badge: "Fast · ~3s",
-                            subtitle: "The room layout, props, and character backstories are already settled — step straight into the opening scene.",
+                            subtitle: PrebuiltWorlds.hasGuidedMission(p.id)
+                                ? "All connected rooms, cast, and Mission Notes are already settled — step straight into the opening scene."
+                                : "The room layout, props, and character backstories are already settled — step straight into the opening scene.",
                             footnote: PrebuiltWorlds.summary(for: p.id)
                         ) {
                             withAnimation(.easeOut(duration: 0.18)) { renderFresh = false }
@@ -370,6 +416,7 @@ struct CuratorView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 8)], spacing: 8) {
             ForEach(list) { p in
                 let sel = preset?.id == p.id
+                let isGuided = !p.simulator
                 Button {
                     if sel {
                         preset = nil
@@ -381,17 +428,44 @@ struct CuratorView: View {
                         buildOwn = false
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Label(isGuided ? "Guided Adventure" : "Open Experience",
+                                  systemImage: isGuided ? "map.fill" : "sparkles")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    sel
+                                        ? Theme.onAccent.opacity(0.20)
+                                        : (isGuided ? Theme.accent.opacity(0.16) : Theme.fg.opacity(0.08)),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(sel ? Theme.onAccent : (isGuided ? Theme.accent : Theme.dim))
+                            Spacer(minLength: 4)
+                            Text(isGuided
+                                 ? (PrebuiltWorlds.hasGuidedMission(p.id) ? "3 rooms · Mission" : "Plot & pushes")
+                                 : "Freeform · No plot")
+                                .font(.caption2)
+                                .opacity(sel ? 0.85 : 0.65)
+                                .lineLimit(1)
+                        }
                         Text(p.title).font(.subheadline.weight(.semibold))
-                        Text(p.feeling).font(.caption).opacity(0.75)
-                        Text("\(p.simulator ? "Experience" : "Story")\(PrebuiltWorlds.hasPrebuilt(p.id) ? " · Ready-built or fresh" : "")\(p.author.isEmpty ? "" : " · by \(p.author)")")
-                            .font(.caption2).opacity(0.6)
+                        Text(p.feeling).font(.caption).opacity(0.78)
+                        if PrebuiltWorlds.hasPrebuilt(p.id) || !p.author.isEmpty {
+                            Text("\(PrebuiltWorlds.hasPrebuilt(p.id) ? "Ready-built or fresh" : "")\(PrebuiltWorlds.hasPrebuilt(p.id) && !p.author.isEmpty ? " · " : "")\(p.author.isEmpty ? "" : "by \(p.author)")")
+                                .font(.caption2).opacity(0.6)
+                        }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
                     .padding(12)
                     .foregroundStyle(sel ? Theme.onAccent : Theme.fg)
                     .background(sel ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(sel ? Theme.accent : Theme.line))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(sel ? Theme.accent : (isGuided ? Theme.accent.opacity(0.35) : Theme.line),
+                                    lineWidth: sel || isGuided ? 1.2 : 1)
+                    )
                 }
                 .buttonStyle(.plain)
             }

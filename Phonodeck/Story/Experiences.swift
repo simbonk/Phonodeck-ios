@@ -4,6 +4,10 @@ import Foundation
 /// can export and share.
 enum CuratedExperiences {
     static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon, quietOrbit, apothecaryCure]
+    /// Multi-room guided adventures with missions, clues, story nudges, and a climax/ending.
+    static var guidedAdventures: [Experience] { all.filter { !$0.simulator } }
+    /// Freeform open experiences with no plot or pushes — just atmosphere and living conversation.
+    static var openExperiences: [Experience] { all.filter(\.simulator) }
 
     static var speakeasy: Experience {
         var e = Experience()

@@ -123,6 +123,15 @@ struct WorldView: View {
             Text(board.objective)
                 .font(.footnote)
                 .foregroundStyle(Theme.fg)
+            if board.isReadyForFinale {
+                Label("All key leads gathered — ready for your final decision or command whenever you're ready.", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            }
             if !board.discoveredClues.isEmpty {
                 Divider()
                 ForEach(board.discoveredClues) { clue in

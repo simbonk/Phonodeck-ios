@@ -33,13 +33,40 @@ enum Cards {
     }
 
     static func clip(_ s: String, _ n: Int) -> String { s.count <= n ? s : String(s.prefix(n)) + "…" }
-    /// The word a person goes by: their first name, or, for someone known only by what they are
-    /// ("The police constable"), the last word ("constable"). Never "The": that matched every
-    /// sentence, so a role-named newcomer counted as shown in any story and followed the player around.
+    private static let leadingTitles: Set<String> = [
+        "dr", "mr", "mrs", "ms", "miss", "prof", "professor", "doctor",
+        "sir", "lady", "lord", "dame", "madam", "madame", "monsieur",
+        "capt", "captain", "cmdr", "commander", "lt", "lieutenant", "ensign",
+        "admiral", "general", "colonel", "major", "sergeant", "sgt", "corporal",
+        "chief", "engineer", "helmsman", "officer", "constable", "detective", "inspector",
+        "master", "baker", "father", "mother", "sister", "brother", "elder",
+        "old", "young", "little", "big", "uncle", "aunt", "king", "queen", "prince", "princess"
+    ]
+
+    /// The person's name with leading honorifics/ranks stripped (e.g. "Dr. Emil Sato" -> "Emil Sato").
+    static func withoutTitle(_ name: String) -> String {
+        let words = name.split(separator: " ").map(String.init)
+        guard words.count >= 2 else { return name }
+        var idx = 0
+        while idx < words.count - 1 {
+            let clean = words[idx].trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            if leadingTitles.contains(clean) {
+                idx += 1
+            } else {
+                break
+            }
+        }
+        return words[idx...].joined(separator: " ")
+    }
+
+    /// The word a person goes by: their given name (skipping leading titles/ranks like "Dr." or
+    /// "Chief Engineer"), or, for someone known only by what they are ("The police constable"),
+    /// the last word ("constable"). Never "The" or "Dr.": punctuation breaks regex word boundaries.
     static func first(_ name: String) -> String {
         let words = name.split(separator: " ").map(String.init)
         if words.count >= 2, ["the", "a", "an"].contains(words[0].lowercased()) { return words.last ?? name }
-        return words.first ?? name
+        let stripped = withoutTitle(name).split(separator: " ").map(String.init)
+        return stripped.first ?? words.first ?? name
     }
 
     /// Words worth matching on: four letters or more, and not the small words every sentence has.

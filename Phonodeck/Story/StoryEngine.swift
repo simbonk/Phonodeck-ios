@@ -1255,6 +1255,30 @@ final class StoryEngine {
         return back
     }
 
+    /// Resolves who the player is talking to right after arriving in a different room.
+    /// Drops any stale addressee left behind in the previous room (since `TurnRouter` ran before
+    /// the room transition) and engages a stationed local NPC when entering alone.
+    static func resolveArrivalAddressee(to: String, alsoTo: String, whereabouts: [Whereabout]) -> (to: String, alsoTo: String, autoEngageIndex: Int?) {
+        let present = Set(whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+        var nextTo = present.contains(to.lowercased()) ? to : ""
+        var nextAlso = present.contains(alsoTo.lowercased()) ? alsoTo : ""
+        if nextTo.isEmpty, !nextAlso.isEmpty {
+            nextTo = nextAlso
+            nextAlso = ""
+        }
+        let alreadyEngaged = whereabouts.contains { $0.here != false && $0.engaged == true }
+        var autoEngageIndex: Int? = nil
+        if !alreadyEngaged {
+            if !nextTo.isEmpty, let idx = whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(nextTo) == .orderedSame }) {
+                autoEngageIndex = idx
+            } else if let firstLocal = whereabouts.firstIndex(where: { $0.here != false }) {
+                autoEngageIndex = firstLocal
+                nextTo = whereabouts[firstLocal].name
+            }
+        }
+        return (nextTo, nextAlso, autoEngageIndex)
+    }
+
     /// "walter pruitt" from a model that wrote names in lower case: "Walter Pruitt". A role used
     /// as a name ("the young man") and anything already capitalised stay as they are.
     static func properName(_ n: String) -> String {
@@ -2289,8 +2313,8 @@ final class StoryEngine {
             read.to = invited
         }
         let everyone = input.range(of: #"(?i)\b(them|both|everyone|everybody|each of|all of (you|them)|you two|all three|the two of)\b"#, options: .regularExpression) != nil
-        let addressed = read.to.lowercased().split(separator: " ").first.map(String.init) ?? ""
-        let alsoAddressed = read.alsoTo.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        let addressed = Cards.first(read.to).lowercased()
+        let alsoAddressed = Cards.first(read.alsoTo).lowercased()
         let from = a.location
 
         // Someone else leaving, in the player's words: the player stays where they are.
@@ -2333,7 +2357,7 @@ final class StoryEngine {
         }
         for i in a.whereabouts.indices {
             let fullName = a.whereabouts[i].name
-            let first = fullName.lowercased().split(separator: " ").first.map(String.init) ?? ""
+            let first = Cards.first(fullName).lowercased()
             if first == me || first == "you" || first.isEmpty { continue }
             let isTarget = first == addressed || (!alsoAddressed.isEmpty && first == alsoAddressed)
             if leaving {
@@ -2877,11 +2901,9 @@ final class StoryEngine {
             if !a.location.isEmpty, a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame {
                 for n in Self.rejoin(&a) { step("Back with you → " + n) }
             }
-            let facingNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
-            step("Who are you talking to? → " + (facingNow.isEmpty ? "nobody in particular" : facingNow.joined(separator: ", ")))
+            let companionsNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
             let movedNow = a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
-            step("Are you going anywhere? → " + (movedNow ? (a.location.isEmpty ? "somewhere new" : a.location) : "staying"))
-            let arrived = !a.location.isEmpty && a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
+            let arrived = !a.location.isEmpty && movedNow
             arrivedThisTurn = arrived
             if arrived {
                 a.spot = ""
@@ -2893,19 +2915,30 @@ final class StoryEngine {
                         a.whereabouts[idx].doing = ""
                     }
                 }
-                // If entering a connected room alone and a local NPC is stationed here, engage them automatically so they greet you right away.
-                let alreadyEngaged = a.whereabouts.contains { $0.here != false && $0.engaged == true }
-                if !alreadyEngaged, let firstLocal = a.whereabouts.firstIndex(where: { $0.here != false }) {
-                    a.whereabouts[firstLocal].engaged = true
-                    if var r = read, r.to.isEmpty {
-                        r.to = a.whereabouts[firstLocal].name
-                        read = r
-                    }
+                // Clear any stale addressee left behind in the previous room (TurnRouter ran before
+                // the transition), then auto-engage a stationed local NPC if entering alone.
+                let resolved = Self.resolveArrivalAddressee(to: read?.to ?? "", alsoTo: read?.alsoTo ?? "", whereabouts: a.whereabouts)
+                if let idx = resolved.autoEngageIndex {
+                    a.whereabouts[idx].engaged = true
                 }
-                if arrivedTogetherThisTurn, !facingNow.isEmpty {
-                    extra.append("You and " + facingNow.joined(separator: " and ") + " arrive right beside each other, staying close together.")
+                if var r = read {
+                    r.to = resolved.to
+                    r.alsoTo = resolved.alsoTo
+                    read = r
+                }
+                if !resolved.to.isEmpty {
+                    focusThisTurn = resolved.to
+                } else if !focusThisTurn.isEmpty, !a.whereabouts.contains(where: { $0.here != false && $0.name.caseInsensitiveCompare(focusThisTurn) == .orderedSame }) {
+                    focusThisTurn = ""
+                }
+                lastRead = "to " + (resolved.to.isEmpty ? "nobody" : resolved.to) + "; going: " + a.location
+                if arrivedTogetherThisTurn, !companionsNow.isEmpty {
+                    extra.append("You and " + companionsNow.joined(separator: " and ") + " arrive right beside each other, staying close together.")
                 }
             }
+            let facingNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
+            step("Who are you talking to? → " + (facingNow.isEmpty ? "nobody in particular" : facingNow.joined(separator: ", ")))
+            step("Are you going anywhere? → " + (movedNow ? (a.location.isEmpty ? "somewhere new" : a.location) : "staying"))
             if arrived, !a.rooms.contains(where: { $0.name.caseInsensitiveCompare(a.location) == .orderedSame }) {
                 stage = "Drawing " + a.location
                 lapFrom = Date()
@@ -3208,7 +3241,7 @@ final class StoryEngine {
                 for hand in handedOverThisTurn {
                     newlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
                 }
-                if let candidate = board.eligibleConfrontations(talkingTo: partnerNow).first {
+                if let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
                     let q = CaseBoard.confrontationPrompt(clue: candidate, partner: partnerNow, input: input)
                     let q0 = Date()
                     let raw = (try? await llm.complete(
@@ -6868,7 +6901,7 @@ final class StoryEngine {
             // Only people genuinely elsewhere (in another location) are filtered out. People in
             // the same room are allowed to live and react naturally.
             guard w.here == false, w.heading.isEmpty else { return nil }
-            let first = w.name.lowercased().split(separator: " ").first.map(String.init) ?? w.name.lowercased()
+            let first = Cards.first(w.name).lowercased()
             if first == me || first == "you" || first.count < 3 { return nil }
             if said.contains(first) || planned.contains(first) { return nil }
             if !returnerThisTurn.isEmpty, w.name.caseInsensitiveCompare(returnerThisTurn) == .orderedSame { return nil }

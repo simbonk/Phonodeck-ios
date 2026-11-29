@@ -160,7 +160,27 @@ struct PhonodeckHome: View {
                         Text(line).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                     chainLines(a)
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 6) {
+                        if let board = a.caseBoard {
+                            let ready = board.isReadyForFinale && !a.ended
+                            Label(ready ? "Guided · Ready" : "Guided · \(board.discoveredCount)/\(board.clues.count)",
+                                  systemImage: ready ? "checkmark.seal.fill" : "map.fill")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background((ready ? Color.green : Theme.accent).opacity(0.15), in: Capsule())
+                                .foregroundStyle(ready ? .green : Theme.accent)
+                                .fixedSize()
+                        } else {
+                            Label(a.setup.simulator ? "Open Experience" : "Story",
+                                  systemImage: a.setup.simulator ? "sparkles" : "book.closed.fill")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Theme.fg.opacity(0.08), in: Capsule())
+                                .foregroundStyle(Theme.dim)
+                                .fixedSize()
+                        }
                         if !a.setup.feeling.isEmpty {
                             Text(a.setup.feeling).font(.caption2.bold()).lineLimit(1)
                                 .padding(.horizontal, 8).padding(.vertical, 3)
