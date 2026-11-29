@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("multiVoiceCast") private var multiVoiceCast = true
     @AppStorage("ambientSoundscape") private var ambientSoundscape = true
     @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.individual.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
     @State private var editingCode = false
     @State private var tab = SettingsTab.gameplay
@@ -96,6 +97,21 @@ struct SettingsView: View {
                     Text("Hands-free")
                 } footer: {
                     Text("Sound cues: a chirp when the microphone opens, another when it hears \"\(Dictation.sendPhrase)\", and a soft hum while the Phonodeck thinks.\n\nDo, then say: in a story, each turn is two parts, typed or spoken. Typing, write what you do and press return, then what you say and press return; an empty step is skipped. Hands-free, after the first chirp, say what you do (\"I walk over to the bar\"), then \"\(Dictation.sendPhrase)\". After the two-note chirp, say your words (\"What's your name?\"), then \"\(Dictation.sendPhrase)\". Say \"nothing\" to skip either part.")
+                }
+
+                Section {
+                    Picker("Turn questions", selection: Binding(
+                        get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .individual },
+                        set: { turnRoutingMode = $0.rawValue }
+                    )) {
+                        ForEach(TurnRouter.RoutingMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } header: {
+                    Text("Storyteller & Routing")
+                } footer: {
+                    Text("Individual questions (recommended) asks three short, separate questions per turn so movement, character switching, and items stay accurate on MLX and custom models (which don't enforce strict JSON grammars).\n\nCombined asks one compact 5-field question (~1–2s faster) and works best on GGUF models or official Qwen3.5 4B MLX. Automatic uses Individual on MLX models and Combined on GGUF models.")
                 }
 
                 Section {

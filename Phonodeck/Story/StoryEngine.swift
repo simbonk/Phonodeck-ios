@@ -185,6 +185,7 @@ final class StoryEngine {
 
     /// What the player put down or gave away this turn: the rebuild doesn't put it back in their hands.
     private var putDownThisTurn: [String] = []
+    private var handedOverThisTurn: [(item: String, recipient: String)] = []
     /// The look heard the player move within the room this turn ("I walk over to Dolores").
     private var walkedThisTurn = false
     /// Someone here whom the player's message, told about them and not about the player, shows
@@ -1976,11 +1977,33 @@ final class StoryEngine {
         return low.range(of: cue, options: .regularExpression) != nil
     }
 
-    /// Three crisp, isolated single-purpose AI questions per turn (~1.2–1.5s each on-device):
-    /// 1. `Did you move?` (`in_room` / `leave_room` / `stay`)
-    /// 2. `Who are you talking to?` (`to` + `about`, skipped in 0 ms when 0 or 1 solo NPC)
-    /// 3. `Anything special in this turn?` (`inquiry` + `extra` specialist tags)
-    private func routeTurn(_ a: Adventure, input: String, parts: (did: String, said: String)?) async -> TurnRouter.Decision? {
+    /// Turn routing: respects `TurnRouter.routingMode` (`individual` default/recommended, `auto`, or `combined`).
+    /// - Individual questions: 3 isolated single-purpose calls (`Did you move?`, `Who are you talking to?`,
+    ///   `Anything special in this turn?`) — most reliable on MLX & custom/fine-tuned models.
+    /// - Combined: 1 compact 5-field `Route turn` call — slightly faster on GGUF (grammar-enforced) or official Qwen3.5 4B.
+    private func routeTurn(_ a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String) async -> TurnRouter.Decision? {
+        let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let elsewherePeople = a.whereabouts.filter { $0.here == false }.map(\.name)
+        let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
+
+        if TurnRouter.usesCombined(isGGUF: llm.isGGUF) {
+            let prompt = TurnRouter.routePrompt(in: a, input: input, parts: parts, lastReply: lastReply)
+            let q0 = Date()
+            let raw = (try? await llm.complete(
+                system: nil,
+                prompt: prompt,
+                options: .init(
+                    maxTokens: 70,
+                    temperature: 0.05,
+                    repetitionPenalty: 1.0,
+                    grammar: JSONGrammar.turnRouter(people: herePeople, allPeople: allPeople)
+                )
+            )) ?? ""
+            noteQ("turn", "Route turn", raw, since: q0)
+            guard !Task.isCancelled else { return nil }
+            return TurnRouter.parseDecision(raw, in: a)
+        }
+
         var decision = TurnRouter.Decision()
 
         // Q1: Movement / posture / room-exit check (completely isolated from dialogue/targeting).
@@ -2001,9 +2024,6 @@ final class StoryEngine {
         decision.move = TurnRouter.parseMove(moveRaw)
 
         // Q2: Target / about check (skip in 0 ms when nobody is here, or only 1 solo NPC exists).
-        let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
-        let elsewherePeople = a.whereabouts.filter { $0.here == false }.map(\.name)
-        let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
         if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
@@ -2520,6 +2540,7 @@ final class StoryEngine {
         var foveaTold = ""
         namesThisTurn = []
         putDownThisTurn = []
+        handedOverThisTurn = []
         leaverThisTurn = ""
         returnerThisTurn = ""
         roomAskedThisTurn = false
@@ -2558,7 +2579,8 @@ final class StoryEngine {
                   !a.carrying.contains(where: { Self.similar($0, item) }) else { return false }
             let props = Cards.props(a)
             let mapped: [String] = (a.room?.objects ?? []).map { Zone.short($0.name) }
-            let scene: String = ([lastGMBefore, a.bible, Cards.premise(a), Cards.placeCard(a)?.desc ?? ""] + props + mapped + a.facts).joined(separator: " ")
+            let npcHeld: [String] = (a.room?.people ?? []).filter { $0.kind == .person }.flatMap(\.holding)
+            let scene: String = ([lastGMBefore, a.bible, Cards.premise(a), Cards.placeCard(a)?.desc ?? ""] + props + mapped + npcHeld + a.facts).joined(separator: " ")
             guard Continuity.grounded(item, in: Continuity.wordSet(scene)) else { return false }
             a.carrying = Array((a.carrying + [item]).suffix(8))
             pickedNow = item
@@ -2569,6 +2591,26 @@ final class StoryEngine {
                 a.placeThings[key] = here
             }
             a.things.removeAll { Self.similar($0, item) }
+            // Also remove the taken item from whoever was holding it on the room map so the
+            // storyteller never sees both the player and the NPC holding the same object.
+            if var rm = a.room {
+                let itemWords = Continuity.wordSet(item)
+                let matchesItem: (String) -> Bool = { h in
+                    Self.similar(h, item)
+                        || Continuity.grounded(item, in: Continuity.wordSet(h), share: 0.6)
+                        || Continuity.grounded(h, in: itemWords, share: 0.6)
+                }
+                var updatedRoom = false
+                for idx in rm.things.indices where rm.things[idx].kind == .person {
+                    let before = rm.things[idx].holding.count
+                    rm.things[idx].holding.removeAll(where: matchesItem)
+                    if rm.things[idx].holding.count != before { updatedRoom = true }
+                }
+                if updatedRoom {
+                    a.room = rm
+                    adventure?.room = rm
+                }
+            }
             return true
         }
 
@@ -2587,15 +2629,15 @@ final class StoryEngine {
         if hidden { traceBlock("OPENING", "(no player words: the app asks for the opening scene)") } else { traceBlock("YOU SAID", input) }
         if !hidden { step("You said → " + clip(input.replacingOccurrences(of: "\n", with: " "), 140)) }
 
-        // 1. Focused individual AI questions (`Did you move?`, `Who are you talking to?`,
-        //    `Anything special in this turn?`). Specialists run ONLY when tagged (0 ms otherwise).
+        // 1. Turn routing (Individual questions by default, or Combined when selected / GGUF auto).
+        //    Specialists run ONLY when tagged (0 ms otherwise).
         var read: PlayerRead? = nil
         var extra: [String] = []
         let context = readContext(a, input: input)
         if !hidden, !playerNarrates {
             stage = "Reading your turn"
             lapFrom = Date()
-            var decision = await routeTurn(a, input: input, parts: partsThisTurn)
+            var decision = await routeTurn(a, input: input, parts: partsThisTurn, lastReply: lastGMBefore)
             guard !Task.isCancelled else { adventure = snapshot; return }
             lap("route")
 
@@ -2725,6 +2767,7 @@ final class StoryEngine {
                                         adventure?.room = rm
                                     }
                                 }
+                                if !rec.isEmpty { handedOverThisTurn.append((item: held, recipient: rec)) }
                                 step("Gone from your hands → " + held + (rec.isEmpty ? "" : " (to " + rec + ")"))
                             } else {
                                 let key = a.location.lowercased()
@@ -2767,6 +2810,11 @@ final class StoryEngine {
         // 2. Settle scene transitions & cast arrivals (gated directly by AI TurnRouter).
         let moment = ""
         if let pickedNow { extra.append("THE PLAYER PICKS UP THE " + pickedNow.uppercased() + " and is holding it now: show them doing it in this reply.") }
+        for hand in handedOverThisTurn {
+            let recCard = a.cast.first { $0.name.caseInsensitiveCompare(hand.recipient) == .orderedSame }
+            let whoCall = recCard.map { (!a.nameless || $0.known || $0.byPlayer) ? $0.name : Continuity.roleLabel($0.role.isEmpty ? $0.name : $0.role) } ?? hand.recipient
+            extra.append("THE PLAYER HANDS THE " + hand.item.uppercased() + " TO " + whoCall.uppercased() + ": show them accepting it and keeping it in hand or right beside them so it stays with them.")
+        }
         if !leaverThisTurn.isEmpty { extra.append(leaverThisTurn.uppercased() + " LEAVES NOW, as the player wrote: show them going out in this reply. The player stays where they are.") }
         if !gotBackThisTurn.isEmpty { extra.append("THE " + gotBackThisTurn.uppercased() + " IS HANDED BACK TO THE PLAYER NOW, as they asked: show it given back. It is in their hands again.") }
         if !returnerThisTurn.isEmpty { extra.append(returnerThisTurn.uppercased() + " COMES BACK IN NOW, as the player wrote: show them coming back in. They are here again; the player stays where they are.") }
@@ -2988,7 +3036,14 @@ final class StoryEngine {
                             focusThisTurn = newTarget
                         }
                         if applied.relocated {
-                            extra.append("You just moved on the room map (\(applied.log)): describe the scene from your NEW spot, distance, and line of sight in RIGHT NOW (what is now in front of you vs. behind you).")
+                            var safeLog = applied.log
+                            if a.nameless {
+                                for c in a.cast where !c.isPlayer && !c.known && !c.byPlayer {
+                                    let role = Continuity.roleLabel(c.role.isEmpty ? c.name : c.role)
+                                    safeLog = safeLog.replacingOccurrences(of: c.name, with: role, options: .caseInsensitive)
+                                }
+                            }
+                            extra.append("You just moved on the room map (\(safeLog)): describe the scene from your NEW spot, distance, and line of sight in RIGHT NOW (what is now in front of you vs. behind you).")
                         }
                         adventure?.room = a.room
                         adventure?.spot = a.spot
@@ -3024,7 +3079,7 @@ final class StoryEngine {
                                                                   grammar: JSONGrammar.gate(count: items.count)))) ?? ""
                 noteQ("turn", "Which cards does the reply need? (yes/no pass)", raw, since: q0)
                 guard !Task.isCancelled else { adventure = snapshot; return }
-                let m: [String: Any] = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
+                let m: [String: Any] = Fovea.parseGateAnswer(raw)
                 keep = Fovea.chosen(items, answer: m, input: input)
                 gateLog = ask + " " + raw
                 lap("what matters")
@@ -3121,7 +3176,13 @@ final class StoryEngine {
             }
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
             // and not on an arrival turn (let the new room be narrated and populated first!).
-            if !talk, !arrivedNow, let room = a.room, room.name.caseInsensitiveCompare(a.location) == .orderedSame {
+            if !pickedThisTurn.isEmpty || !handedOverThisTurn.isEmpty, !a.location.isEmpty {
+                // An object changed hands (e.g. player took Dolores's needle): drop cached chores
+                // so a stale "stitching her dress" line doesn't contradict the new state.
+                a.ambience.removeValue(forKey: a.location.lowercased() + " ~steps")
+                adventure?.ambience = a.ambience
+            }
+            if !talk, !arrivedNow, pickedThisTurn.isEmpty, handedOverThisTurn.isEmpty, let room = a.room, room.name.caseInsensitiveCompare(a.location) == .orderedSame {
                 let key = a.location.lowercased() + " ~steps"
                 let folk = room.people.filter { $0.kind == .person }.map(\.name)
                 if a.ambience[key] == nil, !folk.isEmpty {
@@ -4356,6 +4417,13 @@ final class StoryEngine {
                                 p.holding = [holds]
                             } else {
                                 refused.append(c.name + " holding " + holds + " (not shown in their hands)")
+                            }
+                        }
+                        // Never erase an item the player just handed to this person on this turn
+                        // (e.g. if they tucked it into an apron pocket, they still have it!).
+                        for hand in handedOverThisTurn where hand.recipient.caseInsensitiveCompare(c.name) == .orderedSame {
+                            if !p.holding.contains(where: { Self.similar($0, hand.item) }) {
+                                p.holding.append(clip(hand.item, 50))
                             }
                         }
                     }
@@ -6652,23 +6720,35 @@ final class StoryEngine {
             return Array(repeating: only, count: quotes.count)
         }
         let capped = Array(quotes.prefix(12))
-        let choiceNames = people.map(\.name)
-        let peopleDesc = people.map { c in
+        // Put the active conversation partner first so pronoun-only replies ("she says softly")
+        // never fall back to an unrelated character listed earlier.
+        let orderedPeople: [LoreEntry] = {
+            guard !defaultSpeaker.isEmpty else { return people }
+            let primary = people.filter { $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }
+            let rest = people.filter { $0.name.caseInsensitiveCompare(defaultSpeaker) != .orderedSame }
+            return primary + rest
+        }()
+        let choiceNames = orderedPeople.map(\.name)
+        func descFor(_ c: LoreEntry) -> String {
             let role = Continuity.roleLabel(c.role)
-            return role.isEmpty ? c.name : "\(c.name) (\(role))"
-        }.joined(separator: "; ")
+            let pron = Cards.pronoun(c.name, in: a)
+            let meta = [role, pron].filter { !$0.isEmpty }.joined(separator: ", ")
+            return meta.isEmpty ? c.name : "\(c.name) (\(meta))"
+        }
+        let peopleDesc = orderedPeople.map(descFor).joined(separator: "; ")
+        let activeDesc = orderedPeople.first(where: { $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }).map(descFor) ?? ""
         let quoteLines = capped.enumerated().map { "\($0.offset + 1): \"\(clip($0.element, 120))\"" }.joined(separator: "\n")
         let exampleObj = "{" + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
         let q = """
         STORY MOMENT:
         \(reply)
 
-        PEOPLE: \(peopleDesc)
+        \(activeDesc.isEmpty ? "" : "CURRENTLY TALKING WITH: \(activeDesc)\n")PEOPLE: \(peopleDesc)
 
         QUOTES:
         \(quoteLines)
 
-        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pick ONLY exact names from PEOPLE.
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Match pronouns (he/she/they) and roles carefully, and pick ONLY exact names from PEOPLE.
         Output ONLY one JSON object, one name per number:
         \(exampleObj)
         The form:

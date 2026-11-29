@@ -432,6 +432,35 @@ enum ReadChecks {
             check(flagsInq.inquiry && flagsInq.extras.isEmpty,
                   "TurnRouter.parseFlags(inquiry only) failed: \(flagsInq)")
 
+            // Adaptive routing mode selection (Individual recommended default, Auto MLX/GGUF split, Combined).
+            check(!TurnRouter.usesCombined(mode: .individual, isGGUF: false) && !TurnRouter.usesCombined(mode: .individual, isGGUF: true),
+                  "TurnRouter.usesCombined(.individual) must always be false")
+            check(!TurnRouter.usesCombined(mode: .auto, isGGUF: false) && TurnRouter.usesCombined(mode: .auto, isGGUF: true),
+                  "TurnRouter.usesCombined(.auto) must use individual for MLX and combined for GGUF")
+            check(TurnRouter.usesCombined(mode: .combined, isGGUF: false),
+                  "TurnRouter.usesCombined(.combined) must be true")
+            let combinedDec = TurnRouter.parseDecision(
+                #"{"move":"in_room","to":"Walter Pruitt","about":"none","inquiry":"no","extra":["item"]}"#,
+                in: speakeasy
+            )
+            check(combinedDec?.move == .inRoom && combinedDec?.to == "Walter Pruitt" && combinedDec?.extras == [.item],
+                  "TurnRouter.parseDecision(combined) failed: \(String(describing: combinedDec))")
+
+            // Yes/no gate parser handles both keyed JSON objects and positional JSON arrays (common on MLX).
+            let gateObj = Fovea.parseGateAnswer(#"{"1":"yes","2":"no","3":"yes"}"#)
+            check((gateObj["1"] as? String) == "yes" && (gateObj["2"] as? String) == "no" && (gateObj["3"] as? String) == "yes",
+                  "Fovea.parseGateAnswer(object) failed: \(gateObj)")
+            let gateArr = Fovea.parseGateAnswer(#"["yes","no","yes"]"#)
+            check((gateArr["1"] as? String) == "yes" && (gateArr["2"] as? String) == "no" && (gateArr["3"] as? String) == "yes",
+                  "Fovea.parseGateAnswer(array) failed: \(gateArr)")
+
+            // Person zone resolution preserves canonical capitalization ("beside Walter Pruitt", never "beside the walter pruitt").
+            if let r = speakeasy.room {
+                let z = Placer.resolveZone("beside Walter Pruitt", in: r)
+                check(z?.text == "beside Walter Pruitt",
+                      "Placer.resolveZone('beside Walter Pruitt').text should be 'beside Walter Pruitt', got \(String(describing: z?.text))")
+            }
+
             let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
             check(castDep.kind == .departure && castDep.who == "Dolores Vega",
                   "TurnRouter.parseCastAction(departure) failed: \(castDep)")

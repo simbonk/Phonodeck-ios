@@ -728,7 +728,10 @@ enum Placer {
         if let z = Zone.parse(trimmed) {
             switch z {
             case .at(let n), .beside(let n), .on(let n), .behind(let n):
-                if room.named(n) != nil { return z }
+                if let t = room.named(n) {
+                    if t.isPerson { return .beside(t.name) }
+                    return z
+                }
                 // Try matching a person by first/partial name if not found verbatim.
                 let peopleNames = room.people.filter { $0.kind == .person }.map(\.name)
                 let who = Looks.person(n, in: peopleNames)

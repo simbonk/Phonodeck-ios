@@ -347,6 +347,27 @@ enum Fovea {
         return p
     }
 
+    /// Parses the yes/no gate reply whether the model returns a keyed JSON object
+    /// (`{"1":"yes","2":"no"}`) or a positional JSON array (`["yes","no",...]`, common on MLX).
+    @MainActor
+    static func parseGateAnswer(_ raw: String) -> [String: Any] {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        if let obj = JSONExtract.object(plain), !obj.isEmpty { return obj }
+        let salvaged = StoryEngine.salvageJSON(plain)
+        if !salvaged.isEmpty { return salvaged }
+        if let open = plain.firstIndex(of: "["), let close = plain.lastIndex(of: "]"), open < close,
+           let data = String(plain[open...close]).data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            var out: [String: Any] = [:]
+            for (i, v) in arr.enumerated() {
+                if let s = v as? String { out[String(i + 1)] = s }
+                else if let b = v as? Bool { out[String(i + 1)] = b ? "yes" : "no" }
+            }
+            return out
+        }
+        return [:]
+    }
+
     /// Which items the gate marked yes. Anything the player's own words name is always yes; with
     /// no usable answer, only those are kept.
     static func chosen(_ items: [Item], answer m: [String: Any], input: String) -> [Bool] {

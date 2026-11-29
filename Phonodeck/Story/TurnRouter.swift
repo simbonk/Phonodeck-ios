@@ -10,8 +10,48 @@ import Foundation
 ///
 /// Specialists (`planRoomArrangement`, `decideSceneTransition`, `Inquiry`, `ItemAction`,
 /// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when requested (0 ms otherwise).
+/// How Phonodeck asks its pre-reply turn routing questions.
+/// - `individual` (Recommended): 3 crisp single-purpose questions (`Did you move?`, `Who are you talking to?`,
+///   `Anything special in this turn?`). Most accurate on MLX and custom/fine-tuned models.
+/// - `auto`: Uses `combined` on GGUF models (which enforce strict JSON grammars via llama.cpp) and
+///   `individual` on MLX models (which ignore grammars).
+/// - `combined`: One compact 5-field call (~1–2s faster on strong official models like Qwen3.5 4B MLX or GGUF).
+enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
+    case individual = "individual"
+    case auto = "auto"
+    case combined = "combined"
+
+    static let storageKey = "turnRoutingMode"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .individual: "Individual questions (Recommended)"
+        case .auto: "Automatic (MLX individual / GGUF fast)"
+        case .combined: "Combined (Faster)"
+        }
+    }
+}
+
 @MainActor
 enum TurnRouter {
+    typealias RoutingMode = TurnRoutingMode
+    nonisolated static let routingModeKey = TurnRoutingMode.storageKey
+
+    static var routingMode: TurnRoutingMode {
+        let raw = UserDefaults.standard.string(forKey: routingModeKey) ?? TurnRoutingMode.individual.rawValue
+        return TurnRoutingMode(rawValue: raw) ?? .individual
+    }
+
+    static func usesCombined(mode: TurnRoutingMode = routingMode, isGGUF: Bool) -> Bool {
+        switch mode {
+        case .individual: return false
+        case .combined: return true
+        case .auto: return isGGUF
+        }
+    }
+
     struct Decision: Equatable {
         enum Move: String, Equatable {
             case stay = "stay"
@@ -357,6 +397,72 @@ enum TurnRouter {
             }
         }
         return (inquiry, extras)
+    }
+
+    // MARK: - Combined 5-Field Router (for GGUF grammar-enforced / faster mode)
+
+    static func routePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String) -> String {
+        let place = a.location.isEmpty ? "(unnamed place)" : a.location
+        let youLine: String = {
+            if let r = a.room, let me = r.player { return Fovea.youAt(r, me) }
+            return a.spot.isEmpty ? "here" : a.spot
+        }()
+        let engagedNames = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
+        let talkingWith = engagedNames.isEmpty ? "nobody" : engagedNames.map { labelFor($0, in: a) }.joined(separator: "; ")
+        let inRoomLines: [String] = a.whereabouts.filter { $0.here != false }.map { w in
+            let spot = Fovea.gridSpot(a, w.name) ?? w.at
+            return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
+        }
+        let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
+        let split = splitTurn(input: input, parts: parts)
+        let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
+        let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
+
+        var prompt = """
+        Route this player turn into 5 compact JSON fields.
+
+        PLACE: \(place)
+        YOU NOW: \(youLine)
+        WAS TALKING WITH: \(talkingWith)
+        PEOPLE HERE:
+        \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
+        """
+        if !elsewhereNames.isEmpty { prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ") }
+        if !a.carrying.isEmpty { prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ") }
+        if !lastReply.isEmpty { prompt += "\nBEFORE THIS: \(Fovea.clip(lastReply, 140))" }
+        prompt += "\nACTION: \(actionLine)\nSAID: \(saidLine)\n\n"
+        prompt += """
+        FIELDS (decide in this exact order):
+        1. move:
+           - "in_room": standing up, sitting down, walking/going/crossing/approaching someone or a seat/booth/table/bar/window inside \(place).
+           - "leave_room": physically exiting \(place) to go outside or to another building/room.
+           - "stay": no physical movement or posture change (only talking, nodding, sipping, biting, or gesturing in place).
+        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both", or "nobody").
+        3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
+        4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you have, or earlier dialogue; "no" for actions, greetings, name exchanges, orders, or ordinary chat.
+        5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"].
+
+        Output ONLY one JSON object:
+        {"move":"in_room, leave_room, or stay","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
+        The form:
+        """
+        return prompt
+    }
+
+    static func parseDecision(_ raw: String, in a: Adventure) -> Decision? {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        guard !obj.isEmpty else { return nil }
+        var d = Decision()
+        d.move = parseMove(raw)
+        let who = parseWho(raw, in: a)
+        d.to = who.to
+        d.alsoTo = who.alsoTo
+        d.about = who.about
+        let flags = parseFlags(raw)
+        d.inquiry = flags.inquiry
+        d.extras = flags.extras
+        return d
     }
 
 

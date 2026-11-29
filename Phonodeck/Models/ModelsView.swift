@@ -156,7 +156,33 @@ private struct ThinkingModels: View {
         let more = Array(suggestions.dropFirst(firstSuggestions.count))
 
         VStack(alignment: .leading, spacing: 10) {
+            if let active = store.language, active.custom && !active.isGGUF {
+                panel {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Custom MLX model active").font(.subheadline.bold())
+                            Text("Fine-tuned or uncensored MLX models don't enforce strict JSON grammars and can miss multi-part forms. Keep Turn questions set to Individual questions (Settings → Gameplay) for reliable movement and item tracking, or switch to the recommended Qwen3.5 4B MLX.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                }
+            }
             ForEach(mine + firstSuggestions) { card($0) }
+            panel {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("How MLX and GGUF models differ").font(.subheadline.bold())
+                    Text("• Official MLX models (like Qwen3.5 4B) run fastest on Apple Silicon, though MLX ignores strict JSON grammars — Phonodeck defaults to Individual questions so movement, targeting, and items stay accurate.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                    Text("• Custom / uncensored MLX fine-tunes can drift on bundled multi-field prompts; always keep Individual questions enabled in Settings.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively and can safely use Combined or Automatic routing for slightly faster turns.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                }
+            }
             if !more.isEmpty {
                 Button {
                     withAnimation { showMore.toggle() }
