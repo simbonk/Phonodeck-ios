@@ -2078,7 +2078,7 @@ final class StoryEngine {
             system: nil,
             prompt: prompt,
             options: .init(
-                maxTokens: 60,
+                maxTokens: 80,
                 temperature: 0.1,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.itemAction(people: herePeople)
@@ -2755,25 +2755,34 @@ final class StoryEngine {
                             step("You pick up → " + got + " (in your hands now)")
                         }
                     case .putDown, .handOver:
-                        if let held = a.carrying.first(where: { Self.similar($0, itemAct.item) || Continuity.grounded($0, in: Continuity.wordSet(itemAct.item), share: 0.5) }) {
-                            a.carrying.removeAll { $0 == held }
-                            putDownThisTurn.append(held)
+                        if let held = a.carrying.first(where: {
+                            Self.similar($0, itemAct.item)
+                                || Continuity.grounded($0, in: Continuity.wordSet(itemAct.item), share: 0.5)
+                                || Continuity.grounded(itemAct.item, in: Continuity.wordSet($0), share: 0.5)
+                        }) {
+                            let givenItem = itemAct.remaining.isEmpty ? held : itemAct.item
+                            if !itemAct.remaining.isEmpty, let hi = a.carrying.firstIndex(of: held) {
+                                a.carrying[hi] = clip(itemAct.remaining, 60)
+                            } else {
+                                a.carrying.removeAll { $0 == held }
+                                putDownThisTurn.append(held)
+                            }
                             if itemAct.kind == .handOver {
                                 let rec = !itemAct.recipient.isEmpty ? itemAct.recipient : r.to
                                 if var rm = a.room, !rec.isEmpty, let idx = rm.things.firstIndex(where: { $0.isPerson && $0.name.caseInsensitiveCompare(rec) == .orderedSame }) {
-                                    if !rm.things[idx].holding.contains(where: { Self.similar($0, held) }) {
-                                        rm.things[idx].holding.append(clip(held, 50))
+                                    if !rm.things[idx].holding.contains(where: { Self.similar($0, givenItem) }) {
+                                        rm.things[idx].holding.append(clip(givenItem, 50))
                                         a.room = rm
                                         adventure?.room = rm
                                     }
                                 }
-                                if !rec.isEmpty { handedOverThisTurn.append((item: held, recipient: rec)) }
-                                step("Gone from your hands → " + held + (rec.isEmpty ? "" : " (to " + rec + ")"))
+                                if !rec.isEmpty { handedOverThisTurn.append((item: givenItem, recipient: rec)) }
+                                step("Gone from your hands → " + givenItem + (rec.isEmpty ? "" : " (to " + rec + ")") + (itemAct.remaining.isEmpty ? "" : " · keeping " + itemAct.remaining))
                             } else {
                                 let key = a.location.lowercased()
-                                if !a.location.isEmpty { a.placeThings[key] = Array(((a.placeThings[key] ?? a.things) + [held]).suffix(30)) }
-                                a.things = Array((a.things + [held]).suffix(30))
-                                step("You put down → " + held)
+                                if !a.location.isEmpty { a.placeThings[key] = Array(((a.placeThings[key] ?? a.things) + [givenItem]).suffix(30)) }
+                                a.things = Array((a.things + [givenItem]).suffix(30))
+                                step("You put down → " + givenItem + (itemAct.remaining.isEmpty ? "" : " · keeping " + itemAct.remaining))
                             }
                             adventure?.carrying = a.carrying
                             adventure?.things = a.things
@@ -4999,10 +5008,17 @@ final class StoryEngine {
         // A fact is something still true tomorrow. What the player just did is on the timeline
         // already, and what someone is doing this minute is on their card, so neither is a fact.
         let passing = #"^you\s+(\w+ed|left|went|took|sat|saw|shook|gave|told|said|got|made|came|ordered|asked|walked|stepped|entered)\b|\b(is|are)\s+(now\s+)?(watching|looking|smiling|standing|sitting|pouring|wiping|waiting|leaning|talking|staring|glancing|nodding)\b|\b(watches|smiles|stares|glances|nods|pours|wipes)\b"#
+        let quoteEcho = #"\b(said|replied|answered|asked|laughed|smiled|thanked|joked|remarked|commented)\b|\b(I|me|my|mine|I'm|I'd|I've|I'll)\b"#
         let fresh = checked(strings(fm, "facts", cap: 2).map(named), share: 0.5).compactMap { Continuity.lastingFact($0, people: people) }.filter { f in
-            if f.range(of: passing, options: [.regularExpression, .caseInsensitive]) == nil { return true }
-            refused.append(f + " (a passing moment, not a lasting fact)")
-            return false
+            if f.range(of: passing, options: [.regularExpression, .caseInsensitive]) != nil {
+                refused.append(f + " (a passing moment, not a lasting fact)")
+                return false
+            }
+            if f.range(of: quoteEcho, options: [.regularExpression]) != nil {
+                refused.append(f + " (a conversational quote echo, not a lasting fact)")
+                return false
+            }
+            return true
         }
         // Nothing comes from a question: "Where in this city are you from tonight?" became
         // "You are from tonight." A fact whose words all sit in a question from the reply or the

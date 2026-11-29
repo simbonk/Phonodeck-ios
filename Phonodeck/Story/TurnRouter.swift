@@ -87,6 +87,7 @@ enum TurnRouter {
         var kind: Kind = .none
         var item: String = ""
         var recipient: String = ""
+        var remaining: String = ""
     }
 
     struct CastAction: Equatable {
@@ -498,13 +499,13 @@ enum TurnRouter {
         ACTIONS:
         - "take": picks up, accepts, or keeps a physical object (resolve "it"/"them" from BEFORE THIS).
         - "put_down": sets down or drops something from YOU HOLD.
-        - "hand_over": gives, hands, pays, or passes something from YOU HOLD to someone in PEOPLE HERE.
+        - "hand_over": gives, hands, pays, or passes something from YOU HOLD to someone in PEOPLE HERE (if giving ONLY ONE of a pair/plural like "two glasses of stout", put the single item in "item" and what stays in your hand in "remaining").
         - "ask_back": asks to get back an object handed over earlier.
         - "need_check": pulls out, unlocks, lights, or uses a tool/item from pockets/bag they might not have.
         - "none": refuses ("I can't take it"), idiom ("take a seat/sip/walk/her hand"), or a person.
 
         Output ONLY one JSON object:
-        {"action":"none, take, put_down, hand_over, ask_back, or need_check","item":"object name or empty","recipient":"exact person name or empty"}
+        {"action":"none, take, put_down, hand_over, ask_back, or need_check","item":"object name or empty","recipient":"exact person name or empty","remaining":"if giving/setting down only part of a plural item in YOU HOLD, what remains in your hand, else empty"}
         The form:
         """
         return prompt
@@ -537,7 +538,12 @@ enum TurnRouter {
         }
         let recRaw = ((m["recipient"] as? String) ?? "").trimmingCharacters(in: trim)
         let recipient = resolvePerson(recRaw, in: a, includeElsewhere: false) ?? ""
-        return ItemAction(kind: kind, item: item, recipient: recipient)
+        var remaining = ((m["remaining"] as? String) ?? "").trimmingCharacters(in: trim)
+        if remaining.count < 2 || StoryEngine.echoesPrompt(remaining)
+            || ["none", "nothing", "empty", "n/a", "null"].contains(remaining.lowercased()) {
+            remaining = ""
+        }
+        return ItemAction(kind: kind, item: item, recipient: recipient, remaining: remaining)
     }
 
     // MARK: - Specialist 2: AI Cast Event Resolver (only when extras contains .castEvent)

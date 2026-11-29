@@ -461,6 +461,13 @@ enum ReadChecks {
                       "Placer.resolveZone('beside Walter Pruitt').text should be 'beside Walter Pruitt', got \(String(describing: z?.text))")
             }
 
+            let partialDrink = TurnRouter.parseItemAction(
+                #"{"action":"hand_over","item":"glass of stout","recipient":"Dolores Vega","remaining":"glass of stout"}"#,
+                in: speakeasy
+            )
+            check(partialDrink.kind == .handOver && partialDrink.item == "glass of stout" && partialDrink.recipient == "Dolores Vega" && partialDrink.remaining == "glass of stout",
+                  "TurnRouter.parseItemAction(partial handoff) failed: \(partialDrink)")
+
             let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
             check(castDep.kind == .departure && castDep.who == "Dolores Vega",
                   "TurnRouter.parseCastAction(departure) failed: \(castDep)")

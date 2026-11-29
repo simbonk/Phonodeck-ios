@@ -401,7 +401,7 @@ enum Fovea {
     /// stays in natural conversational flow rather than freezing under dozens of prohibitions.
     static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false) -> String {
         var s = talk ? """
-        You are telling an intimate, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
+        You are telling an intimate, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         This is a real conversation between real people, not a script. Let the person the player is talking with feel genuinely alive—warm, specific, opinionated, funny, tired, or guarded in their own distinct voice. They listen closely to what the player actually said, react naturally (a small gesture or look if it fits, then their real spoken words), and follow the human thread of the talk. They share stories, memories, opinions, small details from their life, tease, disagree, or ask something back whenever it genuinely fits the moment.
 
@@ -413,7 +413,7 @@ enum Fovea {
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
         - Leave natural room for the player to answer—never a list of options.
         """ : """
-        You are telling an immersive, grounded audio story in second person, present tense ("you" for the player; spoken dialogue in quotation marks; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
+        You are telling an immersive, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         Make the place and the people feel unmistakably real—ordinary, solid humans with their own rhythms, small habits, and distinct voices. Paint the place richly when the player arrives or looks around; otherwise focus on what changes and how the people react in their own words.
 

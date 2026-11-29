@@ -855,7 +855,7 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
-    /// AI Item Action resolver grammar (`action`, `item`, `recipient`).
+    /// AI Item Action resolver grammar (`action`, `item`, `recipient`, `remaining`).
     static func itemAction(people: [String]) -> String {
         let rec = safe([""] + people, max: 50)
         return [
@@ -863,6 +863,7 @@ enum JSONGrammar {
                 key("action") + " act",
                 key("item") + " s50",
                 key("recipient") + " rec",
+                key("remaining") + " s50",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("act", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
             choice("rec", rec.isEmpty ? [""] : rec),
