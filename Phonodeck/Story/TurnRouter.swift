@@ -44,8 +44,8 @@ enum TurnRouter {
         return TurnRoutingMode(rawValue: raw) ?? .individual
     }
 
-    static func usesCombined(mode: TurnRoutingMode = routingMode, isGGUF: Bool) -> Bool {
-        switch mode {
+    static func usesCombined(mode: TurnRoutingMode? = nil, isGGUF: Bool) -> Bool {
+        switch mode ?? routingMode {
         case .individual: return false
         case .combined: return true
         case .auto: return isGGUF
