@@ -418,9 +418,54 @@ enum ReadChecks {
             check(ground.contains("CAN see them clearly"), "GridCheck.grounding missing dual-POV partner sightline: \(ground)")
             check(ground.contains("Around the room"), "GridCheck.grounding missing compact room landmarks on talk turn")
 
-            // fastTalkRead sets going = "staying" so quiet 1-call rebuild stays enabled.
+            // fastTalkRead keeps going == "" when staying (matching lookPlayer/momentText convention).
             let fast = StoryEngine.fastTalkRead(in: speakeasy, input: "I say: \"Rough storm tonight.\"", action: "")
-            check(fast?.going == "staying" && fast?.to == "Walter Pruitt", "fastTalkRead should set going='staying' (got \(String(describing: fast?.going)))")
+            check(fast?.going == "" && fast?.to == "Walter Pruitt", "fastTalkRead should set going='' (got \(String(describing: fast?.going)))")
+            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I approach the bartender", action: "") == nil,
+                  "fastTalkRead must bail out on 'I approach the bartender'")
+            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I wander over to Dolores", action: "") == nil,
+                  "fastTalkRead must bail out on 'I wander over to Dolores'")
+            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I go up to the bartender and say: \"Evening.\"", action: "") == nil,
+                  "fastTalkRead must check rawNarration and bail out on movement before quoted speech")
+
+            // Locomotion & map-driven perspective redraw:
+            // 1. Walking beside someone behind a bar resolves strictly to the guest side (y == 2), never behind the bar (y == 0).
+            if let r = speakeasy.room {
+                let barGuest = Placer.cells(.beside("Walter Pruitt"), in: r, forPeople: true)
+                check(!barGuest.isEmpty && barGuest.allSatisfy { $0.y >= 2 },
+                      "Placer.cells(.beside(Walter Pruitt)) must stay on guest side of bar: \(barGuest)")
+            }
+            // 2. Walking from bar stool to Dolores with posture=.stays stands you up, relocates, engages Dolores, and redraws eye sightline.
+            var walkAdv = speakeasy
+            let toDolores = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Dolores Vega", posture: .stays,
+                companionComes: false, companionPosture: .stays, facing: ""
+            )
+            let movedD = StoryEngine.applyRoomArrangement(&walkAdv, toDolores, targetName: "Walter Pruitt")
+            check(movedD.changed && movedD.relocated && movedD.postureChanged && movedD.engagedPerson == "Dolores Vega",
+                  "applyRoomArrangement(beside Dolores) should stand up, relocate, and engage Dolores: \(movedD)")
+            if let meD = walkAdv.room?.player, let dol = walkAdv.room?.named("Dolores Vega") {
+                check(meD.on == nil && RoomGrid.distance(meD, dol) <= 2.3,
+                      "player should be standing beside Dolores (on=\(String(describing: meD.on)), dist=\(RoomGrid.distance(meD, dol)))")
+            }
+            check(walkAdv.whereabouts.first(where: { $0.name == "Dolores Vega" })?.engaged == true
+                  && walkAdv.whereabouts.first(where: { $0.name == "Walter Pruitt" })?.engaged == false,
+                  "whereabouts engagement should switch from Walter to Dolores after walking over")
+            let redrawn = GridCheck.grounding(in: walkAdv, focused: Fovea.facing(walkAdv), detailed: true, showReach: true).joined(separator: "\n")
+            check(redrawn.contains("From your eyes") && redrawn.contains("Dolores Vega"),
+                  "detailed GridCheck.grounding after moving must include player eye sightline with Dolores: \(redrawn)")
+            // 3. Walking back up to Walter lands on the guest side of the bar (never behind it) and re-engages Walter.
+            let backToWalter = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Walter Pruitt", posture: .standing,
+                companionComes: false, companionPosture: .stays, facing: ""
+            )
+            let movedW = StoryEngine.applyRoomArrangement(&walkAdv, backToWalter, targetName: "Dolores Vega")
+            check(movedW.changed && movedW.relocated && movedW.engagedPerson == "Walter Pruitt",
+                  "applyRoomArrangement(beside Walter) should relocate back to bar and engage Walter: \(movedW)")
+            if let meW = walkAdv.room?.player {
+                check(meW.y >= 2 && meW.on == nil,
+                      "walking up to bartender must stay standing on guest side (y >= 2), got (\(meW.x),\(meW.y)) on=\(String(describing: meW.on))")
+            }
 
             // Guided AI Inquiry Mode: shouldRun, category/target parsers, and ground-truth assembly.
             check(Inquiry.shouldRun(input: "I say: \"It’s dark in here. Can you tell me what that pretty lady over there is wearing??\"", parts: nil),

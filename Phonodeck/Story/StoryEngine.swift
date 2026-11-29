@@ -2950,7 +2950,7 @@ final class StoryEngine {
                 guard !Task.isCancelled else { adventure = snapshot; return }
                 if !leavingNow {
                     if var r = read {
-                        r.going = "staying"
+                        r.going = ""
                         r.newPlace = ""
                         read = r
                     }
@@ -2964,7 +2964,7 @@ final class StoryEngine {
                         switch tr.mode {
                         case .stay:
                             if var r = read {
-                                r.going = "staying"
+                                r.going = ""
                                 r.newPlace = ""
                                 read = r
                             }
@@ -3260,7 +3260,7 @@ final class StoryEngine {
 
         // 3. Paint.
         // Moving, by the read (or, with no read, by the words alone).
-        let going = read.map { !$0.going.isEmpty } ?? Continuity.moves(input)
+        let going = read.map { !$0.going.isEmpty && $0.going.lowercased() != "staying" } ?? Continuity.moves(input)
         var notes = groundedNotes(a, input: input, going: going, opening: opening, playerNarrates: playerNarrates, playerAsks: playerAsks)
         if arrivedNow {
             notes.insert("THE PLAYER ARRIVES AT " + a.location.uppercased() + ": bring it to life from the place card and what is around, with sound, smell, light and texture, before anything else happens. If this is a public place (a restaurant, café, bar, shop, bakery, or street), naturally include the ordinary local people who belong here at this hour—a waiter, host, bartender, or a few patrons at other tables.", at: 0)
@@ -3276,20 +3276,21 @@ final class StoryEngine {
         let roomBlock: String = roomSent.isEmpty ? "" : "\n" + roomSent.joined(separator: "\n") + "\nKeep to this layout: who stands where, and what is between you."
         var lead = "[GAME MASTER BRIEFING: private, for this reply only]\n" + card + roomBlock + "\n[END OF BRIEFING]\n\n" + (hidden ? "INSTRUCTION: " : "THE PLAYER: ") + input
         if fov {
-            // 1. Unified AI-first in-room movement & seating (0 ms on pure talk turns and brand-new arrivals).
-            // Runs BEFORE Fovea.items so both you and any companion moving/sitting with you are already
-            // in their true new seats/positions when the storyteller prompt is built.
+            // 1. Unified AI-first in-room locomotion & seating (0 ms on pure fast-talk turns and
+            // brand-new arrivals; runs on EVERY non-fast-talk staying turn so no locomotion phrase
+            // like "I go up to the bartender" or "I go to Dolores" is ever missed by a regex).
+            // Runs BEFORE Fovea.items & Fovea.sceneContext so new coordinates, facing, focus,
+            // and 3-point eye sightlines drive the storyteller's entire perspective redraw.
             if let r = a.room, !a.location.isEmpty, r.name.caseInsensitiveCompare(a.location) != .orderedSame { a.syncGrid() }
             let isBrandNewRoom = roomDrawnBeforeReply != nil && a.room?.id == roomDrawnBeforeReply
             let splitAct = Self.speechAndNarration(input)
-            let inRoomMoveCue = #"(?i)\b(walk|walks|walked|go|goes|went|step|steps|stepped|move|moves|moved|head|heads|headed|cross|crosses|crossed|come|comes|came|wander|wanders|stroll|strolls|join|joins|joined|approach|approaches|bring|brings|carry|carries|deliver|delivers|sit|sits|sitting|sat|seat|seats|seated|stand|stands|standing|stood|rise|rises|rising|rose|get up|gets up|getting up|got up|settle|settles|settled|perch|pull up|pulls up|slide|slides|scoot|scoots|take a|takes a|table|booth|chair|stool|bench|sofa|couch|armchair|window|corner|counter|bar|door|over to|up to|across to|over the way)\b"#
             let speechMoveCue = !splitAct.speech.contains("?") && splitAct.speech.range(
                 of: #"(?i)\b(let's sit|let's take a|let's grab a|come sit|sit by the|sit at the|take that table|take a seat|over by the window|in that corner)\b"#,
                 options: .regularExpression
             ) != nil
-            let shouldCheckInRoom = !isBrandNewRoom && a.room?.player != nil && (
-                !(read?.spot ?? "").isEmpty
-                || splitAct.narration.range(of: inRoomMoveCue, options: .regularExpression) != nil
+            let shouldCheckInRoom = !isBrandNewRoom && !arrivedNow && a.room?.player != nil && (
+                !usedFastTalk
+                || !(read?.spot ?? "").isEmpty
                 || speechMoveCue
             )
             var arrangedLog = ""
@@ -3310,6 +3311,16 @@ final class StoryEngine {
                         arrangedLog = applied.log
                         arrangedCompanions = applied.movedCompanions
                         for cname in applied.movedCompanions { plannedThisTurn[cname] = true }
+                        if let newTarget = applied.engagedPerson, !newTarget.isEmpty {
+                            if var r = read {
+                                r.to = newTarget
+                                read = r
+                            }
+                            focusThisTurn = newTarget
+                        }
+                        if applied.relocated {
+                            extra.append("You just moved on the room map (\(applied.log)): describe the scene from your NEW spot, distance, and line of sight in RIGHT NOW (what is now in front of you vs. behind you).")
+                        }
                         adventure?.room = a.room
                         adventure?.spot = a.spot
                         adventure?.whereabouts = a.whereabouts
@@ -5270,7 +5281,7 @@ final class StoryEngine {
     /// One unified AI placement question for in-room movement, seating, posture, and moving/sitting
     /// together with a companion. Replaces fragmented walk/stand/sit/stool heuristics.
     private func planRoomArrangement(_ a: Adventure, input: String, read: PlayerRead?, lastReply: String) async -> RoomArrangement? {
-        guard let r = a.room, r.player != nil else { return nil }
+        guard let r = a.room, let me = r.player else { return nil }
         let places = ["stays put"] + Zone.placementMenu(r, includePeople: true, includeBareWalls: false)
         var faces: [String] = ["stays", "the door"]
         if !r.windows.isEmpty { faces.append("the window") }
@@ -5282,9 +5293,19 @@ final class StoryEngine {
             return t.name + " (" + state + ")"
         }
         let withLine = engaged.isEmpty ? "(nobody currently paired with you)" : engaged.joined(separator: "; ")
+        let peopleRoster: [String] = r.people.filter { $0.kind == .person }.map { p in
+            let role = a.cast.first { $0.name.caseInsensitiveCompare(p.name) == .orderedSame }?.role ?? ""
+            let roleTag = role.isEmpty ? "" : " (\(Continuity.roleLabel(role)))"
+            let spot = Fovea.gridSpot(a, p.name) ?? (p.on != nil ? "sitting" : "standing")
+            return "- \(p.name)\(roleTag): \(Fovea.clip(spot, 65))"
+        }
         var prompt = "You direct the physical arrangement of people inside one room of an audio story.\n"
         prompt += "THE ROOM: " + r.name + " (" + r.type + ", \(r.width) × \(r.depth) m)\n"
         prompt += RoomBuilder.layoutSummary(r) + "\n"
+        prompt += "YOU ARE CURRENTLY: " + Fovea.youAt(r, me) + "\n"
+        if !peopleRoster.isEmpty {
+            prompt += "PEOPLE IN THIS ROOM (use their exact name for 'beside <Name>'):\n" + peopleRoster.joined(separator: "\n") + "\n"
+        }
         prompt += "WITH YOU RIGHT NOW: " + withLine + "\n"
         if !lastReply.isEmpty { prompt += "JUST BEFORE THIS: " + clip(lastReply, 240) + "\n" }
         prompt += "THE PLAYER JUST SAID: " + clip(input, 300) + "\n"
@@ -5292,11 +5313,11 @@ final class StoryEngine {
         prompt += "PLACES (pick an exact string from this list): " + places.joined(separator: "; ") + "\n"
         prompt += "FACES (pick an exact string from this list): " + faces.joined(separator: "; ") + "\n\n"
         prompt += "QUESTION: From THE PLAYER JUST SAID, decide where the player moves or sits right now:\n"
-        prompt += "- If the player moves to a table, corner, window, counter, seat, or person, set moves=\"yes\" and pick the best matching spot from PLACES. When sitting down for two (e.g. a cozy corner or window seat), prefer an empty table with free seats.\n"
-        prompt += "- posture: \"sitting\" if they sit down / take a seat / settle into a booth or table; \"standing\" if they stand up / get up / walk standing; \"stays\" if their sitting/standing state does not change.\n"
+        prompt += "- If the player walks, goes, steps, heads, or carries something over to a person (by name OR role like 'the bartender', 'the regular', 'the schoolteacher'), table, corner, window, counter, or seat, set moves=\"yes\" and pick the matching spot from PLACES (use 'beside <Exact Name>' for a person). When sitting down for two (e.g. a cozy corner or window seat), prefer an empty table with free seats.\n"
+        prompt += "- posture: \"sitting\" if they sit down / take a seat / settle into a booth or table; \"standing\" if they stand up, get up, OR walk/go over to someone or somewhere without saying they sit down (even if they were sitting before); \"stays\" if their sitting/standing state does not change.\n"
         prompt += "- companion_comes: \"yes\" if the player says \"we\", \"us\", \"let's\", or takes their companion in WITH YOU RIGHT NOW along to sit or walk together; otherwise \"no\" (e.g. walking alone over to someone else).\n"
         prompt += "- companion_posture: \"sitting\", \"standing\", or \"stays\" for the companion if companion_comes is \"yes\" (usually matches posture).\n"
-        prompt += "- If the player is only talking, gesturing, leaning back, sliding an object, or asking a question without relocating or changing posture, set moves=\"no\", where=\"stays put\", posture=\"stays\", companion_comes=\"no\", companion_posture=\"stays\".\n"
+        prompt += "- If the player is only talking, gesturing, eating in place, leaning back, or asking a question without relocating or changing posture, set moves=\"no\", where=\"stays put\", posture=\"stays\", companion_comes=\"no\", companion_posture=\"stays\".\n"
         prompt += "Output ONLY one JSON object:\n{\"moves\":\"yes or no\",\"where\":\"exact string from PLACES\",\"posture\":\"sitting, standing, or stays\",\"companion_comes\":\"yes or no\",\"companion_posture\":\"sitting, standing, or stays\",\"facing\":\"exact string from FACES\"}\nThe form:"
         let q0 = Date()
         let raw = (try? await llm.complete(
@@ -5311,24 +5332,27 @@ final class StoryEngine {
 
     /// Executes an AI `RoomArrangement` on the room grid using hard geometry invariants:
     /// table-aware seating, shared booths/sofas, couple seating on two chairs at the same table,
-    /// and clean standing without auto-sitting.
+    /// guest-side bar approaches, clean standing without auto-sitting, and synced target engagement.
     static func applyRoomArrangement(
         _ a: inout Adventure,
         _ arr: RoomArrangement,
         targetName: String
-    ) -> (changed: Bool, relocated: Bool, postureChanged: Bool, log: String, movedCompanions: Set<String>) {
-        guard var r = a.room, let me0 = r.player else { return (false, false, false, "", []) }
+    ) -> (changed: Bool, relocated: Bool, postureChanged: Bool, log: String, movedCompanions: Set<String>, engagedPerson: String?) {
+        guard var r = a.room, let me0 = r.player else { return (false, false, false, "", [], nil) }
         let beforeCell = Cell(x: me0.x, y: me0.y)
         let beforeSeat = me0.on
+        let beforeDistByID: [UUID: Double] = Dictionary(uniqueKeysWithValues: r.people.filter { $0.kind == .person }.map { ($0.id, RoomGrid.distance(me0, $0)) })
         let dining = RoomBuilder.diningTypes.contains(r.type)
         let targetZone = Placer.resolveZone(arr.whereText, in: r)
         var logs: [String] = []
         var movedCompanions = Set<String>()
+        var engagedPerson: String? = nil
 
         // Walking over to a specific NPC in the room updates who you are engaged with (unless bringing a companion along).
         if !arr.companionComes, case .beside(let n)? = targetZone, let destPerson = r.named(n), destPerson.isPerson,
            let k = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(destPerson.name) == .orderedSame }) {
             for i in a.whereabouts.indices where a.whereabouts[i].here != false { a.whereabouts[i].engaged = (i == k) }
+            engagedPerson = destPerson.name
         }
 
         // Capture engaged companions before updating player position.
@@ -5381,7 +5405,16 @@ final class StoryEngine {
             }
         case .stays:
             if arr.moves, let z = targetZone {
-                if me0.on != nil {
+                let isSeatOrTable: Bool = {
+                    switch z {
+                    case .on: return true
+                    case .at(let n):
+                        if let obj = r.named(n), !obj.isPerson, Rules.surfaces.contains(obj.icon) { return true }
+                        return false
+                    default: return false
+                    }
+                }()
+                if me0.on != nil && isSeatOrTable {
                     // Already seated and sliding/relocating to another seat or table.
                     let res = Placer.seatPerson(&r, me0.id, at: z, preferTable: dining)
                     playerSeat = res.seat
@@ -5391,9 +5424,10 @@ final class StoryEngine {
                     a.spot = spotStr
                     logs.append("you move " + spotStr)
                 } else {
+                    // Walking over to a person or landmark (standing up if previously seated).
                     let note = Placer.placePerson(&r, me0, zone: z, allowSit: false)
                     r.log.append("move: you → " + z.text + (note.isEmpty ? "" : " (" + note + ")"))
-                    a.spot = z.text
+                    a.spot = (me0.on != nil ? "standing " : "") + z.text
                     logs.append("you go " + z.text)
                 }
             }
@@ -5428,22 +5462,47 @@ final class StoryEngine {
             }
         }
 
-        // Facing: honour explicit facing, else face companion / target cleanly.
+        let afterMeCheck = r.player
+        let relocated = afterMeCheck.map { Cell(x: $0.x, y: $0.y) != beforeCell } ?? false
+
+        // If you moved alone up to a booth/bar/spot right beside another NPC, engage them automatically.
+        if engagedPerson == nil, !arr.companionComes, relocated, let meNow = afterMeCheck {
+            let approached = r.people
+                .filter { $0.kind == .person }
+                .filter { p in
+                    let dNow = RoomGrid.distance(meNow, p)
+                    let dWas = beforeDistByID[p.id] ?? 99
+                    return dNow <= 2.9 && dNow < dWas - 0.4
+                }
+                .min { RoomGrid.distance(meNow, $0) < RoomGrid.distance(meNow, $1) }
+            if let dest = approached,
+               let k = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(dest.name) == .orderedSame }) {
+                for i in a.whereabouts.indices where a.whereabouts[i].here != false { a.whereabouts[i].engaged = (i == k) }
+                engagedPerson = dest.name
+            }
+        }
+
+        // Facing: honour explicit facing, else face the approached person / companion / target cleanly,
+        // and turn the person you just walked up to so they face you too.
         if let meAfter = r.player {
             if !arr.facing.isEmpty {
                 Placer.turn(&r, meAfter.id, toward: arr.facing)
+            } else if let eng = engagedPerson {
+                Placer.turn(&r, meAfter.id, toward: eng)
             } else if let comp = engagedCompanions.first {
                 Placer.turn(&r, meAfter.id, toward: comp.name)
             } else if !targetName.isEmpty {
                 Placer.turn(&r, meAfter.id, toward: targetName)
             }
+            if let eng = engagedPerson, let dest = r.named(eng), dest.isPerson, RoomGrid.distance(meAfter, dest) <= 3.2 {
+                Placer.turn(&r, dest.id, toward: "you")
+            }
         }
         let afterMe = r.player
-        let relocated = afterMe.map { Cell(x: $0.x, y: $0.y) != beforeCell } ?? false
         let postureChanged = afterMe.map { (beforeSeat == nil) != ($0.on == nil) } ?? false
         let changed = relocated || postureChanged || !movedCompanions.isEmpty || playerSeat != nil
         a.room = r
-        return (changed, relocated, postureChanged, logs.joined(separator: "; "), movedCompanions)
+        return (changed, relocated, postureChanged, logs.joined(separator: "; "), movedCompanions, engagedPerson)
     }
 
     /// Before the reply, on the map: rotates you toward whoever you engage (if not already handled by
@@ -6609,8 +6668,8 @@ final class StoryEngine {
         guard !target.isEmpty else { return nil }
 
         // 2. Bail out to full LOOK if anything physical, spatial, group-addressed, or complex is present.
-        let actionToCheck = speech.isEmpty ? input : cleanAction
-        let physicalMove = #"(?i)\b(walk|walks|walking|go|goes|going|head|heads|leave|leaves|leaving|exit|exits|step|steps|move|moves|cross|crosses|stand|stands|standing|stood|sit|sits|sitting|sat|get\s+up|rise|rises|door|outside|inside|upstairs|downstairs|street|alley|window|corner|booth|across|over\s+to|up\s+to)\b"#
+        let actionToCheck = speech.isEmpty ? input : (cleanAction.isEmpty ? rawNarration : cleanAction)
+        let physicalMove = #"(?i)\b(walk|walks|walking|go|goes|going|head|heads|heading|approach|approaches|approaching|join|joins|joining|wander|wanders|wandering|stroll|strolls|strolling|sidle|sidles|make\s+my\s+way|leave|leaves|leaving|exit|exits|step|steps|move|moves|cross|crosses|stand|stands|standing|stood|sit|sits|sitting|sat|get\s+up|rise|rises|door|outside|inside|upstairs|downstairs|street|alley|window|corner|booth|across|over\s+to|up\s+to)\b"#
         if !actionToCheck.isEmpty, actionToCheck.range(of: physicalMove, options: .regularExpression) != nil { return nil }
 
         let physicalItem = #"(?i)\b(take|takes|taking|grab|grabs|pick|picks|put|puts|set|sets|drop|drops|hand|hands|give|gives|pay|pays|pour|pours|drink|drinks|sip|sips|swig|gulp|open|opens|close|closes|remove|removes|wear|wears|coat|hat|jacket|bag|bottle|glass|cup|coin|dollar|key|letter|book|note|pocket|chair|stool|bar|counter|table)\b"#
@@ -6634,7 +6693,7 @@ final class StoryEngine {
         // 3. Build a clean, zero-latency PlayerRead (semantic inquiries are handled by Inquiry Mode).
         var read = PlayerRead()
         read.to = target
-        read.going = "staying"
+        read.going = ""
         read.plan = [
             "avoids": "no",
             "gets_up": "no",

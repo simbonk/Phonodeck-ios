@@ -200,7 +200,9 @@ enum GridCheck {
             let tag = s.kind == .eyes ? "focus" : s.kind == .hands ? "hands/near" : "background"
             return "(\(s.id)) \(tag): \(s.detail)"
         }
-        return "From \(viewer.name)'s eyes (what's actually in their sightline; weave a glance in only if it fits): " + parts.joined(separator: "; ") + "."
+        let who = viewer.kind == .player ? "your" : "\(viewer.name)'s"
+        let note = viewer.kind == .player ? "what is right in front of you from your new spot and facing" : "what's actually in their sightline; weave a glance in only if it fits"
+        return "From \(who) eyes (\(note)): " + parts.joined(separator: "; ") + "."
     }
 
     /// Plain-English spatial grounding read off the room grid.
@@ -208,7 +210,7 @@ enum GridCheck {
     ///   other, what lies directly between you (if anything), what's in hand, and who else is
     ///   quietly in the room. Keeps the room solid without cluttering a human talk with 10 props.
     /// - `detailed == true` (moving, arriving, interacting with objects, or asking about the room):
-    ///   includes the room's feel, things in view, doors, and what is within reach.
+    ///   includes the room's feel, your own 3-point sightline, things in view, doors, and what is within reach.
     static func grounding(in a: Adventure, focused: [Whereabout], detailed: Bool, showReach: Bool) -> [String] {
         var lines: [String] = []
         let whereWhen = Fovea.whenWhere(a)
@@ -257,6 +259,10 @@ enum GridCheck {
             }
             lines.append(pos + ".")
 
+            if detailed {
+                let myCue = saccadeLine(for: me, in: r, adventure: a)
+                if !myCue.isEmpty { lines.append(myCue) }
+            }
             if let t = partnerThing {
                 let cue = saccadeLine(for: t, in: r, adventure: a)
                 if !cue.isEmpty { lines.append(cue) }

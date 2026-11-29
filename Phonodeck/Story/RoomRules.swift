@@ -321,6 +321,30 @@ enum Placer {
             return all.filter { $0.x >= x0 && $0.x <= x1 && $0.y >= y0 && $0.y <= y1 }
         case .beside(let n):
             if let t = room.named(n) {
+                // Walking up to someone working behind a bar/counter (e.g. "I go up to the bartender")
+                // puts you strictly on the guests' front side across from them—never jumping behind the bar.
+                if t.isPerson,
+                   let bar = room.objects.first(where: { o in
+                       o.on == nil && Rules.staffed.contains(o.icon)
+                           && cells(.behind(o.name), in: room).contains(Cell(x: t.x, y: t.y))
+                   }) {
+                    let front = Array(pad(x: bar.x, y: bar.y, w: bar.w, d: bar.d, space: "front", room: room).filter { room.contains($0) })
+                    if !front.isEmpty {
+                        let taken = room.floorTaken()
+                        let openFront = front.filter { !taken.contains($0) }
+                        if !openFront.isEmpty {
+                            return front
+                        }
+                        // If stools fill every square along the bar front, step one meter back on the guest side.
+                        let back = Array(pad(x: bar.x, y: bar.y, w: bar.w, d: bar.d, space: "behind", room: room))
+                        let fc = centroid(front)
+                        let bc = centroid(back)
+                        let dx = fc.0 - bc.0, dy = fc.1 - bc.1
+                        let step: (Int, Int) = abs(dx) >= abs(dy) ? (dx >= 0 ? 1 : -1, 0) : (0, dy >= 0 ? 1 : -1)
+                        let secondRow = front.map { Cell(x: $0.x + step.0, y: $0.y + step.1) }.filter { room.contains($0) }
+                        return front + secondRow
+                    }
+                }
                 let mine = Set(t.cells)
                 let side = Array(Set(t.cells.flatMap { near($0, 1) })).filter { !mine.contains($0) }
                 // Beside a bar means the guests' side: the staff side stays for whoever works there.
