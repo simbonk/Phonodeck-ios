@@ -255,8 +255,10 @@ enum Looks {
             return Answer(look: look, lines: ["No lookup covers this question. Answer only from what is given; anything the person you face wouldn't know, they say they don't know. Invent nobody and nothing in the room."])
         case .belongings:
             var l: [String] = []
+            let card = a.lore.first(where: { $0.name.caseInsensitiveCompare(look.target) == .orderedSame })
             if let t = a.room?.named(look.target) {
-                if !t.wearing.isEmpty { l.append("Wearing: " + t.wearing + ".") }
+                let dress = Fovea.outfit(t, card)
+                if !dress.isEmpty { l.append("Wearing: " + dress + ".") }
                 if !t.holding.isEmpty { l.append("Holding: " + t.holding.joined(separator: ", ") + ".") }
                 if let r = a.room {
                     let near = r.objects.filter { $0.icon != "rug" && RoomGrid.distance($0, t) < 1.6 }.map(\.name)
@@ -264,9 +266,11 @@ enum Looks {
                     let theirs = r.objects.filter { $0.owner == t.name }.map(\.name)
                     if !theirs.isEmpty { l.append("Theirs, wherever it is: " + theirs.prefix(6).joined(separator: ", ") + ".") }
                 }
+            } else if let c = card, !c.wears.isEmpty {
+                l.append("Wearing: " + c.wears + ".")
             }
-            if let c = a.lore.first(where: { $0.name.caseInsensitiveCompare(look.target) == .orderedSame }) {
-                l += Cards.facts(about: c, in: a).filter { $0.range(of: #"(?i)\b(wear|wears|carr|keeps|holds|has)\b"#, options: .regularExpression) != nil }.prefix(2).map { Cards.clip($0, 140) }
+            if let c = card {
+                l += Cards.facts(about: c, in: a).filter { $0.range(of: #"(?i)\b(wears?|wearing|carries|carrying|keeps|holds?|holding|owns?|belonging)\b"#, options: .regularExpression) != nil }.prefix(2).map { Cards.clip($0, 140) }
             }
             return Answer(look: look, lines: l.isEmpty ? ["Nothing on file beyond what the card says."] : l)
         case .knownTo:
@@ -344,17 +348,25 @@ enum Looks {
                 let pr = Cards.pronoun(e.name, in: a)
                 if !pr.isEmpty { l += ", " + pr }
                 if !e.desc.isEmpty { l += ": " + Cards.clip(e.desc, 220) }
+                if !e.looks.isEmpty { l += " Looks: " + Cards.clip(e.looks, 120) + "." }
+                let mapThing = a.room?.named(e.name)
+                let dress = mapThing.map { Fovea.outfit($0, e) } ?? e.wears
+                if !dress.isEmpty { l += " Wearing: " + Cards.clip(dress, 120) + "." }
+                if let h = mapThing?.holding, !h.isEmpty { l += " Holding: " + h.joined(separator: ", ") + "." }
                 if let w = a.whereabouts.first(where: { Cards.card(for: $0, in: a)?.id == e.id }) {
                     var now: String = w.engaged == true ? "with you" : "in the room"
                     if w.here == false {
                         let at: String = w.leftAt.map { "at " + $0 } ?? Continuity.placed(w.at)
                         now = "elsewhere, " + at + " (not here)"
+                    } else if let g = Fovea.gridSpot(a, e.name) {
+                        now = g
                     }
                     if !w.doing.isEmpty { now += ", " + Cards.clip(w.doing, 80) }
                     l += " Now: " + now + "."
                 }
+                if !e.ties.isEmpty { l += " Ties here: " + Cards.clip(e.ties, 180) + "." }
                 if let feels = a.feelings[e.name.lowercased()] { l += " Feels about you: " + feels + "." }
-                if let wants = a.wants[e.name.lowercased()] { l += " Wants: " + wants + "." }
+                if let wants = a.wants[e.name.lowercased()] ?? (e.wants.isEmpty ? nil : e.wants) { l += " Wants: " + wants + "." }
                 if let knows = a.knows[e.name.lowercased()], !knows.isEmpty { l += " Knows about you: " + knows.suffix(4).joined(separator: "; ") + "." }
                 let theirs = Cards.facts(about: e, in: a).suffix(3).map { Cards.clip($0, 150) }
                 if !theirs.isEmpty { l += " Known: " + theirs.joined(separator: " ") }

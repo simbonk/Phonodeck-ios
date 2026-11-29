@@ -36,10 +36,23 @@ final class Narrator: NSObject {
     private var streamDone = true
     private var appleOutstanding = 0
 
+    private struct QueuedUtterance {
+        let text: String
+        let speaker: VoiceCast.CharacterVoice?
+    }
+
+    // Multi-voice audio drama cast (empty in regular Chat or when disabled)
+    private var cast: VoiceCast = .empty
+    private var inQuote = false
+    private var currentSpeaker: String?
+    private var endedWithNewline = false
+    /// Compact record of which character voice spoke each quoted segment in the latest reply (for traces).
+    private(set) var lastCastLog: [String] = []
+
     // Neural voice
     private var ttsModel: SpeechGenerationModel?
     private var ttsModelID: String?
-    private var sentenceQueue: [String] = []
+    private var sentenceQueue: [QueuedUtterance] = []
     private var worker: Task<Void, Never>?
     /// True while a neural voice still has sentences to turn into speech (it needs the GPU for
     /// that; playing the finished audio does not). Background story work waits for this.
@@ -150,8 +163,36 @@ final class Narrator: NSObject {
     private(set) var auditioningID: String?
     /// Sound is actually coming out (not just being prepared).
     private(set) var playing = false {
-        // The thinking hum gives way as soon as the voice is heard, as on the web app.
-        didSet { if playing && !oldValue { ComputerSounds.shared.stopHum() } }
+        // The thinking hum gives way as soon as the voice is heard, and ambience gently ducks.
+        didSet {
+            if playing && !oldValue { ComputerSounds.shared.stopHum() }
+            if playing != oldValue { AmbientSoundscape.shared.setDucked(playing) }
+        }
+    }
+
+    /// Assigns distinct character voices for the current story cast (and who the player is talking to).
+    func setCast(_ people: [LoreEntry], facts: [String], defaultSpeaker: String = "") {
+        let narratorKokoro = activeVoiceModel.map { Self.neuralVoice(for: $0) } ?? "am_michael"
+        cast = VoiceCast.build(
+            cast: people,
+            facts: facts,
+            narratorKokoro: narratorKokoro,
+            narratorAppleID: appleVoice?.identifier,
+            defaultSpeaker: defaultSpeaker
+        )
+    }
+
+    func clearCast() {
+        cast = .empty
+    }
+
+    /// Short description of the active narrator voice for session trace headers.
+    var voiceSummary: String {
+        if let entry = activeVoiceModel {
+            let v = Self.neuralVoice(for: entry)
+            return v.isEmpty ? entry.name : "\(entry.name) (\(v))"
+        }
+        return "Apple (\(appleVoice?.name ?? "default"))"
     }
 
     /// Plays a sample in one voice (nil for Apple's) without changing the chosen narrator.
@@ -217,15 +258,25 @@ final class Narrator: NSObject {
         lastError = nil
         streamDone = false
         buffer = ""
+        inQuote = false
+        currentSpeaker = nil
+        endedWithNewline = false
+        lastCastLog = []
     }
 
     /// Adds newly written text; complete sentences are spoken right away.
     func feed(_ text: String) {
         buffer += text
         while let cut = Self.sentenceEnd(in: buffer) {
-            let sentence = String(buffer[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = String(buffer[..<cut])
             buffer = String(buffer[cut...])
-            if !sentence.isEmpty { enqueue(sentence) }
+            let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
+            if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
+            endedWithNewline = raw.hasSuffix("\n")
+            let sentence = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sentence.isEmpty {
+                enqueue(sentence)
+            }
         }
     }
 
@@ -236,9 +287,15 @@ final class Narrator: NSObject {
 
     /// The reply is complete: speak what is left.
     func finish() {
-        let rest = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = buffer
         buffer = ""
-        if !rest.isEmpty { enqueue(rest) }
+        let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
+        if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
+        endedWithNewline = false
+        let rest = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rest.isEmpty {
+            enqueue(rest)
+        }
         streamDone = true
         checkFinished()
     }
@@ -262,6 +319,9 @@ final class Narrator: NSObject {
         synthChars = 0
         gaps = 0
         buffer = ""
+        inQuote = false
+        currentSpeaker = nil
+        endedWithNewline = false
         streamDone = true
         speaking = false
         preparing = false
@@ -272,8 +332,10 @@ final class Narrator: NSObject {
     }
 
     /// Where a sentence ends: after . ! ? or a line break, once a few more characters have arrived
-    /// (so "Mr." or "3.5" mid-stream are not split too early).
+    /// (so "Mr." or "3.5" mid-stream are not split too early, and a post-quote dialogue tag like
+    /// `"Care for a refill?" the bartender asks.` stays attached to its quote for VoiceCast).
     static func sentenceEnd(in s: String) -> String.Index? {
+        let tagVerbs = #"(?i)\b(says|said|asks|asked|replies|replied|answers|answered|adds|added|mutters|muttered|whispers|whispered|murmurs|murmured|chuckles|chuckled|laughs|laughed|calls|called|continues|continued|repeats|repeated|offers|offered|teases|teased|tells|told|sighs|sighed|grumbles|grumbled|speaks|spoke)\b"#
         var i = s.startIndex
         var length = 0
         while i < s.endIndex {
@@ -283,8 +345,31 @@ final class Narrator: NSObject {
             if c == "\n", length > 1 { return next }
             if ".!?…".contains(c), length > 24 {
                 var j = next
-                while j < s.endIndex, "\"'”’)".contains(s[j]) { j = s.index(after: j) }
-                if j < s.endIndex, s[j] == " " || s[j] == "\n" { return j }
+                var closedQuote = false
+                while j < s.endIndex, "\"'”’)".contains(s[j]) {
+                    if s[j] == "\"" || s[j] == "”" { closedQuote = true }
+                    j = s.index(after: j)
+                }
+                if j < s.endIndex, s[j] == "\n" { return j }
+                if j < s.endIndex, s[j] == " " {
+                    if closedQuote {
+                        // Hold past a closing quote followed by space when a post-quote attribution
+                        // tag ("the bartender asks", "he says", "Walter murmurs") is coming next.
+                        var k = s.index(after: j)
+                        while k < s.endIndex, s[k] == " " { k = s.index(after: k) }
+                        if k == s.endIndex { return nil }
+                        if s[k] == "\"" || s[k] == "“" || s[k] == "\n" { return j }
+                        if s[k].isLowercase { i = next; continue }
+                        let tail = String(s[k...].prefix(36))
+                        if tail.range(of: tagVerbs, options: .regularExpression) != nil {
+                            i = next; continue
+                        }
+                        if tail.count < 22 && !tail.contains("\n") && !tail.contains("\"") && !tail.contains("“") {
+                            return nil
+                        }
+                    }
+                    return j
+                }
             }
             i = next
         }
@@ -296,22 +381,84 @@ final class Narrator: NSObject {
             .replacingOccurrences(of: "_", with: " ")
     }
 
-    private func enqueue(_ sentence: String) {
-        let text = clean(sentence)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    /// Speaks a complete reply using explicit per-quote speaker names from the batched LLM attribution pass.
+    func speakAttributed(_ reply: String, quoteSpeakers: [String]) {
+        let useCast = VoiceCast.enabled && !cast.characters.isEmpty && auditionVoice == nil
+        let segments: [VoiceCast.Segment] = useCast
+            ? cast.segmentAttributed(reply, quoteSpeakers: quoteSpeakers)
+            : [VoiceCast.Segment(text: reply, speaker: nil, isDialogue: false)]
+        for seg in segments {
+            let cleaned = clean(seg.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            if useCast, seg.isDialogue, let sp = seg.speaker {
+                logCastSegment(sp, text: cleaned)
+            }
+            for chunk in Self.splitIntoChunks(cleaned) {
+                enqueueUtterance(chunk, speaker: seg.speaker, isDialogue: seg.isDialogue)
+            }
+        }
+        streamDone = true
+        checkFinished()
+    }
+
+    private static func splitIntoChunks(_ text: String) -> [String] {
+        var remaining = text
+        var out: [String] = []
+        while let cut = Self.sentenceEnd(in: remaining) {
+            let piece = String(remaining[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { out.append(piece) }
+            remaining = String(remaining[cut...])
+        }
+        let tail = remaining.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty { out.append(tail) }
+        return out
+    }
+
+    private func logCastSegment(_ sp: VoiceCast.CharacterVoice, text: String) {
+        let voiceTag: String = {
+            if let entry = activeVoiceModel {
+                return entry.id.contains("Kokoro") ? sp.kokoroVoice : String(sp.qwenVoice.prefix(18))
+            }
+            return sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0)?.name } ?? String(format: "pitch %.2f", sp.applePitch)
+        }()
+        let snippet = text.count > 28 ? String(text.prefix(28)) + "…" : text
+        lastCastLog.append("\(sp.name) (\(voiceTag)): \"\(snippet)\"")
+    }
+
+    private func enqueueUtterance(_ text: String, speaker: VoiceCast.CharacterVoice?, isDialogue: Bool) {
         speaking = true
         if usingNeural {
-            sentenceQueue.append(text)
+            sentenceQueue.append(QueuedUtterance(text: text, speaker: speaker))
             startWorker()
         } else {
             Self.configureSession()
             let u = AVSpeechUtterance(string: text)
-            u.voice = appleVoice
+            if let sp = speaker {
+                u.voice = sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0) } ?? appleVoice
+                u.pitchMultiplier = sp.applePitch
+            } else {
+                u.voice = appleVoice
+            }
             u.rate = Self.rate
-            u.postUtteranceDelay = 0.05
+            u.postUtteranceDelay = isDialogue ? 0.08 : 0.04
             appleOutstanding += 1
             synth.speak(u)
             playing = true
+        }
+    }
+
+    private func enqueue(_ sentence: String) {
+        let useCast = VoiceCast.enabled && !cast.characters.isEmpty && auditionVoice == nil
+        let segments: [VoiceCast.Segment] = useCast
+            ? cast.segment(sentence, inQuote: &inQuote, currentSpeaker: &currentSpeaker)
+            : [VoiceCast.Segment(text: sentence, speaker: nil, isDialogue: false)]
+        for seg in segments {
+            let text = clean(seg.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if useCast, seg.isDialogue, let sp = seg.speaker {
+                logCastSegment(sp, text: text)
+            }
+            enqueueUtterance(text, speaker: seg.speaker, isDialogue: seg.isDialogue)
         }
     }
 
@@ -399,7 +546,9 @@ final class Narrator: NSObject {
                 let boxed = Unchecked(value: model)
                 let onCPU = Self.neuralOnCPU
                 while !self.sentenceQueue.isEmpty, !Task.isCancelled, self.generation == myGeneration {
-                    let sentence = self.sentenceQueue.removeFirst()
+                    let item = self.sentenceQueue.removeFirst()
+                    let sentence = item.text
+                    let segVoice: String? = item.speaker.map { isQwen ? $0.qwenVoice : $0.kokoroVoice } ?? voiceArg
                     // Synthesis runs in the background, one MLX job at a time, so it can never freeze the screen.
                     // Marked while a neural voice is working, so a crash here is noticed at the next launch.
                     UserDefaults.standard.set(entry.id, forKey: "voiceInFlight")
@@ -425,7 +574,7 @@ final class Narrator: NSObject {
                         return try await Self.onChosenDevice(onCPU) {
                             try await withError { error in
                                 let audio = try await boxed.value.generate(
-                                    text: sentence, voice: voiceArg, refAudio: nil, refText: nil, language: language)
+                                    text: sentence, voice: segVoice, refAudio: nil, refText: nil, language: language)
                                 audio.eval()
                                 try error.check()
                                 let samples = audio.asArray(Float.self)
@@ -458,9 +607,14 @@ final class Narrator: NSObject {
                 self.lastError = "The \(entry.name) voice failed (\(error.localizedDescription)); using Apple's voice instead."
                 let leftover = self.sentenceQueue
                 self.sentenceQueue.removeAll()
-                for s in leftover {
-                    let u = AVSpeechUtterance(string: s)
-                    u.voice = self.appleVoice
+                for item in leftover {
+                    let u = AVSpeechUtterance(string: item.text)
+                    if let sp = item.speaker {
+                        u.voice = sp.appleVoiceID.flatMap { AVSpeechSynthesisVoice(identifier: $0) } ?? self.appleVoice
+                        u.pitchMultiplier = sp.applePitch
+                    } else {
+                        u.voice = self.appleVoice
+                    }
                     u.rate = Self.rate
                     self.appleOutstanding += 1
                     self.synth.speak(u)
@@ -481,7 +635,7 @@ final class Narrator: NSObject {
         // Start once the speech ready lasts longer than making the rest is expected to take (with
         // room to spare), so playback never catches up with the voice. Until the reply is fully
         // written the rest can't be measured, so wait for a comfortable cushion instead.
-        let remainingChars = sentenceQueue.reduce(0) { $0 + $1.count } + buffer.count
+        let remainingChars = sentenceQueue.reduce(0) { $0 + $1.text.count } + buffer.count
         let perChar = synthChars > 0 ? synthSeconds / Double(synthChars) : 0
         let needed = streamDone ? Double(remainingChars) * perChar * 1.3 + 0.5 : max(8, Double(remainingChars) * perChar * 1.3)
         if heldSeconds >= needed {

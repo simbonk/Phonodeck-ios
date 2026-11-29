@@ -58,6 +58,10 @@ final class LLMService {
     /// Memory the loaded model holds, for the fit checks.
     var loadedGB: Double { loadedID == nil ? 0 : store.neededGB(loadedID) }
 
+    /// Whether the currently selected storyteller runs via llama.cpp (GGUF, enforces GBNF JSON grammars)
+    /// rather than MLX (faster on Apple Silicon, ignores GBNF grammars).
+    var isGGUF: Bool { store.language?.isGGUF == true }
+
     /// Loads the storyteller now (the Load and Restart buttons), waiting its turn for the GPU.
     func preload() async {
         try? await load()

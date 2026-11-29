@@ -33,15 +33,15 @@ enum Zone: Hashable {
         }
     }
 
-    /// The zones offered for a room: the fixed areas, then beside, on and behind each object in it.
+    /// The zones offered for a room: the fixed areas, then beside, on and behind each object in it (deduplicated).
     static func menu(_ room: Room, people: Bool = false) -> [String] {
         var out: [Zone] = Wall.allCases.map { .wall($0) }
         if !room.windows.isEmpty { out.append(.window) }
         if !room.doors.isEmpty { out.append(.doorCorner) }
         out += [.farCorner, .centre]
         for o in room.objects where o.on == nil && !Rules.rule(o.icon).small {
-            out.append(.beside(Self.short(o.name)))
             let n = Self.short(o.name)
+            out.append(.beside(n))
             if people {
                 // People sit on seats, stand at a bar or table, and work behind a counter; they never stand on furniture.
                 if Rules.seats.contains(o.icon) { out.append(.on(n)) }
@@ -51,7 +51,48 @@ enum Zone: Hashable {
                 out.append(.on(n))
             }
         }
-        return out.map(\.text)
+        var seen = Set<String>()
+        return out.map(\.text).filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Curated, uncluttered placement menu for AI person-placement questions: tables/counters and distinct
+    /// named seats first, then room landmarks, then people (optional), and bare walls only when needed.
+    static func placementMenu(_ room: Room, includePeople: Bool = false, includeBareWalls: Bool = false, excludingPerson: String? = nil) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ z: Zone) {
+            let t = z.text
+            if seen.insert(t.lowercased()).inserted { out.append(t) }
+        }
+        let surfaces = room.objects.filter { $0.on == nil && Rules.surfaces.contains($0.icon) }
+        for o in surfaces {
+            let n = Self.short(o.name)
+            add(.at(n))
+            if Rules.staffed.contains(o.icon) { add(.behind(n)) }
+        }
+        let genericSeats: Set<String> = ["chair", "stool", "window chair", "centre chair", "corner chair", "dining chair", "bar stool", "reading chair"]
+        for o in room.objects where o.on == nil && Rules.seats.contains(o.icon) {
+            let n = Self.short(o.name)
+            let isMultiSeat = o.w > 1 || o.d > 1 || ["sofa", "bench", "bed"].contains(o.icon)
+            if isMultiSeat || !genericSeats.contains(n) { add(.on(n)) }
+        }
+        for o in room.objects where o.on == nil && !Rules.rule(o.icon).small && !Rules.surfaces.contains(o.icon) && !Rules.seats.contains(o.icon) && o.icon != "rug" {
+            add(.beside(Self.short(o.name)))
+        }
+        if !room.windows.isEmpty { add(.window) }
+        if !room.doors.isEmpty { add(.doorCorner) }
+        add(.farCorner)
+        add(.centre)
+        if includePeople {
+            let ex = excludingPerson?.lowercased() ?? ""
+            for p in room.people where p.kind == .person && p.name.lowercased() != ex {
+                add(.beside(p.name))
+            }
+        }
+        if includeBareWalls || surfaces.isEmpty {
+            for w in Wall.allCases { add(.wall(w)) }
+        }
+        return out
     }
 
     /// A name without its article, lowercased ("The long mahogany bar" → "long mahogany bar").
@@ -72,20 +113,28 @@ enum Zone: Hashable {
         let s = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".\"")))
         guard !s.isEmpty else { return nil }
         for w in Wall.allCases where s.contains(w.rawValue) && s.contains("wall") { return .wall(w) }
-        if s.contains("window") { return .window }
-        if s.contains("door") && (s.contains("corner") || s.contains("by")) { return .doorCorner }
-        if s.contains("far corner") || s == "corner" || s.hasSuffix(" corner") { return .farCorner }
-        if s.contains("centre") || s.contains("center") || s.contains("middle") { return .centre }
         func rest(_ p: String) -> String? {
             guard s.hasPrefix(p) else { return nil }
-            let n = String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
-            let bare = n.hasPrefix("the ") ? String(n.dropFirst(4)) : n
-            return bare.isEmpty ? nil : bare
+            var n = String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+            for art in ["the ", "a ", "an "] where n.hasPrefix(art) {
+                n = String(n.dropFirst(art.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
+            return n.isEmpty ? nil : n
         }
-        if let n = rest("behind ") { return .behind(n) }
-        if let n = rest("at ") { return .at(n) }
-        if let n = rest("sitting on ") ?? rest("on top of ") ?? rest("on ") { return .on(n) }
-        if let n = rest("beside ") ?? rest("next to ") ?? rest("near ") ?? rest("by ") { return .beside(n) }
+        let bareAreas: Set<String> = ["window", "door", "entrance", "doorway", "corner", "far corner", "corner by the door", "centre", "center", "middle", "room"]
+        // Explicit object/person zones ("at a window table", "at a centre table", "behind the service counter")
+        // win over broad area keywords like "window" or "centre".
+        if let n = rest("behind "), !bareAreas.contains(n) { return .behind(n) }
+        if let n = rest("at "), !bareAreas.contains(n) { return .at(n) }
+        if let n = rest("sitting on ") ?? rest("on top of ") ?? rest("on "), !bareAreas.contains(n) { return .on(n) }
+        if let n = rest("beside ") ?? rest("next to "), !bareAreas.contains(n) { return .beside(n) }
+        if s.contains("window") { return .window }
+        if s.contains("door") && (s.contains("corner") || s.contains("by") || s.contains("near") || s.contains("at")) { return .doorCorner }
+        if s.contains("entrance") { return .doorCorner }
+        if s.contains("far corner") || s == "corner" || s.hasSuffix(" corner") { return .farCorner }
+        if s.contains("centre") || s.contains("center") || s.contains("middle") { return .centre }
+        if let n = rest("near ") ?? rest("by ") { return .beside(n) }
         if s == "anywhere" { return .anywhere }
         return nil
     }
@@ -186,6 +235,7 @@ enum Rules {
     static func icon(for name: String) -> String {
         let words = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
         let table: [(String, [String])] = [
+            ("pillar", ["hydrant"]),
             ("bar", ["bar", "bartop"]), ("counter", ["counter", "till", "register", "reception"]),
             ("piano", ["piano", "harpsichord", "organ"]), ("fireplace", ["fireplace", "hearth", "stove", "fire"]),
             ("bed", ["bed", "cot", "bunk", "hammock"]), ("sofa", ["sofa", "couch", "settee", "divan", "bench", "pew"]),
@@ -271,6 +321,30 @@ enum Placer {
             return all.filter { $0.x >= x0 && $0.x <= x1 && $0.y >= y0 && $0.y <= y1 }
         case .beside(let n):
             if let t = room.named(n) {
+                // Walking up to someone working behind a bar/counter (e.g. "I go up to the bartender")
+                // puts you strictly on the guests' front side across from them—never jumping behind the bar.
+                if t.isPerson,
+                   let bar = room.objects.first(where: { o in
+                       o.on == nil && Rules.staffed.contains(o.icon)
+                           && cells(.behind(o.name), in: room).contains(Cell(x: t.x, y: t.y))
+                   }) {
+                    let front = Array(pad(x: bar.x, y: bar.y, w: bar.w, d: bar.d, space: "front", room: room).filter { room.contains($0) })
+                    if !front.isEmpty {
+                        let taken = room.floorTaken()
+                        let openFront = front.filter { !taken.contains($0) }
+                        if !openFront.isEmpty {
+                            return front
+                        }
+                        // If stools fill every square along the bar front, step one meter back on the guest side.
+                        let back = Array(pad(x: bar.x, y: bar.y, w: bar.w, d: bar.d, space: "behind", room: room))
+                        let fc = centroid(front)
+                        let bc = centroid(back)
+                        let dx = fc.0 - bc.0, dy = fc.1 - bc.1
+                        let step: (Int, Int) = abs(dx) >= abs(dy) ? (dx >= 0 ? 1 : -1, 0) : (0, dy >= 0 ? 1 : -1)
+                        let secondRow = front.map { Cell(x: $0.x + step.0, y: $0.y + step.1) }.filter { room.contains($0) }
+                        return front + secondRow
+                    }
+                }
                 let mine = Set(t.cells)
                 let side = Array(Set(t.cells.flatMap { near($0, 1) })).filter { !mine.contains($0) }
                 // Beside a bar means the guests' side: the staff side stays for whoever works there.
@@ -597,16 +671,18 @@ enum Placer {
 
     /// Puts a person in a zone: on a seat, behind a bar, beside someone, or in an area. Returns a
     /// note when the zone couldn't be met and the nearest free square was used instead.
+    /// Pass `allowSit: false` when the person is explicitly standing (e.g. a waiter moving between
+    /// tables or someone standing by a counter) so they never silently sit on a nearby chair.
     @discardableResult
-    static func placePerson(_ room: inout Room, _ p: Thing, zone: Zone) -> String {
+    static func placePerson(_ room: inout Room, _ p: Thing, zone: Zone, allowSit: Bool = true) -> String {
         var p = p
         var note = ""
         p.on = nil
         var zone = zone
         // Nobody stands on a bar or a table: they stand at it.
         if case .on(let n) = zone, let thing = room.named(n), !thing.isPerson, !Rules.seats.contains(thing.icon) { zone = .at(n) }
-        // At a bar or table with a free stool or chair there: they sit on it.
-        if case .at = zone {
+        // At a bar or table with a free stool or chair there: sit on it only when sitting is allowed.
+        if allowSit, case .at = zone {
             let zc = Set(cells(zone, in: room, forPeople: true))
             let taken = Set(room.people.filter { $0.id != p.id }.compactMap(\.on))
             if let seat = room.objects.first(where: { Rules.seats.contains($0.icon) && $0.on == nil && !taken.contains($0.id) && zc.contains(Cell(x: $0.x, y: $0.y)) }) {
@@ -615,7 +691,7 @@ enum Placer {
                 return ""
             }
         }
-        if case .on(let n) = zone, let seat = room.named(n), !seat.isPerson {
+        if allowSit, case .on(let n) = zone, let seat = room.named(n), !seat.isPerson {
             let sitting = Set(room.people.filter { $0.on == seat.id && $0.id != p.id }.map { Cell(x: $0.x, y: $0.y) })
             if let c = seat.cells.first(where: { !sitting.contains($0) }) {
                 p.x = c.x; p.y = c.y; p.on = seat.id
@@ -635,6 +711,196 @@ enum Placer {
         }
         put(&room, p)
         return note
+    }
+
+    /// Nearest table, bar, counter, or desk within arm's reach of `thing` (used for couple/patron table seating).
+    static func nearestTable(_ room: Room, to thing: Thing, maxDist: Double = 1.9) -> Thing? {
+        room.objects
+            .filter { $0.on == nil && Rules.surfaces.contains($0.icon) }
+            .filter { RoomGrid.distance($0, thing) <= maxDist }
+            .min { RoomGrid.distance($0, thing) < RoomGrid.distance($1, thing) }
+    }
+
+    /// Resolves an AI placement string against the real objects, people, and areas in `room`.
+    static func resolveZone(_ raw: String, in room: Room) -> Zone? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".\"")))
+        guard !trimmed.isEmpty, trimmed.lowercased() != "stays put" else { return nil }
+        if let z = Zone.parse(trimmed) {
+            switch z {
+            case .at(let n), .beside(let n), .on(let n), .behind(let n):
+                if let t = room.named(n) {
+                    if t.isPerson { return .beside(t.name) }
+                    return z
+                }
+                // Try matching a person by first/partial name if not found verbatim.
+                let peopleNames = room.people.filter { $0.kind == .person }.map(\.name)
+                let who = Looks.person(n, in: peopleNames)
+                if !who.isEmpty { return .beside(who) }
+                // Fall back to area keywords ("cozy corner by the window" -> .window / .farCorner).
+                if let fallback = Adventure.zone(from: trimmed, in: room) { return fallback }
+            default:
+                return z
+            }
+        }
+        return Adventure.zone(from: trimmed, in: room)
+    }
+
+    /// Seats a person cleanly at a table, on a specific seat (including shared multi-cell sofas/booths),
+    /// beside another person (sharing their table or sofa when possible), or in a room area.
+    /// In dining venues (`preferTable: true`), never leaves a seated patron on an isolated chair with no table.
+    @discardableResult
+    static func seatPerson(
+        _ room: inout Room,
+        _ personID: UUID,
+        at zone: Zone,
+        near anchor: Thing? = nil,
+        preferTable: Bool = false
+    ) -> (seat: Thing?, table: Thing?, note: String) {
+        guard let person = room.thing(personID) else { return (nil, nil, "") }
+        let takenSeatIDs = Set(room.people.filter { $0.id != personID }.compactMap(\.on))
+        let occupiedCells = Set(room.people.filter { $0.id != personID }.map { Cell(x: $0.x, y: $0.y) })
+
+        func freeCell(on seat: Thing, closestTo pt: (Double, Double)) -> Cell? {
+            let cs = seat.cells
+            if cs.count <= 1 && takenSeatIDs.contains(seat.id) { return nil }
+            let open = cs.filter { !occupiedCells.contains($0) }
+            return open.min { cellScore($0, pt) < cellScore($1, pt) }
+        }
+
+        func sitOn(_ seat: Thing, cell: Cell, table: Thing?) -> (Thing?, Thing?, String) {
+            if let idx = room.index(personID) {
+                room.things[idx].x = cell.x
+                room.things[idx].y = cell.y
+                room.things[idx].on = seat.id
+            }
+            return (seat, table ?? nearestTable(room, to: seat), "")
+        }
+
+        func seatAtTable(_ table: Thing) -> (Thing?, Thing?, String) {
+            let around = Set(cells(.at(table.name), in: room, forPeople: true))
+            let ref = anchor.map { ($0.centre.x, $0.centre.y) } ?? (table.centre.x, table.centre.y)
+            // Prefer an existing unoccupied chair/stool adjacent to this table.
+            let candidates: [(Thing, Cell)] = room.objects.compactMap { o in
+                guard o.on == nil, Rules.seats.contains(o.icon) else { return nil }
+                guard around.contains(Cell(x: o.x, y: o.y)) || RoomGrid.distance(o, table) <= 1.8 else { return nil }
+                guard let c = freeCell(on: o, closestTo: ref) else { return nil }
+                return (o, c)
+            }
+            if let best = candidates.min(by: { cellScore($0.1, ref) < cellScore($1.1, ref) }) {
+                return sitOn(best.0, cell: best.1, table: table)
+            }
+            // No free chair beside this table yet: add a matching seat beside the table and sit on it.
+            let seatIcon = table.icon == "bar" ? "stool" : "chair"
+            let seatName = seatIcon == "stool" ? "bar stool" : "chair"
+            let fresh = Thing(kind: .object, name: seatName, icon: seatIcon)
+            if place(&room, fresh, zone: .at(table.name)).placed, let placed = room.objects.last(where: { $0.id == fresh.id }) {
+                return sitOn(placed, cell: Cell(x: placed.x, y: placed.y), table: table)
+            }
+            let note = placePerson(&room, person, zone: .at(table.name), allowSit: false)
+            if let now = room.thing(personID) {
+                var chair = Thing(kind: .object, name: seatName, icon: seatIcon)
+                chair.x = now.x; chair.y = now.y
+                room.things.append(chair)
+                return sitOn(chair, cell: Cell(x: chair.x, y: chair.y), table: table)
+            }
+            return (nil, table, note)
+        }
+
+        // 1. Direct table / counter / bar target.
+        switch zone {
+        case .at(let n), .beside(let n):
+            if let obj = room.named(n), !obj.isPerson, Rules.surfaces.contains(obj.icon) {
+                return seatAtTable(obj)
+            }
+        default:
+            break
+        }
+
+        // 2. Direct seat target (.on(seatName) or .beside(seatName)).
+        switch zone {
+        case .on(let n), .beside(let n):
+            if let seat = room.named(n), !seat.isPerson, Rules.seats.contains(seat.icon) {
+                let ref = anchor.map { ($0.centre.x, $0.centre.y) } ?? (seat.centre.x, seat.centre.y)
+                if let c = freeCell(on: seat, closestTo: ref) {
+                    return sitOn(seat, cell: c, table: nearestTable(room, to: seat))
+                }
+            }
+        default:
+            break
+        }
+
+        // 3. Sitting beside another person: share their sofa/booth or their table first!
+        if case .beside(let n) = zone, let other = room.named(n), other.isPerson {
+            let ref = (other.centre.x, other.centre.y)
+            // Share an open cushion on their multi-seat sofa/booth/bench.
+            if let seatID = other.on, let shared = room.thing(seatID), let c = freeCell(on: shared, closestTo: ref) {
+                return sitOn(shared, cell: c, table: nearestTable(room, to: shared))
+            }
+            // Share their table (another chair at the same table).
+            if let table = nearestTable(room, to: other) {
+                return seatAtTable(table)
+            }
+            // Nearest unoccupied seat within 2.2 m of them.
+            let nearSeats: [(Thing, Cell)] = room.objects.compactMap { o in
+                guard o.on == nil, Rules.seats.contains(o.icon), RoomGrid.distance(o, other) <= 2.2 else { return nil }
+                guard let c = freeCell(on: o, closestTo: ref) else { return nil }
+                return (o, c)
+            }
+            if let best = nearSeats.min(by: { cellScore($0.1, ref) < cellScore($1.1, ref) }) {
+                return sitOn(best.0, cell: best.1, table: nearestTable(room, to: best.0))
+            }
+            // Bring a chair/stool beside them.
+            let seatIcon = room.type == "bar" ? "stool" : "chair"
+            let fresh = Thing(kind: .object, name: seatIcon, icon: seatIcon)
+            if place(&room, fresh, zone: .beside(other.name)).placed, let placed = room.objects.last(where: { $0.id == fresh.id }) {
+                return sitOn(placed, cell: Cell(x: placed.x, y: placed.y), table: nil)
+            }
+            let note = placePerson(&room, person, zone: .beside(other.name), allowSit: false)
+            if let now = room.thing(personID) {
+                var chair = Thing(kind: .object, name: seatIcon, icon: seatIcon)
+                chair.x = now.x; chair.y = now.y
+                room.things.append(chair)
+                return sitOn(chair, cell: Cell(x: chair.x, y: chair.y), table: nil)
+            }
+            return (nil, nil, note)
+        }
+
+        // 4. Open area (.window, .farCorner, .centre, .doorCorner, .wall): in dining venues,
+        // prefer a real table in/near that area rather than floating against an empty wall.
+        let zc = cells(zone, in: room, forPeople: true)
+        let targetPt = centroid(zc.isEmpty ? [Cell(x: room.width / 2, y: room.depth / 2)] : zc)
+        if preferTable {
+            let tables = room.objects.filter { $0.on == nil && $0.icon == "table" }
+            if let nearTable = tables
+                .filter({ hypot($0.centre.x - targetPt.0, $0.centre.y - targetPt.1) <= 3.0 })
+                .min(by: { hypot($0.centre.x - targetPt.0, $0.centre.y - targetPt.1) < hypot($1.centre.x - targetPt.0, $1.centre.y - targetPt.1) }) {
+                return seatAtTable(nearTable)
+            }
+        }
+        // Any unoccupied seat within 2.2 m of the target area.
+        let areaSeats: [(Thing, Cell)] = room.objects.compactMap { o in
+            guard o.on == nil, Rules.seats.contains(o.icon) else { return nil }
+            guard let c = freeCell(on: o, closestTo: targetPt) else { return nil }
+            guard hypot(Double(c.x) + 0.5 - targetPt.0, Double(c.y) + 0.5 - targetPt.1) <= 2.4 else { return nil }
+            return (o, c)
+        }
+        if let best = areaSeats.min(by: { cellScore($0.1, targetPt) < cellScore($1.1, targetPt) }) {
+            return sitOn(best.0, cell: best.1, table: nearestTable(room, to: best.0))
+        }
+        // Otherwise place a chair in that area (and a small table beside it in dining venues).
+        let note = placePerson(&room, person, zone: zone, allowSit: false)
+        guard let now = room.thing(personID) else { return (nil, nil, note) }
+        var chair = Thing(kind: .object, name: "chair", icon: "chair")
+        chair.x = now.x; chair.y = now.y
+        room.things.append(chair)
+        var table = nearestTable(room, to: chair)
+        if preferTable && table == nil {
+            let tb = Thing(kind: .object, name: "a small table", icon: "table")
+            if place(&room, tb, zone: .beside(now.name)).placed {
+                table = room.objects.last(where: { $0.id == tb.id })
+            }
+        }
+        return sitOn(chair, cell: Cell(x: chair.x, y: chair.y), table: table)
     }
 
     static func put(_ room: inout Room, _ t: Thing) {

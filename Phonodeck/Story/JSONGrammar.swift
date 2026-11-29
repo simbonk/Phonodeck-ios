@@ -105,12 +105,9 @@ enum JSONGrammar {
                 key("body") + " s40",
                 key("feels") + " s40",
                 key("goal_step") + " s80",
-                key("did") + " s60",
                 key("avoids") + " yn",
                 key("gets_up") + " yn",
                 key("needs") + " s40",
-                key("answer_size") + " asz",
-                key("asks_back") + " yn",
                 key("asks_room") + " yn",
                 key("skips_hours") + " hrs",
                 key("weather") + " s60",
@@ -119,7 +116,6 @@ enum JSONGrammar {
             choice("who", cast + ["nobody"]),
             choice("where", ["staying"] + places + ["somewhere new"]),
             choice("yn", ["no", "yes"]),
-            choice("asz", ["a few words", "a sentence or two", "a short story"]),
             #"hrs ::= "\"" [0-9]{1,2} "\"""#,
             #"looks ::= "[" ws ( lk ( "," ws lk ){0,2} )? ws "]""#,
             "lk ::= " + looks.joined(separator: " | "),
@@ -267,9 +263,11 @@ enum JSONGrammar {
                 key("windows") + " wins",
                 key("inside") + " s120",
                 key("outside") + " s120",
+                key("soundscape") + " sc",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("io", ["indoors", "in the open air"]),
             choice("ty", types),
+            choice("sc", ["rain_indoors", "rain_outdoors", "hearth", "cafe", "ocean", "forest", "night", "city", "none"]),
             #"num ::= [1-9] [0-9]?"#,
             choice("wall", ["north", "south", "east", "west"]),
             #"doors ::= "[" ws door ( "," ws door ){0,2} ws "]""#,
@@ -432,8 +430,19 @@ enum JSONGrammar {
     /// the player's question was answered. Hands are picked from `holders`.
     static func stateDiff(steps: [String], holders: [String]) -> String {
         [
-            "root ::= \"{\" ws " + [key("passed") + " st", key("moved") + " moves", key("doing") + " s80", key("mood") + " md",
-                                    key("facts") + " facts", key("answered") + " yn"].joined(separator: " \",\" ws ") + " ws \"}\"",
+            "root ::= \"{\" ws " + [
+                key("passed") + " st",
+                key("moved") + " moves",
+                key("doing") + " s80",
+                key("mood") + " md",
+                key("between") + " s100",
+                key("facts") + " facts",
+                key("answered") + " yn",
+                key("warms_up") + " yn",
+                key("player_shared") + " s100",
+                key("npc_left") + " s40",
+                key("gave_name") + " s40",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"moves ::= "[" ws ( mv ( "," ws mv )? )? ws "]""#,
             "mv ::= \"{\" ws " + [key("item") + " s40", key("from") + " hd", key("to") + " hd"].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"facts ::= "[" ws ( s160 ( "," ws s160 )? )? ws "]""#,
@@ -441,7 +450,7 @@ enum JSONGrammar {
             choice("hd", holders),
             choice("yn", ["yes", "no"]),
             choice("md", moods),
-            capped("s30", 30), capped("s40", 40), capped("s80", 80), capped("s160", 160),
+            capped("s30", 30), capped("s40", 40), capped("s80", 80), capped("s100", 100), capped("s160", 160),
             common,
         ].joined(separator: "\n")
     }
@@ -571,4 +580,344 @@ enum JSONGrammar {
             .joined(separator: " \",\" ws ") + " ws \"}\"",
         common,
     ].joined(separator: "\n")
+
+    /// Unified AI scene-transition decision: stay here, return to a previously visited place,
+    /// or move into a brand-new place (with its room type, indoors/outdoors, companions, and closeness).
+    static func sceneTransition(types: [String], people: [String]) -> String {
+        let who = safe(people, max: 50)
+        let typeOpts = safe(types, max: 30) + [""]
+        return [
+            "root ::= \"{\" ws " + [
+                key("move") + " mv",
+                key("place") + " s50",
+                key("type") + " ty",
+                key("indoors") + " ind",
+                key("with_you") + " wy",
+                key("together") + " yn",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("mv", ["stay", "return", "new"]),
+            "ty ::= " + typeOpts.map { "\"\\\"" + $0 + "\\\"\"" }.joined(separator: " | "),
+            #"ind ::= "\"yes\"" | "\"no\"" | "\"\"""#,
+            who.isEmpty ? #"wy ::= "[" ws "]""# : #"wy ::= "[" ws ( nm ( "," ws nm ){0,3} )? ws "]""#,
+            who.isEmpty ? "" : choice("nm", who),
+            choice("yn", ["yes", "no"]),
+            capped("s50", 50),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q1a: concise scene description and interior ambience (separate from furniture so neither truncates the other).
+    static let redrawPlaceEssence = [
+        "root ::= \"{\" ws " + [
+            key("place_desc") + " s220",
+            key("inside") + " s120",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        capped("s120", 120),
+        capped("s220", 220),
+        common,
+    ].joined(separator: "\n")
+
+    /// New-scene redraw Q2: staff and background patrons/diners present inside a newly entered scene,
+    /// including a brief location clue and posture from the arrival prose.
+    static func redrawPeople(max n: Int = 4) -> String {
+        let rep = n <= 1 ? "( person )?" : "( person ( \",\" ws person ){0,\(n - 1)} )?"
+        return [
+            "root ::= \"{\" ws " + key("people") + " people ws \"}\"",
+            "people ::= \"[\" ws " + rep + " ws \"]\"",
+            "person ::= \"{\" ws " + [
+                key("name") + " s40",
+                key("role") + " s40",
+                key("pronouns") + " pr",
+                key("staff") + " yn",
+                key("where_hint") + " s40",
+                key("sitting") + " yn",
+                key("doing") + " s60",
+                key("holding") + " s40",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("pr", ["he/him", "she/her", "they/them"]),
+            choice("yn", ["yes", "no"]),
+            capped("s40", 40),
+            capped("s60", 60),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q3: doors, entrances, staircases, or onward destinations revealed by the arrival prose.
+    static func roomWays(max n: Int = 2) -> String {
+        let rep = n <= 1 ? "( way )?" : "( way ( \",\" ws way ){0,\(n - 1)} )?"
+        return [
+            "root ::= \"{\" ws " + key("ways") + " ways ws \"}\"",
+            "ways ::= \"[\" ws " + rep + " ws \"]\"",
+            "way ::= \"{\" ws " + [
+                key("wall") + " wl",
+                key("leads_to") + " s50",
+                key("by") + " by",
+                key("beyond") + " s80",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("wl", ["north", "south", "east", "west"]),
+            choice("by", ["a door", "stairs"]),
+            capped("s50", 50),
+            capped("s80", 80),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q4a: player and arriving companion(s) — position, posture, facing, and activity.
+    static func redrawPositions(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(faces.isEmpty ? ["the door"] : faces, max: 50)
+        let nm = safe(people, max: 50)
+        let peopleRule = nm.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 4) - 1))} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + [
+                key("player_where") + " zn",
+                key("player_sitting") + " yn",
+                key("player_facing") + " fc",
+                key("people") + " people",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            peopleRule,
+            nm.isEmpty ? "" : "p ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("beside_player") + " yn",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+                key("doing") + " s60",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            nm.isEmpty ? "" : choice("nm", nm),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("fc", f.isEmpty ? ["the door"] : f),
+            choice("yn", ["yes", "no"]),
+            capped("s60", 60),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q4b: local staff and patrons — table/area placement, posture, and facing.
+    static func redrawLocalPositions(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(faces.isEmpty ? ["the centre"] : faces, max: 50)
+        let nm = safe(people, max: 50)
+        let peopleRule = nm.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( p ( "," ws p ){0,\#(max(0, min(nm.count, 6) - 1))} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + key("people") + " people ws \"}\"",
+            peopleRule,
+            nm.isEmpty ? "" : "p ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            nm.isEmpty ? "" : choice("nm", nm),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("fc", f.isEmpty ? ["the centre"] : f),
+            choice("yn", ["yes", "no"]),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// New-scene redraw Q4c: fast AI layout sanity check (0 to 2 corrective fixes).
+    static func redrawLayoutCheck(people: [String], zones: [String], faces: [String]) -> String {
+        let z = safe(zones, max: 60)
+        let f = safe(faces.isEmpty ? ["you"] : faces, max: 50)
+        let nm = safe(["you"] + people, max: 50)
+        return [
+            "root ::= \"{\" ws " + key("fixes") + " fixes ws \"}\"",
+            #"fixes ::= "[" ws ( fx ( "," ws fx ){0,2} )? ws "]""#,
+            "fx ::= \"{\" ws " + [
+                key("name") + " nm",
+                key("where") + " zn",
+                key("sitting") + " yn",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("nm", nm),
+            choice("zn", z.isEmpty ? ["the centre"] : z),
+            choice("fc", f.isEmpty ? ["you"] : f),
+            choice("yn", ["yes", "no"]),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Unified in-room AI movement, seating, posture, and companion-togetherness plan.
+    static func roomArrangement(zones: [String], faces: [String]) -> String {
+        let z = safe(["stays put"] + zones, max: 60)
+        let f = safe(["stays"] + faces, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("moves") + " yn",
+                key("where") + " zn",
+                key("posture") + " pos",
+                key("companion_comes") + " yn",
+                key("companion_posture") + " pos",
+                key("facing") + " fc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("yn", ["yes", "no"]),
+            choice("zn", z.isEmpty ? ["stays put"] : z),
+            choice("pos", ["sitting", "standing", "stays"]),
+            choice("fc", f.isEmpty ? ["stays"] : f),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Guided Inquiry Mode Step 1: pick up to 3 world-property categories, or [].
+    static let inquiryCategories: String = {
+        let cats = Inquiry.Category.allCases.map(\.rawValue)
+        return [
+            "root ::= \"{\" ws " + key("needs") + " needs ws \"}\"",
+            #"needs ::= "[" ws ( cat ( "," ws cat ){0,2} )? ws "]""#,
+            choice("cat", cats),
+            common,
+        ].joined(separator: "\n")
+    }()
+
+    /// Guided Inquiry Mode Step 2: pick concrete people, objects, and/or a recall search phrase.
+    static func inquiryTargets(people: [String], objects: [String]) -> String {
+        let p = safe(people, max: 50)
+        let o = safe(objects, max: 55)
+        let peopleRule = p.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( pn ( "," ws pn ){0,2} )? ws "]""#
+        let objRule = o.isEmpty
+            ? #"objs ::= "[" ws "]""#
+            : #"objs ::= "[" ws ( ob ( "," ws ob ){0,2} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + [
+                key("people") + " people",
+                key("objects") + " objs",
+                key("recall_query") + " s60",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            peopleRule,
+            objRule,
+            p.isEmpty ? "" : choice("pn", p),
+            o.isEmpty ? "" : choice("ob", o),
+            capped("s60", 60),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Focused individual Question 1: physical movement / posture / room-exit check.
+    static let moveCheck: String = [
+        "root ::= \"{\" ws " + key("move") + " mv ws \"}\"",
+        choice("mv", ["stay", "in_room", "leave_room"]),
+        common,
+    ].joined(separator: "\n")
+
+    /// Focused individual Question 2: who the player is addressing (`to`) and asking about (`about`).
+    static func whoCheck(people: [String], allPeople: [String]) -> String {
+        let toOpts = safe(["nobody", "both"] + people, max: 50)
+        let aboutOpts = safe(["none"] + allPeople, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("to") + " pn",
+                key("about") + " anone",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
+            choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Focused individual Question 3: inquiry flag and special handler tags.
+    static let flagsCheck: String = [
+        "root ::= \"{\" ws " + [
+            key("inquiry") + " yn",
+            key("extra") + " ex",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
+        choice("tag", ["item", "cast_event", "name", "time_weather"]),
+        common,
+    ].joined(separator: "\n")
+
+    /// Combined 5-field Turn Router grammar (`move`, `to`, `about`, `inquiry`, `extra`) for GGUF / fast mode.
+    static func turnRouter(people: [String], allPeople: [String]) -> String {
+        let toOpts = safe(["nobody", "both"] + people, max: 50)
+        let aboutOpts = safe(["none"] + allPeople, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("move") + " mv",
+                key("to") + " pn",
+                key("about") + " anone",
+                key("inquiry") + " yn",
+                key("extra") + " ex",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("mv", ["stay", "in_room", "leave_room"]),
+            choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
+            choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
+            choice("yn", ["yes", "no"]),
+            #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
+            choice("tag", ["item", "cast_event", "name", "time_weather"]),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// AI Item Action resolver grammar (`action`, `item`, `recipient`, `remaining`).
+    static func itemAction(people: [String]) -> String {
+        let rec = safe([""] + people, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("action") + " act",
+                key("item") + " s50",
+                key("recipient") + " rec",
+                key("remaining") + " s50",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("act", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
+            choice("rec", rec.isEmpty ? [""] : rec),
+            capped("s50", 50),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Tiny cast-event specialist grammar (`event`, `who`).
+    static let castEvent: String = [
+        "root ::= \"{\" ws " + [
+            key("event") + " ev",
+            key("who") + " s45",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("ev", ["none", "arrival", "departure", "return"]),
+        capped("s45", 45),
+        common,
+    ].joined(separator: "\n")
+
+    /// Tiny name/intro specialist grammar (`asks_name`, `player_name`).
+    static let nameEvent: String = [
+        "root ::= \"{\" ws " + [
+            key("asks_name") + " na",
+            key("player_name") + " s40",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("na", ["none", "partner", "other", "self_intro"]),
+        capped("s40", 40),
+        common,
+    ].joined(separator: "\n")
+
+    /// Tiny time/weather specialist grammar (`skips_hours`, `weather`).
+    static let timeWeather: String = [
+        "root ::= \"{\" ws " + [
+            key("skips_hours") + " num",
+            key("weather") + " s50",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        #"num ::= [0-9]{1,2}"#,
+        capped("s50", 50),
+        common,
+    ].joined(separator: "\n")
+
+    /// Rebuild wants + learned + between + warms_up grammar.
+    static let wants: String = [
+        "root ::= \"{\" ws " + [
+            key("wants") + " s110",
+            key("learned") + " s100",
+            key("between") + " s100",
+            key("warms_up") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        capped("s100", 100),
+        capped("s110", 110),
+        common,
+    ].joined(separator: "\n")
 }
+
+

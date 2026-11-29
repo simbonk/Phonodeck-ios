@@ -3,7 +3,7 @@ import Foundation
 /// Curated experiences offered in the set-up. Each is an `Experience`, the same format people
 /// can export and share.
 enum CuratedExperiences {
-    static let all: [Experience] = [speakeasy, foggyLight, allNightDiner, barbershop, leftBankBookshop, skiLodge]
+    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon]
 
     static var speakeasy: Experience {
         var e = Experience()
@@ -20,44 +20,6 @@ enum CuratedExperiences {
         e.place = "A small speakeasy hidden behind a flower shop downtown: rain drumming on the skylight, a jazz record crackling on the gramophone, a warm lamp over a long mahogany bar"
         e.goal = "Sit at the bar, wait out the storm, and hear the bartender and the regular talk about their hopes and dreams for the future"
         e.allies = "Walter Pruitt, the bartender: serious, precise and quietly kind, saving every nickel for a dream he rarely mentions; Dolores Vega, a regular who sews costumes for the movie studios and is sure her big break is just around the corner"
-        e.play = "Lots of dialogue, forgiving"
-        return e
-    }
-
-    static var allNightDiner: Experience {
-        var e = Experience()
-        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000008")!
-        e.title = "Two A.M. on Route 66"
-        e.simulator = true
-        e.minutes = 20
-        e.feeling = "Easy, neon-lit, a little lonesome"
-        e.describe = "It is a hot summer night in 1957, somewhere in the Arizona desert on Route 66. I have pulled off the highway at an all-night diner, and at two in the morning I am the only customer, sitting at the counter over coffee and pie, talking with the waitress and the cook through the order window."
-        e.world = "The Arizona desert, 1957, on Route 66"
-        e.vibe = "Warm, quiet, a little lonesome, wholesome"
-        e.who = "A driver halfway across the country, road-tired, in no hurry to get back behind the wheel"
-        e.traits = "Easygoing and friendly, a good listener with a dry sense of humour"
-        e.place = "A small chrome diner by the highway: red vinyl stools along a long counter, a pie case under glass, a jukebox in the corner, a pass-through order window to the grill, and big windows onto the empty road and the neon sign buzzing outside"
-        e.goal = "Sit at the counter, take your time over coffee and pie, and get to know the waitress and the cook on a slow night"
-        e.allies = "Marlene Doyle, the night waitress: sharp-tongued and warm, calls everyone 'hon', keeps a postcard of the Pacific Ocean taped to the register and is saving her tips to move to Santa Monica, though she has never seen the sea; Sal Moretti, the cook: big, quiet and gentle, learned to cook in the Navy, names the daily special after the ship he served on, whistles Sinatra over the grill, and won the diner in a card game, a story he only tells if you ask him straight"
-        e.play = "Lots of dialogue, forgiving"
-        return e
-    }
-
-    static var barbershop: Experience {
-        var e = Experience()
-        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000009")!
-        e.title = "Saturday at Hollis's Chair"
-        e.simulator = true
-        e.minutes = 20
-        e.feeling = "Lively, neighbourly, belonging"
-        e.describe = "It is a Saturday morning in spring 1962 on the South Side of Chicago. I have come into the neighbourhood barbershop for a haircut, and while I sit in the chair the old barber and his young apprentice keep up the talk: the ballgame, the neighbourhood and their own plans."
-        e.world = "The South Side of Chicago, 1962"
-        e.vibe = "Warm, funny, lively, wholesome"
-        e.who = "A newcomer to the neighbourhood who just moved into an apartment up the block and needs a haircut"
-        e.traits = "Friendly and quick to laugh, curious about the neighbourhood"
-        e.place = "A narrow barbershop: two old leather barber chairs facing a long mirror, a radio on the shelf playing the ballgame, a striped pole turning outside the window, jars of combs in blue liquid, and a wall covered in signed photographs"
-        e.goal = "Get a haircut, settle into the neighbourhood, and hear the barber and his apprentice talk about their lives and plans"
-        e.allies = "Earl Hollis, the barber: unhurried, wise and teasing, has cut hair in this shop since before the war, keeps a signed photograph of a famous boxer whose hair he cut by the mirror and won't let anyone else touch it, and is quietly deciding whether to hand the shop over; Marcus Hollis, his nephew and apprentice: quick and funny, sweeps up between customers, practises being a radio disc jockey in his head between haircuts, and hasn't yet told his uncle he has an audition at a station on the North Side next week"
         e.play = "Lots of dialogue, forgiving"
         return e
     }
@@ -81,41 +43,41 @@ enum CuratedExperiences {
         return e
     }
 
-    static var skiLodge: Experience {
+    static var civilWarPark: Experience {
         var e = Experience()
-        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000011")!
-        e.title = "Snowed In at the Lodge"
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000012")!
+        e.title = "Autumn on the Common"
         e.simulator = true
         e.minutes = 20
-        e.feeling = "Snug, firelit, easy company"
-        e.describe = "It is a winter night in 1972 in the Colorado Rockies. A blizzard has closed the pass, and I am stuck at a small ski lodge, sitting by the big stone fireplace with the woman who runs it and a ski patroller who came in off the mountain."
-        e.world = "The Colorado Rockies, 1972"
-        e.vibe = "Cozy, relaxed, a little wild outside, wholesome"
-        e.who = "A traveller driving through the mountains who couldn't get over the pass before the road closed"
-        e.traits = "Laid-back and friendly, a good storyteller, glad of a warm fire"
-        e.place = "The great room of a small log ski lodge: a big stone fireplace with a crackling fire, worn leather couches, wooden skis and snowshoes on the walls, a bar cart with a pot of cocoa, and tall windows where the snow blows sideways in the dark"
-        e.goal = "Wait out the blizzard by the fire, share a drink, and get to know the lodge owner and the patroller"
-        e.allies = "June Halvorsen, the lodge owner: tough, wry and generous, runs the place alone since her husband passed, knows every guest's name, and is weighing an offer from a big resort company to buy the lodge; Danny Reyes, the ski patroller: young, cheerful and fearless on the slopes, came in half-frozen from closing the upper runs, keeps a dog-eared photo of the avalanche dog he is training in his jacket, and dreams of patrolling in the Alps one day"
+        e.feeling = "Crisp, reflective, quietly proud"
+        e.describe = "It is a crisp October afternoon in 1863 during the American Civil War, in a small coastal New England town in Portsmouth, New Hampshire. Dressed in my dark-blue Union soldier's wool uniform on a brief furlough from the front, I am sitting on a wooden bench in the town park beneath golden elms, talking with a retired shipwright and a local schoolteacher."
+        e.world = "Portsmouth, New Hampshire, 1863"
+        e.vibe = "Autumnal, neighbourly, nostalgic, wholesome"
+        e.who = "A Union soldier in a dark-blue wool sack coat with brass buttons, sky-blue trousers, and a forage cap, home on a brief ten-day furlough along the New England coast"
+        e.traits = "Steady, observant, and glad for quiet company and ordinary conversation"
+        e.place = "A tree-shaded New England town common: weathered cedar benches along a brick walk, towering golden elms and crimson maples, a trickling granite fountain, a whitewashed wooden bandstand, and salt air drifting up from the harbour"
+        e.goal = "Enjoy a peaceful autumn afternoon on the park bench, trade news and stories with the locals, and soak in ordinary town life"
+        e.allies = "Gideon Ames, the retired shipwright: weathered, dry-humoured coastal New Englander who built schooners on the Piscataqua for forty years, reads the Boston dispatches every afternoon on the common, and quietly waits for the three o'clock mail coach for word from his son in a Maine regiment; Clara Prescott, the town schoolteacher: warm, quick-minded and practical, brings sweet cider and russet apples from her aunt's orchard, writes cheerful letters for young soldiers from town, and is secretly preparing a primer for freedmen's schools after the war"
         e.play = "Lots of dialogue, forgiving"
         return e
     }
 
-    static var foggyLight: Experience {
+    static var victorianLondon: Experience {
         var e = Experience()
-        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000007")!
-        e.title = "Fog at the Light"
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000013")!
+        e.title = "Curiosities in Bloomsbury"
         e.simulator = true
         e.minutes = 20
-        e.feeling = "Snug, salty, companionable"
-        e.describe = "It is 1910 on the coast of Maine. A thick fog has rolled in off the sea, and I am sheltering in the kitchen at the foot of a lighthouse with the old keeper and his grown daughter while the foghorn sounds."
-        e.world = "The coast of Maine, 1910"
-        e.vibe = "Cozy, weathered, wholesome"
-        e.who = "A traveller walking the coast road who was caught by the fog and taken in for the evening"
-        e.traits = "Easygoing and curious, happy to lend a hand"
-        e.place = "The keeper's kitchen at the foot of the tower: a cast-iron stove, a scrubbed pine table, oilskins on hooks, a spiral iron stair climbing up to the lamp room, and a door out onto the wet rocks where the fog sits thick"
-        e.goal = "Wait out the fog with the keeper and his daughter, hear their stories, and maybe climb up to see the lamp"
-        e.allies = "Elias Crane, the old keeper: gruff, weathered and kind, forty years tending this light and proud of every one; Hannah Crane, his grown daughter: practical and quick-witted, who runs the light as much as he does and wonders about a life beyond the point"
-        e.play = "Lots of dialogue, a little exploring, forgiving"
+        e.feeling = "Curious, gaslit, wonderfully strange"
+        e.describe = "It is a fog-wrapped November afternoon in Victorian London in 1887. I have stepped off Great Russell Street near the British Museum into a gaslit curiosities and charts shop filled with brass orreries, fossils, sea charts, and a freshly arrived shipping crate from Alexandria, where the sharp-witted shopkeeper pours tea and a young Royal Geographical Society mapmaker sketches by the coal fire."
+        e.world = "London, 1887, in Bloomsbury"
+        e.vibe = "Atmospheric, inquisitive, warm, Victorian"
+        e.who = "A curious visitor escaping the yellow London pea-soup fog, with a taste for strange instruments, old maps, and good conversation"
+        e.traits = "Inquisitive, observant, and delighted by oddities and travellers' tales"
+        e.place = "A narrow, gaslit Victorian curiosities shop: glass-fronted cabinets of fossils and brass astrolabes, a mahogany counter with a softly ticking planetary orrery, rolled Admiralty charts, a crackling coal grate, a rosewood tea table with steaming Darjeeling, and an unopened wax-stamped shipping crate from Alexandria"
+        e.goal = "Inspect the curious instruments and charts, share a pot of tea by the fire, and draw out the shopkeeper and the young mapmaker about their discoveries and ambitions"
+        e.allies = "Beatrice Pendleton, the curio shopkeeper: sharp-eyed, witty and wonderfully eccentric, inherited her uncle's antiquities trade, knows the provenance of every strange brass gadget on her shelves, and just outbid a museum trustee for an unopened crate of astronomical notebooks from Alexandria; Arthur Finch, the young mapmaker: earnest, endlessly curious junior draughtsman from the Royal Geographical Society, sketches geared instruments over tea, and is secretly building a miniature clockwork star-chart for the Society's winter exhibition"
+        e.play = "Lots of dialogue, forgiving"
         return e
     }
 }

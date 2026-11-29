@@ -2,11 +2,16 @@ import Foundation
 
 /// Templates for every type of room, and building a room from a template or from the model's answers.
 enum RoomBuilder {
-    static let types = ["bar", "café", "kitchen", "bedroom", "office", "shop", "hall", "corridor", "ship's deck", "street", "garden",
-                        "clearing", "riverbank", "open air", "other"]
+    static let types = [
+        "bar", "bakery", "café", "restaurant", "dining room", "kitchen", "living room", "bedroom", "office",
+        "library", "shop", "workshop", "lobby", "chapel", "train car", "hall", "corridor",
+        "ship's deck", "street", "porch", "garden", "clearing", "riverbank", "open air", "other"
+    ]
     static let sizes: [(String, Int, Int)] = [("small", 4, 4), ("medium", 7, 6), ("large", 10, 8), ("huge", 14, 12)]
     /// In the open air: no walls, no windows, no doors drawn (the ways on are just directions).
-    static let outdoor: Set<String> = ["street", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+    static let outdoor: Set<String> = ["street", "porch", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+    /// Venues where seated guests sit at tables, counters, or bars rather than isolated wall chairs.
+    static let diningTypes: Set<String> = ["restaurant", "café", "dining room", "bar"]
 
     /// One object of a template: its name, kind and zone.
     struct Piece { var name: String; var icon: String; var zone: Zone }
@@ -16,22 +21,62 @@ enum RoomBuilder {
         func p(_ n: String, _ i: String, _ z: Zone) -> Piece { Piece(name: n, icon: i, zone: z) }
         switch type {
         case "bar":
-            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .beside("the bar")), p("another bar stool", "stool", .beside("the bar")),
-                              p("a table", "table", .centre), p("a chair", "chair", .beside("a table")), p("a corner table", "table", .farCorner),
+            return ("large", [p("the bar", "bar", .wall(.north)), p("bar stool", "stool", .at("the bar")), p("bar stool", "stool", .at("the bar")),
+                              p("a table", "table", .centre), p("a chair", "chair", .beside("a table")), p("a chair", "chair", .beside("a table")),
+                              p("a corner table", "table", .farCorner), p("a chair", "chair", .beside("a corner table")), p("a chair", "chair", .beside("a corner table")),
                               p("bottles", "small", .on("the bar"))])
+        case "bakery":
+            return ("medium", [p("the front counter", "counter", .wall(.north)), p("pastry display case", "shelf", .wall(.east)),
+                               p("bread shelves", "shelf", .wall(.west)), p("the baking oven", "fireplace", .farCorner),
+                               p("a small café table", "table", .window), p("a chair", "chair", .beside("a small café table")), p("a chair", "chair", .beside("a small café table")),
+                               p("baskets of warm loaves", "small", .on("the front counter"))])
         case "café":
-            return ("medium", [p("the counter", "counter", .wall(.north)), p("a small table", "table", .window), p("a chair", "chair", .beside("a small table")),
-                               p("another table", "table", .centre), p("a plant", "plant", .doorCorner)])
+            return ("medium", [p("the counter", "counter", .wall(.north)),
+                               p("a window table", "table", .window), p("a window chair", "chair", .beside("a window table")), p("a window chair", "chair", .beside("a window table")),
+                               p("a centre table", "table", .centre), p("a centre chair", "chair", .beside("a centre table")), p("a centre chair", "chair", .beside("a centre table")),
+                               p("a plant", "plant", .doorCorner)])
+        case "restaurant":
+            return ("large", [p("the service counter", "counter", .wall(.north)),
+                              p("a window table", "table", .window), p("a window chair", "chair", .beside("a window table")), p("a window chair", "chair", .beside("a window table")),
+                              p("a centre table", "table", .centre), p("a centre chair", "chair", .beside("a centre table")), p("a centre chair", "chair", .beside("a centre table")),
+                              p("a corner table", "table", .farCorner), p("a corner chair", "chair", .beside("a corner table")), p("a corner chair", "chair", .beside("a corner table"))])
+        case "dining room":
+            return ("medium", [p("the dining table", "table", .centre), p("a dining chair", "chair", .beside("the dining table")),
+                               p("a dining chair", "chair", .beside("the dining table")), p("a dining chair", "chair", .beside("the dining table")),
+                               p("a sideboard", "shelf", .wall(.north)), p("a floor lamp", "lamp", .farCorner)])
         case "kitchen":
             return ("medium", [p("the stove", "fireplace", .wall(.north)), p("the kitchen table", "table", .centre), p("a chair", "chair", .beside("the kitchen table")),
                                p("a cupboard", "shelf", .wall(.east))])
+        case "living room":
+            return ("medium", [p("the fireplace", "fireplace", .wall(.north)), p("a sofa", "sofa", .wall(.west)),
+                               p("a coffee table", "table", .centre), p("an armchair", "chair", .window),
+                               p("a rug", "rug", .centre), p("a floor lamp", "lamp", .farCorner)])
         case "bedroom":
             return ("medium", [p("the bed", "bed", .wall(.north)), p("a wardrobe", "shelf", .wall(.east)), p("a chair", "chair", .window), p("a lamp", "lamp", .farCorner)])
         case "office":
             return ("medium", [p("the desk", "desk", .window), p("a chair", "chair", .beside("the desk")), p("a bookshelf", "shelf", .wall(.east)),
                                p("a lamp", "lamp", .farCorner)])
+        case "library":
+            return ("large", [p("tall bookshelves", "shelf", .wall(.west)), p("more bookshelves", "shelf", .wall(.east)),
+                              p("a reading table", "table", .centre), p("a reading chair", "chair", .beside("a reading table")),
+                              p("a desk", "desk", .wall(.north)), p("a reading lamp", "lamp", .farCorner)])
         case "shop":
             return ("medium", [p("the counter", "counter", .wall(.north)), p("shelves", "shelf", .wall(.east)), p("more shelves", "shelf", .wall(.west))])
+        case "workshop":
+            return ("medium", [p("the workbench", "desk", .wall(.north)), p("a work stool", "stool", .beside("the workbench")),
+                               p("tool shelves", "shelf", .wall(.east)), p("wooden crates", "crate", .wall(.west)),
+                               p("a work lamp", "lamp", .farCorner)])
+        case "lobby":
+            return ("large", [p("the front desk", "counter", .wall(.north)), p("a waiting bench", "sofa", .wall(.west)),
+                              p("a side table", "table", .window), p("a chair", "chair", .beside("a side table")),
+                              p("a potted plant", "plant", .doorCorner)])
+        case "chapel":
+            return ("large", [p("the altar table", "table", .wall(.north)), p("a wooden pew", "sofa", .wall(.west)),
+                              p("another wooden pew", "sofa", .wall(.east)), p("a stone pillar", "pillar", .centre),
+                              p("a tall candle stand", "lamp", .farCorner)])
+        case "train car":
+            return ("medium", [p("a cushioned bench", "sofa", .wall(.west)), p("another cushioned bench", "sofa", .wall(.east)),
+                               p("a small window table", "table", .window), p("luggage crates", "crate", .doorCorner)])
         case "hall":
             return ("huge", [p("a long table", "table", .centre), p("a bench", "sofa", .wall(.north)), p("the fireplace", "fireplace", .wall(.east)),
                              p("a pillar", "pillar", .centre)])
@@ -41,6 +86,9 @@ enum RoomBuilder {
             return ("large", [p("the mast", "pillar", .centre), p("crates", "crate", .wall(.east)), p("barrels", "crate", .wall(.west))])
         case "street":
             return ("large", [p("a lamp post", "lamp", .farCorner), p("a bench", "sofa", .wall(.north))])
+        case "porch":
+            return ("medium", [p("a wooden bench", "sofa", .wall(.north)), p("a small table", "table", .centre),
+                               p("a chair", "chair", .beside("a small table")), p("a lantern", "lamp", .farCorner)])
         case "garden":
             return ("large", [p("a bench", "sofa", .wall(.north)), p("a tree", "plant", .farCorner), p("flower beds", "plant", .doorCorner)])
         case "clearing":
@@ -58,17 +106,27 @@ enum RoomBuilder {
     static func type(for text: String) -> String {
         let w = Set(text.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init))
         let table: [(String, [String])] = [
-            ("bar", ["bar", "pub", "tavern", "saloon", "speakeasy", "inn", "lounge", "club", "cantina"]),
-            ("café", ["café", "cafe", "coffee", "tearoom", "diner", "restaurant", "bistro", "bakery"]),
-            ("kitchen", ["kitchen", "galley", "scullery"]),
-            ("bedroom", ["bedroom", "bedchamber", "cabin", "quarters", "dormitory", "suite", "hotel"]),
-            ("office", ["office", "study", "library", "station", "precinct", "lab", "laboratory", "bridge"]),
-            ("shop", ["shop", "store", "market", "boutique", "pharmacy", "bookshop", "stall"]),
-            ("hall", ["hall", "ballroom", "church", "chapel", "temple", "throne", "lobby", "foyer", "museum", "gallery", "warehouse", "barn"]),
-            ("corridor", ["corridor", "hallway", "passage", "tunnel", "stairs", "staircase", "alley"]),
+            ("bar", ["bar", "pub", "tavern", "saloon", "speakeasy", "inn", "club", "cantina"]),
+            ("bakery", ["bakery", "boulangerie", "patisserie", "pastry", "pieshop"]),
+            ("restaurant", ["restaurant", "bistro", "brasserie", "trattoria", "osteria", "steakhouse", "eatery"]),
+            ("café", ["café", "cafe", "coffee", "tearoom", "diner"]),
+            ("dining room", ["dining", "banquet", "mess", "supper"]),
+            ("kitchen", ["kitchen", "galley", "scullery", "pantry"]),
+            ("living room", ["living", "parlour", "parlor", "lounge", "den", "sitting", "drawing", "flat", "apartment", "cottage", "lodge"]),
+            ("bedroom", ["bedroom", "bedchamber", "cabin", "quarters", "dormitory", "suite", "hotel", "bunkhouse"]),
+            ("library", ["library", "bookshop", "bookstore", "archive", "reading"]),
+            ("office", ["office", "study", "precinct", "lab", "laboratory", "bridge", "newsroom"]),
+            ("workshop", ["workshop", "garage", "forge", "smithy", "studio", "atelier", "shed", "boathouse", "cellar", "basement", "warehouse", "barn"]),
+            ("lobby", ["lobby", "foyer", "reception", "waiting", "station", "terminal", "clinic", "hospital"]),
+            ("chapel", ["chapel", "church", "cathedral", "shrine", "temple", "sanctuary"]),
+            ("train car", ["train", "carriage", "compartment", "coach", "tram", "trolley", "subway"]),
+            ("shop", ["shop", "store", "market", "boutique", "pharmacy", "barbershop", "tailor", "florist", "grocer", "stall"]),
+            ("hall", ["hall", "ballroom", "throne", "museum", "gallery", "theatre", "theater"]),
+            ("corridor", ["corridor", "hallway", "passage", "tunnel", "stairs", "staircase"]),
             ("ship's deck", ["deck", "ship", "boat", "pier", "dock", "docks", "wharf", "harbour", "harbor"]),
-            ("street", ["street", "road", "avenue", "boulevard", "square", "plaza", "platform", "town", "city", "village"]),
-            ("garden", ["garden", "park", "courtyard", "yard", "terrace", "rooftop", "balcony", "orchard"]),
+            ("porch", ["porch", "veranda", "balcony", "patio", "terrace", "rooftop", "courtyard"]),
+            ("street", ["street", "road", "avenue", "boulevard", "alley", "lane", "sidewalk", "square", "plaza", "platform", "town", "city", "village", "lot", "highway"]),
+            ("garden", ["garden", "park", "yard", "orchard"]),
             ("riverbank", ["river", "riverbank", "riverside", "quay", "quayside", "embankment", "canal", "towpath"]),
             ("clearing", ["clearing", "forest", "woods", "beach", "field", "meadow", "camp", "cave", "desert", "shore", "hill", "mountain"]),
         ]
@@ -88,7 +146,7 @@ enum RoomBuilder {
         if let m = metres, m.0 >= 2, m.1 >= 2 { (w, d) = (min(16, m.0), min(14, m.1)) }
         // A public room is never a cupboard: a bar, café, shop or hall is at least medium, and any room
         // grows until it has about four square metres for each person and piece in it.
-        let roomy: Set<String> = ["bar", "café", "shop", "hall", "kitchen", "street", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+        let roomy: Set<String> = ["bar", "bakery", "restaurant", "café", "dining room", "living room", "library", "shop", "workshop", "lobby", "chapel", "hall", "kitchen", "street", "garden", "clearing", "ship's deck", "riverbank", "open air"]
         // Only when the model gave no size of its own: a 4 m lighthouse kitchen stays 4 m.
         if metres == nil, roomy.contains(type) { w = max(w, 7); d = max(d, 6) }
         for s in sizes where w * d < crowd * 4 && s.1 * s.2 > w * d { (w, d) = (s.1, s.2); if w * d >= crowd * 4 { break } }
@@ -101,8 +159,14 @@ enum RoomBuilder {
     /// Puts each template piece in its zone (or the nearest legal spot), logging every decision.
     static func furnish(_ r: inout Room, _ pieces: [Piece]) {
         for pc in pieces {
-            guard r.objects.count < 10 else { break }
-            let t = Thing(kind: .object, name: pc.name, icon: pc.icon)
+            guard r.objects.count < 14 else { break }
+            var t = Thing(kind: .object, name: pc.name, icon: pc.icon)
+            // A bar or service counter against a wall runs lengthwise along that wall with a staff walkway behind.
+            if (pc.icon == "bar" || pc.icon == "counter"), case .wall = pc.zone {
+                t.w = 3; t.d = 1
+                t.along = "staff"
+                t.space = "behind"
+            }
             let out = Placer.place(&r, t, zone: pc.zone)
             if out.placed {
                 r.log.append("place: " + pc.name + " → " + pc.zone.text)
@@ -111,6 +175,94 @@ enum RoomBuilder {
                 r.log.append("move: " + pc.name + " → " + pc.zone.text + " refused (" + out.reason + "), nearest allowed spot")
             }
         }
+    }
+
+    /// Concise, spatial plain-English summary of a room's layout, seating availability, and current
+    /// positions of everyone in it — so AI placement questions can see the actual room cleanly.
+    static func layoutSummary(_ r: Room) -> String {
+        var lines: [String] = []
+        if !r.doors.isEmpty {
+            let ds = r.doors.map { $0.wall.rawValue + " wall → " + ($0.leadsTo.isEmpty ? "outside" : $0.leadsTo) }
+            lines.append("Exits: " + ds.joined(separator: "; "))
+        }
+        if !r.windows.isEmpty {
+            let ws = r.windows.map { $0.wall.rawValue + " wall" + ($0.view.isEmpty ? "" : " (" + Fovea.clip($0.view, 50) + ")") }
+            lines.append("Windows: " + ws.joined(separator: "; "))
+        }
+        func areaTag(_ t: Thing) -> String {
+            let nearWindow = r.windows.contains { w in
+                r.cells(of: w).contains { abs($0.x - t.x) <= 2 && abs($0.y - t.y) <= 2 }
+            }
+            if nearWindow { return "near the window" }
+            let nearDoor = r.doors.contains { d in
+                r.cells(of: d).contains { abs($0.x - t.x) <= 2 && abs($0.y - t.y) <= 2 }
+            }
+            if nearDoor { return "near the door" }
+            let cx = t.centre.x / Double(max(1, r.width)), cy = t.centre.y / Double(max(1, r.depth))
+            let cornerX = cx <= 0.25 || cx >= 0.75, cornerY = cy <= 0.25 || cy >= 0.75
+            if cornerX && cornerY { return "in a corner" }
+            if cy <= 0.25 { return "by the north wall" }
+            if cy >= 0.75 { return "by the south wall" }
+            if cx <= 0.25 { return "by the west wall" }
+            if cx >= 0.75 { return "by the east wall" }
+            return "in the centre"
+        }
+        let fixtures = r.objects.filter { $0.on == nil && !Rules.rule($0.icon).small && !Rules.seats.contains($0.icon) && $0.icon != "rug" }
+        let seatByID = Dictionary(uniqueKeysWithValues: r.objects.filter { Rules.seats.contains($0.icon) }.map { ($0.id, $0) })
+        var fixtureLines: [String] = []
+        for f in fixtures {
+            var desc = f.name + " (" + areaTag(f)
+            if Rules.surfaces.contains(f.icon) {
+                let adjSeats = r.objects.filter { $0.on == nil && Rules.seats.contains($0.icon) && RoomGrid.distance($0, f) <= 1.8 }
+                if !adjSeats.isEmpty {
+                    let seatIDs = Set(adjSeats.map(\.id))
+                    let seatedHere = r.people.filter { p in p.on.map { seatIDs.contains($0) } ?? false }
+                    let freeCount = max(0, adjSeats.count - seatedHere.count)
+                    if seatedHere.isEmpty {
+                        desc += ", \(freeCount) free " + (freeCount == 1 ? "seat" : "seats")
+                    } else {
+                        let who = seatedHere.map { $0.kind == .player ? "you" : $0.name }.joined(separator: ", ")
+                        desc += ", \(freeCount) free, seated: " + who
+                    }
+                } else if Rules.staffed.contains(f.icon) {
+                    desc += ", staff walkway behind"
+                }
+            }
+            desc += ")"
+            fixtureLines.append(desc)
+        }
+        // Include standalone sofas/benches/armchairs not paired with a table.
+        let standaloneSeats = r.objects.filter { o in
+            o.on == nil && Rules.seats.contains(o.icon) && (o.w > 1 || o.d > 1 || ["sofa", "bench", "bed"].contains(o.icon) || !["chair", "stool", "window chair", "centre chair", "corner chair", "dining chair", "bar stool"].contains(Zone.short(o.name)))
+                && Placer.nearestTable(r, to: o) == nil
+        }
+        for s in standaloneSeats {
+            let seatedHere = r.people.filter { $0.on == s.id }.map { $0.kind == .player ? "you" : $0.name }
+            let occ = seatedHere.isEmpty ? "free" : "occupied by " + seatedHere.joined(separator: ", ")
+            fixtureLines.append(s.name + " (" + areaTag(s) + ", " + occ + ")")
+        }
+        if !fixtureLines.isEmpty { lines.append("Areas & seating: " + fixtureLines.joined(separator: "; ")) }
+        var peopleLines: [String] = []
+        for p in r.people {
+            let who = p.kind == .player ? "You" : p.name
+            let pos: String
+            if let sid = p.on, let seat = seatByID[sid] {
+                if let tb = Placer.nearestTable(r, to: seat) {
+                    pos = "sitting on " + Fovea.bare(seat.name) + " at " + Fovea.bare(tb.name)
+                } else {
+                    pos = "sitting on " + Fovea.bare(seat.name) + " (" + areaTag(seat) + ")"
+                }
+            } else if let tb = Placer.nearestTable(r, to: p) {
+                let behind = Rules.staffed.contains(tb.icon) && Placer.cells(.behind(tb.name), in: r).contains(Cell(x: p.x, y: p.y))
+                pos = (behind ? "standing behind " : "standing by ") + Fovea.bare(tb.name)
+            } else {
+                pos = "standing " + areaTag(p)
+            }
+            let act = p.kind == .player || p.doing.isEmpty ? "" : " (" + Fovea.clip(p.doing, 45) + ")"
+            peopleLines.append(who + ": " + pos + act)
+        }
+        if !peopleLines.isEmpty { lines.append("People now: " + peopleLines.joined(separator: "; ")) }
+        return lines.joined(separator: "\n")
     }
 
     /// A room from its template alone (the model's answers missing or unusable).
@@ -291,8 +443,9 @@ extension Adventure {
         // first thing called "stool" (which was your own, so you never moved).
         if let me = r.player, let p = r.people.first(where: { p in
             p.id != me.id && p.isPerson && {
-                let f = p.name.split(separator: " ").first.map { String($0).lowercased() } ?? ""
-                return f.count > 1 && s.range(of: "\\b(next to|beside|by|near|close to|with|across from)\\s+" + NSRegularExpression.escapedPattern(for: f) + "\\b(?!')", options: .regularExpression) != nil
+                let articles: Set<String> = ["the", "a", "an", "mr", "mrs", "ms", "miss", "dr", "sir", "madam"]
+                let f = Cards.first(p.name).lowercased()
+                return f.count > 2 && !articles.contains(f) && s.range(of: "\\b(next to|beside|by|near|close to|with|across from)\\s+(?:the\\s+)?" + NSRegularExpression.escapedPattern(for: f) + "\\b(?!')", options: .regularExpression) != nil
             }()
         }) {
             let taken = Set(r.people.filter { $0.id != me.id }.compactMap(\.on))
@@ -304,7 +457,7 @@ extension Adventure {
         }
         if let z = Zone.parse(s) {
             switch z {
-            case .on(let n), .beside(let n), .behind(let n): return r.named(n) == nil ? nil : z
+            case .on(let n), .beside(let n), .behind(let n), .at(let n): return r.named(n) == nil ? nil : z
             default: return z
             }
         }

@@ -6,10 +6,14 @@ import UIKit
 struct StoryView: View {
     @Environment(AppModel.self) private var app
     @State private var input = ""
-    /// Settings > Hands-free > Do, then say: typed turns come in two steps too.
+    @State private var actionInput = ""
+    @State private var sayInput = ""
+    /// Settings > Hands-free > Do, then say: keeps action and spoken dialogue cleanly separated.
     @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage("ambientSoundscape") private var ambientEnabled = true
     /// The story (the Phonodeck mark), the world (globe) and the live log, as three icons along the top.
     enum Tab: String, CaseIterable { case story, world, log }
+    enum ComposerField: Hashable { case single, action, say }
     @State private var tab: Tab = .story
     /// The finished story the next part (Continue) is being set up from.
     @State private var continuing: Adventure?
@@ -18,7 +22,7 @@ struct StoryView: View {
     @State private var nearBottom = true
     /// Story text size in points. Defaults a little under body size so more of a passage fits on an iPhone.
     @AppStorage("storyTextSize") private var textSize: Double = 15
-    @FocusState private var typing: Bool
+    @FocusState private var focused: ComposerField?
 
     private var engine: StoryEngine { app.engine }
     private var dictation: Dictation { app.dictation }
@@ -60,22 +64,59 @@ struct StoryView: View {
             .onChange(of: dictation.text) { _, t in if dictation.listening { input = t } }
             // The send phrase sent what was said: empty the box for the next turn.
             .onChange(of: dictation.sent) { input = "" }
+            .onAppear {
+                AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
+                AmbientSoundscape.shared.setStoryActive(engine.busy || app.narrator.playing)
+            }
+            .onChange(of: a.location) { AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a)) }
+            .onChange(of: engine.busy || app.narrator.playing) { _, active in
+                AmbientSoundscape.shared.setStoryActive(active)
+            }
+            .onDisappear { AmbientSoundscape.shared.stop() }
         }
     }
 
     // MARK: Header: title, World and the menu
 
     private func header(_ a: Adventure) -> some View {
-        HStack(spacing: 10) {
+        let mood = AmbientSoundscape.mood(for: a)
+        let hasAudio = AmbientSoundscape.bundleURL(for: mood) != nil
+        let soundOn = ambientEnabled && AmbientSoundscape.shared.currentMood != .none
+        let badge = Fovea.settingBadge(a)
+        return HStack(spacing: 10) {
             Button { engine.close() } label: {
                 Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 32, height: 36)
             }
             .accessibilityLabel("Menu")
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PHONODECK").font(.caption.bold()).tracking(1.5).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text("PHONODECK").font(.caption.bold()).tracking(1.5).foregroundStyle(Theme.accent)
+                    if !badge.isEmpty {
+                        Text("· " + badge)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                }
                 Text(a.title).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 6)
+            if hasAudio {
+                Button {
+                    ambientEnabled.toggle()
+                    if ambientEnabled {
+                        AmbientSoundscape.shared.setMood(mood)
+                    } else {
+                        AmbientSoundscape.shared.stop()
+                    }
+                } label: {
+                    Image(systemName: ambientEnabled ? mood.symbol : "speaker.slash")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(soundOn ? Theme.accent : Theme.dim)
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel(ambientEnabled ? "Mute ambient sound (\(mood.label))" : "Turn on ambient sound")
+            }
             menu(a)
         }
         .padding(.horizontal, 12)
@@ -108,7 +149,7 @@ struct StoryView: View {
             ForEach(Tab.allCases, id: \.self) { t in
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { tab = t }
-                    typing = false
+                    focused = nil
                 } label: {
                     VStack(spacing: 5) {
                         Group {
@@ -293,6 +334,10 @@ struct StoryView: View {
         if app.narrator.speaking || app.narrator.preparing {
             app.narrator.stop()
         } else {
+            if let a = engine.adventure {
+                let speaker = a.whereabouts.first { $0.here != false && $0.engaged == true }?.name ?? ""
+                app.narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: speaker)
+            }
             app.narrator.speak(text)
         }
     }
@@ -323,44 +368,29 @@ struct StoryView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: Composer: the reply box, then Undo, Hands-free and Send
+    // MARK: Composer: unified Action / Say card, Undo, Hands-free and Send
 
     private func composer(_ a: Adventure) -> some View {
         VStack(spacing: 8) {
             if engine.handsFree { handsFreeStatus }
             if let e = dictation.error { Text(e).font(.footnote).foregroundStyle(Theme.warn) }
-            // Typing in two steps: what you did, held while you give your words.
-            if twoStepTyping, engine.saying {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(engine.heldDo.isEmpty ? "You do nothing." : engine.heldDo)
-                        .italic().foregroundStyle(Theme.dim).lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button("Edit") { input = engine.editDo(); typing = true }
-                        .font(.footnote)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-            }
-            TextField(twoStepTyping ? "" : (engine.handsFree ? "Say \"\(Dictation.sendPhrase)\" to send" : "What do you do?"), text: $input, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($typing)
-                .submitLabel(engine.saying ? .send : .next)
-                .padding(12)
-                .overlay(alignment: .topLeading) {
-                    if twoStepTyping, input.isEmpty {
-                        WobblyPrompt(text: engine.saying ? "What do you say?" : "What do you do, or what happens?")
-                            .padding(12)
-                            .allowsHitTesting(false)
+            if splitTyping {
+                targetStrip(a)
+                unifiedInputCard
+            } else {
+                TextField(engine.handsFree ? "Say \"\(Dictation.sendPhrase)\" to send" : "What do you do or say?", text: $input, axis: .vertical)
+                    .lineLimit(1...5)
+                    .focused($focused, equals: .single)
+                    .submitLabel(.send)
+                    .padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused == .single ? Theme.accent.opacity(0.6) : Theme.line))
+                    .onChange(of: input) { _, v in
+                        guard !engine.handsFree, v.contains("\n") else { return }
+                        input = v.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                        sendSingle()
                     }
-                }
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
-                // Return moves on: from what you do to what you say, then sends.
-                .onChange(of: input) { _, v in
-                    guard twoStepTyping, v.contains("\n") else { return }
-                    input = v.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-                    submitStep()
-                }
+            }
             HStack(spacing: 8) {
                 Button { engine.undo() } label: {
                     Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 40)
@@ -368,6 +398,7 @@ struct StoryView: View {
                 .buttonStyle(.bordered)
                 .disabled(!engine.canUndo)
                 .accessibilityLabel("Undo last turn")
+                Spacer(minLength: 4)
                 handsFreeButton
                 if engine.busy {
                     Button { engine.stopAll() } label: {
@@ -375,20 +406,23 @@ struct StoryView: View {
                     }
                     .buttonStyle(.bordered)
                 } else {
+                    let hfActionStep = engine.handsFree && StoryEngine.doThenSay && !engine.saying
+                    let hfCanSendEmpty = engine.handsFree && StoryEngine.doThenSay && (!engine.saying || !engine.heldDo.isEmpty)
                     Button {
-                        if twoStepTyping { submitStep(); return }
-                        typing = false
-                        if dictation.listening { dictation.stop(send: true) } else { ComputerSounds.shared.play(.sent); engine.send(input) }
-                        input = ""
+                        if splitTyping {
+                            sendSplit()
+                        } else {
+                            sendSingle()
+                        }
                     } label: {
-                        Text(twoStepTyping && !engine.saying ? "Next" : "Send").bold().frame(minWidth: 70, minHeight: 40)
+                        Text(hfActionStep ? "Next" : "Send").bold().frame(minWidth: 70, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
                     .foregroundStyle(Theme.onAccent)
-                    .disabled(twoStepTyping
-                              ? engine.saying && engine.heldDo.isEmpty && input.trimmingCharacters(in: .whitespaces).isEmpty
-                              : input.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(splitTyping
+                              ? !hasSplitText
+                              : (!hfCanSendEmpty && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
         }
@@ -398,21 +432,152 @@ struct StoryView: View {
         .background(Theme.bg.overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) })
     }
 
-    /// Typing with Do, then say (hands-free has its own two chirps instead).
-    private var twoStepTyping: Bool { doThenSay && !engine.handsFree }
+    /// Subtle live strip above the composer showing who you're facing and letting you turn to
+    /// anyone else in the room with a single tap.
+    @ViewBuilder
+    private func targetStrip(_ a: Adventure) -> some View {
+        let here = a.whereabouts.filter { $0.here != false }
+        if !here.isEmpty {
+            let active = here.first { $0.engaged == true }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(here, id: \.name) { w in
+                        let isActive = w.name == active?.name
+                        let label: String = {
+                            let shown = a.nameless ? Continuity.unnamed(w.name, in: a) : w.name
+                            return shown.caseInsensitiveCompare(w.name) == .orderedSame ? Cards.first(w.name) : shown
+                        }()
+                        Button {
+                            if !isActive {
+                                let target = label.hasPrefix("The ") ? "the " + String(label.dropFirst(4)) : label
+                                actionInput = "I turn to " + target
+                            }
+                            focused = .say
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(isActive ? Theme.accent : Theme.dim.opacity(0.4))
+                                    .frame(width: 6, height: 6)
+                                Text(isActive ? "With " + label : "Turn to " + label)
+                                    .font(.caption.weight(isActive ? .semibold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(isActive ? Theme.fg : Theme.dim)
+                            .background(isActive ? Theme.accent.opacity(0.14) : Theme.panel, in: Capsule())
+                            .overlay(Capsule().stroke(isActive ? Theme.accent.opacity(0.45) : Theme.line, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.busy)
+                    }
+                }
+            }
+        }
+    }
 
-    /// Return or Next/Send while typing in two steps: hold what you do, or send the turn.
-    private func submitStep() {
-        let last = engine.saying
-        if last && engine.heldDo.isEmpty && input.trimmingCharacters(in: .whitespaces).isEmpty { return }
-        if last { ComputerSounds.shared.play(.sent); typing = false }
-        engine.part(input)
+    /// Calm, unified single-card composer with an optional Action line above the primary Say line:
+    /// keeps physical action and spoken words cleanly separated for the on-device model while letting
+    /// everyday conversation send in one tap with zero modal steps or distracting animations.
+    private var unifiedInputCard: some View {
+        let activeBorder = focused == .action || focused == .say
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "figure.walk")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(focused == .action || !actionInput.isEmpty ? Theme.accent : Theme.dim)
+                    .frame(width: 16)
+                TextField("Action, look, or movement (optional)", text: $actionInput, axis: .vertical)
+                    .font(.subheadline)
+                    .italic(!actionInput.isEmpty)
+                    .lineLimit(1...3)
+                    .focused($focused, equals: .action)
+                    .submitLabel(.next)
+                    .onChange(of: actionInput) { _, v in
+                        guard v.contains("\n") else { return }
+                        actionInput = v.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                        focused = .say
+                    }
+                if !actionInput.isEmpty {
+                    Button { actionInput = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear action")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Rectangle()
+                .fill(Theme.line.opacity(0.65))
+                .frame(height: 0.5)
+                .padding(.horizontal, 10)
+
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(focused == .say || !sayInput.isEmpty ? Theme.accent : Theme.dim)
+                    .frame(width: 16)
+                TextField("Say something…", text: $sayInput, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...4)
+                    .focused($focused, equals: .say)
+                    .submitLabel(.send)
+                    .onChange(of: sayInput) { _, v in
+                        guard v.contains("\n") else { return }
+                        sayInput = v.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                        sendSplit()
+                    }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(activeBorder ? Theme.accent.opacity(0.6) : Theme.line, lineWidth: activeBorder ? 1.2 : 1)
+        )
+        .animation(.easeOut(duration: 0.15), value: activeBorder)
+    }
+
+    /// Typed mode with Action + Say cleanly separated in one card (hands-free keeps its own voice chirps).
+    private var splitTyping: Bool { doThenSay && !engine.handsFree }
+
+    private var hasSplitText: Bool {
+        !actionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !sayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func sendSplit() {
+        guard hasSplitText, !engine.busy else { return }
+        ComputerSounds.shared.play(.sent)
+        focused = nil
+        let act = actionInput
+        let words = sayInput
+        actionInput = ""
+        sayInput = ""
+        engine.send(did: act, said: words)
+    }
+
+    private func sendSingle() {
+        focused = nil
+        if dictation.listening {
+            dictation.stop(send: true)
+        } else {
+            let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !engine.busy else { return }
+            ComputerSounds.shared.play(.sent)
+            engine.send(trimmed)
+        }
         input = ""
     }
 
     private var handsFreeButton: some View {
         HandsFreeButton(on: engine.handsFree, listening: dictation.listening) {
-            typing = false
+            focused = nil
             engine.setHandsFree(!engine.handsFree)
         }
     }
@@ -421,31 +586,51 @@ struct StoryView: View {
     private var handsFreeStatus: some View {
         Group {
             if engine.busy && !app.narrator.playing {
-                HStack(spacing: 8) { HoloCore(size: 22); Text("Hands-free ON: the story is being prepared…") }
+                HStack(spacing: 8) { HoloCore(size: 18); Text("Preparing reply…") }
             } else if (app.narrator.preparing || app.narrator.speaking) && !app.narrator.playing {
-                HStack(spacing: 8) { HoloCore(size: 22); Text("Hands-free ON: getting the voice ready…") }
+                HStack(spacing: 8) { HoloCore(size: 18); Text("Preparing voice…") }
             } else if app.narrator.speaking || app.narrator.preparing {
-                Text("Hands-free ON: narrator speaking (mic paused).")
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.wave.2.fill").font(.caption).foregroundStyle(Theme.accent)
+                    Text("Speaking (mic paused)")
+                }
             } else if dictation.listening {
                 if dictation.transcribing {
-                    Text("Hands-free ON: hearing you…")
+                    Text("Transcribing…")
+                } else if StoryEngine.doThenSay {
+                    HStack(spacing: 6) {
+                        Text(engine.saying ? "2/2 Say" : "1/2 Action")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.bg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(engine.saying ? Theme.accent : Theme.rec, in: Capsule())
+                        Text("Say")
+                        MagicPhrase(phrase: Dictation.sendPhrase)
+                        if !engine.saying {
+                            Spacer(minLength: 4)
+                            Button("Skip") {
+                                dictation.stop(send: false)
+                                input = ""
+                                engine.part("")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        }
+                    }
                 } else {
                     HStack(spacing: 4) {
-                        if StoryEngine.doThenSay {
-                            Text(engine.saying ? "Now what you say. Then" : "What you do. Then")
-                        } else {
-                            Text("Hands-free ON: listening. Say")
-                        }
+                        Text("Listening · say")
                         MagicPhrase(phrase: Dictation.sendPhrase)
-                        Text(StoryEngine.doThenSay ? "(or \"nothing\")." : "to send.")
+                        Text("to send")
                     }
                 }
             } else {
-                Text("Hands-free ON: starting the microphone…")
+                Text("Starting microphone…")
             }
         }
-        .font(.callout)
-        .foregroundStyle(Theme.fg)
+        .font(.footnote)
+        .foregroundStyle(Theme.dim)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 2)
     }
@@ -490,35 +675,5 @@ private struct SupportCard: View {
             .navigationTitle("A quick check-in")
             .navigationBarTitleDisplayMode(.inline)
         }
-    }
-}
-
-
-/// The typing prompt for a two-step turn ("What do you do?", then "What do you say?"): its
-/// letters shimmer and bob gently so it is clear which step you are on. Gone once you type.
-struct WobblyPrompt: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        Group {
-            if still {
-                Text(text).foregroundStyle(Theme.accent)
-            } else {
-                TimelineView(.animation) { ctx in
-                    let t = ctx.date.timeIntervalSinceReferenceDate
-                    HStack(spacing: 0) {
-                        ForEach(Array(text.enumerated()), id: \.offset) { i, ch in
-                            Text(String(ch))
-                                .offset(y: sin(t * 5 + Double(i) * 0.6) * 1.6)
-                                .opacity(0.6 + 0.4 * (0.5 + 0.5 * sin(t * 3 + Double(i) * 0.45)))
-                        }
-                    }
-                    .foregroundStyle(Theme.accent)
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
     }
 }

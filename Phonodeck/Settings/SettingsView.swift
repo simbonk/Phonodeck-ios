@@ -7,7 +7,10 @@ struct SettingsView: View {
     @AppStorage("playerInterest") private var playerInterest = ""
     @AppStorage("sendPhrase") private var sendPhrase = ""
     @AppStorage("computerSounds") private var computerSounds = true
+    @AppStorage("multiVoiceCast") private var multiVoiceCast = true
+    @AppStorage("ambientSoundscape") private var ambientSoundscape = true
     @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.individual.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
     @State private var editingCode = false
     @State private var tab = SettingsTab.gameplay
@@ -61,6 +64,14 @@ struct SettingsView: View {
                         engine.narrate = on
                         if !on { app.chat.stopReading(); app.narrator.stop() }
                     }))
+                    Toggle("Character voices", isOn: $multiVoiceCast)
+                    if AmbientSoundscape.hasBundledAudio {
+                        Toggle("Ambient soundscape", isOn: $ambientSoundscape)
+                            .onChange(of: ambientSoundscape) { _, on in
+                                if !on { AmbientSoundscape.shared.stop() }
+                                else if let a = engine.adventure { AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a)) }
+                            }
+                    }
                     Stepper(value: $textSize, in: Reading.minTextSize...Reading.maxTextSize, step: 1) {
                         LabeledContent("Text size", value: "\(Int(textSize)) pt")
                     }
@@ -68,9 +79,9 @@ struct SettingsView: View {
                         .font(.system(size: textSize, design: .serif))
                         .foregroundStyle(Theme.dim)
                 } header: {
-                    Text("Reading")
+                    Text("Reading & Audio")
                 } footer: {
-                    Text("Shared by the Phonodeck and Chat, and also in each one's ••• menu. Tap any reply to hear it again, or to stop the voice.")
+                    Text("Character voices casts each person in a story with their own voice distinct from the narrator. Tap any reply to hear it again, or to stop the voice.")
                 }
 
                 Section {
@@ -86,6 +97,21 @@ struct SettingsView: View {
                     Text("Hands-free")
                 } footer: {
                     Text("Sound cues: a chirp when the microphone opens, another when it hears \"\(Dictation.sendPhrase)\", and a soft hum while the Phonodeck thinks.\n\nDo, then say: in a story, each turn is two parts, typed or spoken. Typing, write what you do and press return, then what you say and press return; an empty step is skipped. Hands-free, after the first chirp, say what you do (\"I walk over to the bar\"), then \"\(Dictation.sendPhrase)\". After the two-note chirp, say your words (\"What's your name?\"), then \"\(Dictation.sendPhrase)\". Say \"nothing\" to skip either part.")
+                }
+
+                Section {
+                    Picker("Turn questions", selection: Binding(
+                        get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .individual },
+                        set: { turnRoutingMode = $0.rawValue }
+                    )) {
+                        ForEach(TurnRouter.RoutingMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } header: {
+                    Text("Storyteller & Routing")
+                } footer: {
+                    Text("Individual questions (recommended) asks three short, separate questions per turn so movement, character switching, and items stay accurate on MLX and custom models (which don't enforce strict JSON grammars).\n\nCombined asks one compact 5-field question (~1–2s faster) and works best on GGUF models or official Qwen3.5 4B MLX. Automatic uses Individual on MLX models and Combined on GGUF models.")
                 }
 
                 Section {

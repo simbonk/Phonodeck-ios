@@ -25,6 +25,30 @@ enum Fovea {
         return String(pool[r])
     }
 
+    /// The story's city or region, cleanly extracted from `setup.world` (e.g. "Paris, 1926, on the Left Bank" -> "Paris",
+    /// "Portsmouth, New Hampshire, 1863" -> "Portsmouth, New Hampshire").
+    static func city(_ a: Adventure) -> String {
+        let raw = a.setup.world.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        // Strip the year and anything after a comma-year clause (", 1926, on the Left Bank" -> "").
+        var cleaned = raw.replacingOccurrences(of: #",?\s*\b(in\s+)?(1[0-9]{3}|20[0-9]{2})\b.*$"#, with: "", options: .regularExpression)
+        cleaned = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.;:-")))
+        if cleaned.isEmpty {
+            // Fallback when the year came first ("1887, London" -> "London").
+            cleaned = raw.replacingOccurrences(of: #"\b(1[0-9]{3}|20[0-9]{2})\b"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.;:-")))
+        }
+        return clip(cleaned, 36)
+    }
+
+    /// Compact "City · Year" badge for the map and story header (e.g. "Paris · 1926", "London · 1887").
+    static func settingBadge(_ a: Adventure) -> String {
+        let c = city(a)
+        let y = year(a)
+        if !c.isEmpty && !y.isEmpty { return "\(c) · \(y)" }
+        return !c.isEmpty ? c : y
+    }
+
     /// The three things every reply gets: the year, the time and the room.
     /// The month a season part names ("late autumn" → November), for the opening's date line.
     /// Read straight off the story's own time words; empty when they name no season.
@@ -118,6 +142,7 @@ enum Fovea {
         if n.range(of: #"^[A-Z][a-z]+'s "#, options: .regularExpression) != nil { return n }
         if l.hasPrefix("a ") { return "the " + l.dropFirst(2) }
         if l.hasPrefix("an ") { return "the " + l.dropFirst(3) }
+        if l.hasPrefix("another ") { return "the " + l.dropFirst(8) }
         return "the " + l
     }
 
@@ -131,7 +156,9 @@ enum Fovea {
         } else if t.isPerson, let by = r.objects.filter({ $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" })
                     .min(by: { RoomGrid.distance($0, t) < RoomGrid.distance($1, t) }), RoomGrid.distance(by, t) < 1.6 {
             let staff = Rules.staffed.contains(by.icon) && Placer.cells(.behind(by.name), in: r).contains(Cell(x: t.x, y: t.y))
-            s += (staff ? ", behind " : ", by ") + bare(by.name)
+            s += (staff ? ", standing behind " : ", standing by ") + bare(by.name)
+        } else if t.isPerson {
+            s += ", standing"
         }
         if t.isPerson {
             if RoomGrid.faces(t, me) {
@@ -194,45 +221,54 @@ enum Fovea {
     /// Every card item that could matter to this moment, for the gate to mark.
     static func items(_ a: Adventure, input: String, asking: Bool) -> [Item] {
         var out: [Item] = []
+        let castWords: Set<String> = Set(a.cast.flatMap { Continuity.wordSet($0.name) })
+        let dedupKinds: Set<String> = ["around", "have", "sound", "fact"]
         func add(_ kind: String, _ text: String) {
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard t.count > 2, !out.contains(where: { $0.text == t }) else { return }
-            // Near-copies ("a crackling jazz record", "a cracking jazz record"; "You have: wet boots"
-            // and "You are wearing wet boots") are offered once.
-            let words = Cards.keywords(t)
-            if kind != "private", words.count >= 2, out.contains(where: { o in
-                let w = Cards.keywords(o.text)
-                return Double(words.intersection(w).count) >= Double(min(words.count, w.count)) * 0.6
-            }) { return }
+            // Near-copies among environmental/inventory lines ("a crackling jazz record" vs
+            // "a cracking jazz record") are offered once. Character cards (facts, wants, ties,
+            // feelings, knows, between, private) are NEVER dropped just because they share the
+            // character's name (e.g. "Walter Pruitt is 34 years old." sharing 2/3 keywords with
+            // every other Walter Pruitt line).
+            if dedupKinds.contains(kind) {
+                let words = Cards.keywords(t).subtracting(castWords)
+                if words.count >= 2, out.contains(where: { o in
+                    guard dedupKinds.contains(o.kind) else { return false }
+                    let w = Cards.keywords(o.text).subtracting(castWords)
+                    return w.count >= 2 && Double(words.intersection(w).count) >= Double(min(words.count, w.count)) * 0.7
+                }) { return }
+            }
             // What someone keeps close can hold three sentences; everything else is one short line.
             out.append(Item(kind: kind, text: clip(t, kind == "private" ? 600 : 170)))
         }
         let faced = facing(a)
         let facedCards: [LoreEntry] = faced.compactMap { Cards.card(for: $0, in: a) }
         for c in facedCards {
-            // Core lore first (two lines from the cards they were made with), then the latest
+            // Core lore first (including age, tenure, and origin), then the latest
             // three things learned in talk: what is learned never pushes out who they are.
+            let key = c.name.lowercased()
             let theirs = Cards.facts(about: c, in: a)
             let core = Set(a.coreFacts)
-            for f in theirs.filter({ core.contains($0) }).prefix(2) { add("person", f) }
+            for f in theirs.filter({ core.contains($0) }).prefix(5) { add("person", f) }
             for f in theirs.filter({ !core.contains($0) }).suffix(3) { add("person", f) }
-            if let x = a.feelings[c.name.lowercased()] { add("feeling", c.name + " feels " + x + " about you") }
-            if let x = a.wants[c.name.lowercased()] { add("want", c.name + " wants " + x + " (it shows in what they do; unsaid unless asked)") }
-            if let b = a.between[c.name.lowercased()], !b.isEmpty { add("between", "Between you and " + c.name + " so far: " + b.suffix(3).joined(separator: "; ")) }
-            if let k = a.knows[c.name.lowercased()], !k.isEmpty { add("knows", c.name + " knows about you: " + k.suffix(3).joined(separator: "; ")) }
-            // Their private life is always offered (hearing it is often why the player came); the
-            // pass lets it in when the moment turns to their life, and they share only a little.
-            if !c.ties.isEmpty { add("ties", c.name + " and the others here (it shows in how they act; unsaid unless asked): " + c.ties) }
-            // What they keep close, as deep as the talk has earned: the first always, one more each
-            // time the player showed real interest (see `StoryEngine.openUp`). Without that ladder
-            // (someone who came in later), the one private line, as before.
-            let key = c.name.lowercased()
+            if let x = a.feelings[key] { add("feeling", c.name + " feels " + x + " about you") }
+            if let x = a.wants[key] ?? (c.wants.isEmpty ? nil : c.wants) {
+                add("want", "What drives " + c.name + ": " + x + " (let it quietly colour how they listen and speak)")
+            }
+            if let b = a.between[key], !b.isEmpty { add("between", "Between you and " + c.name + " so far: " + b.suffix(4).joined(separator: "; ")) }
+            if let k = a.knows[key], !k.isEmpty { add("knows", c.name + " knows about you: " + k.suffix(4).joined(separator: "; ")) }
+            if !c.ties.isEmpty { add("ties", c.name + " and the others here: " + c.ties) }
+            // What they carry privately, as deep as the talk has earned: the first always, one more
+            // each time the conversation invites them to open up.
             let open = c.depths.prefix(1 + (a.opened[key] ?? 0))
             if !open.isEmpty {
-                let newest = open.count > 1 ? " The last one has only just come within reach: it can come out now if the talk turns that way, in their own words and a little at a time." : ""
-                add("private", c.name + " keeps close (what the talk has earned so far; nothing deeper, and never all at once): " + open.joined(separator: " ") + newest)
+                let cue = open.count > 1
+                    ? " (the last one has just come close to the surface; let it come out naturally in their own words if the talk leans there)"
+                    : " (colours how they talk; let it surface naturally when the conversation invites it)"
+                add("private", "On " + c.name + "'s mind" + cue + ": " + open.joined(separator: " "))
             } else if !c.privateLife.isEmpty {
-                add("private", c.name + "'s private life (shared a little, only if the player asks about their life, work, hopes or plans): " + c.privateLife)
+                add("private", "What " + c.name + " carries privately (shared naturally when the conversation invites it): " + c.privateLife)
             }
         }
         // Everyone else keeps their own card; it is offered as one item each.
@@ -311,6 +347,27 @@ enum Fovea {
         return p
     }
 
+    /// Parses the yes/no gate reply whether the model returns a keyed JSON object
+    /// (`{"1":"yes","2":"no"}`) or a positional JSON array (`["yes","no",...]`, common on MLX).
+    @MainActor
+    static func parseGateAnswer(_ raw: String) -> [String: Any] {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        if let obj = JSONExtract.object(plain), !obj.isEmpty { return obj }
+        let salvaged = StoryEngine.salvageJSON(plain)
+        if !salvaged.isEmpty { return salvaged }
+        if let open = plain.firstIndex(of: "["), let close = plain.lastIndex(of: "]"), open < close,
+           let data = String(plain[open...close]).data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+            var out: [String: Any] = [:]
+            for (i, v) in arr.enumerated() {
+                if let s = v as? String { out[String(i + 1)] = s }
+                else if let b = v as? Bool { out[String(i + 1)] = b ? "yes" : "no" }
+            }
+            return out
+        }
+        return [:]
+    }
+
     /// Which items the gate marked yes. Anything the player's own words name is always yes; with
     /// no usable answer, only those are kept.
     static func chosen(_ items: [Item], answer m: [String: Any], input: String) -> [Bool] {
@@ -340,41 +397,175 @@ enum Fovea {
         var to = "", going = "", newPlace = "", takes = "", putsDown = "", tells = ""
     }
 
-    /// The storyteller's rules in this mode: short, and the facing person always reacts with what
-    /// they do, then what they say.
+    /// The storyteller's craft guidelines: short, warm, and positive so a small on-device model
+    /// stays in natural conversational flow rather than freezing under dozens of prohibitions.
     static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false) -> String {
-        // Talking to one person: the same rules, said in a few lines.
         var s = talk ? """
-        You are the third-person narrator of an audio story the player hears. The player is "you"; every other person is "he" or "she", or their role ("the conductor"). Present tense, plain words. Never "I" or "my" outside spoken dialogue, never "I say", and never the words "the player" in the story.
-        - This is a conversation: the person the player faces answers like a real person would, as long as the moment needs and no longer. A plain question can get a one-line answer. At most a short gesture around it.
-        - What they say is in quotation marks, their actual words, never told about ("he talks about growing up…"). A question gets a real, specific answer: a name, a place, a number.
-        - Don't describe the room, the weather, the music or what anyone wears again unless the player asks about it: they already have it. Only what changed.
-        - Never speak, choose or feel for the player. Nobody touches the player unless the player reaches out first.
-        - The room: only the people and physical things listed are here; nothing appears from nowhere.
-        - In dialogue: speaking in quotes, a person talks freely from their own life (memories, years, opinions, stories) in a way that fits their card, the time and the place. What their card says stays true; what it doesn't say, they can fill in.
-        - End on that person, leaving room to answer.
-        """ : """
-        You are the third-person narrator of an audio story the player hears read aloud: their vacation from reality.
+        You are telling an intimate, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
-        - The player is "you"; every other person is "he" or "she", or their role ("the conductor"). Present tense. Never "I" or "my" outside spoken dialogue, never "I say", and never the words "the player" in the story. Plain, vivid words that are easy to hear, as long as the moment needs: a spoken answer can be one line. No headings, lists or notes.
-        - Paint the place only when the player arrives somewhere or moves. Otherwise don't describe again what was already described; only what changed.
-        - The person the player is facing reacts to exactly what the player said or did: first what they do, then what they say, in quotation marks, their actual words (never "he talks about…"). Let them be warm, real and specific, with their own way of talking.
-        - Never speak, choose or feel for the player. Nobody touches the player unless the player reaches out first.
-        - The room: only the people and physical things given for this moment are here. Anyone else stays quiet and out of the way, and nothing appears from nowhere.
-        - In dialogue: speaking in quotes, a person talks freely from their own life (memories, years, opinions, stories) in a way that fits their card, the time and the place.
-        - People keep their private lives to themselves unless the player asks.
-        - End on the person turned to the player, leaving room to answer. Never a list of options.
+        This is a real conversation between real people, not a script. Let the person the player is talking with feel genuinely alive—warm, specific, opinionated, funny, tired, or guarded in their own distinct voice. They listen closely to what the player actually said, react naturally (a small gesture or look if it fits, then their real spoken words), and follow the human thread of the talk. They share stories, memories, opinions, small details from their life, tease, disagree, or ask something back whenever it genuinely fits the moment.
+
+        Keep the rhythm brisk and conversational for audio: get to their reaction and spoken words quickly instead of pausing for long narrator preamble, and let ordinary back-and-forth land around 70–140 words (longer only when they're truly telling a story).
+
+        Keep it grounded:
+        - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
+        - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
+        - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Leave natural room for the player to answer—never a list of options.
+        """ : """
+        You are telling an immersive, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
+
+        Make the place and the people feel unmistakably real—ordinary, solid humans with their own rhythms, small habits, and distinct voices. Paint the place richly when the player arrives or looks around; otherwise focus on what changes and how the people react in their own words.
+
+        Keep it grounded:
+        - Keep to the physical layout, outfits, objects, and people below so nothing teleports or appears from nowhere, and never invent clothes or fixtures that contradict the room.
+        - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
+        - People react naturally to what the player actually did and said, with real spoken words in quotes.
+        - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Leave natural room for the player to respond—never a list of options.
         """
         if nameless { s += "\n- " + Prompts.namelessRule }
-        if playerNamed, !a.playerName.isEmpty { s += "\n- The player character is \(a.playerName), and that is \"you\". The name appears only in other characters' dialogue." }
+        if playerNamed, !a.playerName.isEmpty { s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)." }
+        let saved = PlayerDetails.saved
+        let pGender = saved.gender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pRomance = a.setup.romance.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pInterest = saved.interest.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pGender.isEmpty {
+            s += "\n- The player is \(pGender); characters see and address them naturally as such."
+        }
+        if pRomance.caseInsensitiveCompare("No romance") == .orderedSame {
+            s += "\n- Keep the story strictly non-romantic."
+        } else {
+            let drawn = !pRomance.isEmpty ? pRomance : (!pInterest.isEmpty ? "attracted to \(pInterest)" : "")
+            if !drawn.isEmpty {
+                s += "\n- Quiet background about the player (never mention directly or push romance): \(drawn). Stay natural and platonic unless the player steers toward flirtation or romance; if they do, let any chemistry match this."
+            }
+        }
         let feeling = a.setup.feeling.isEmpty ? "whatever the player came for" : a.setup.feeling
         s += "\n\nFEELING TO ACHIEVE: " + feeling
         if age > 0 { s += "\n\n" + Prompts.ageRules(age) }
         var limits: [String] = []
         if !a.setup.avoid.isEmpty { limits.append("The player asked: " + a.setup.avoid) }
         if a.setup.simulator { limits.append("This is an experience with no threat, danger, villain or mystery.") }
-        if !limits.isEmpty { s += "\n\nLIMITS (never break them):\n" + limits.map { "- " + $0 }.joined(separator: "\n") }
+        if !limits.isEmpty { s += "\n\nLIMITS:\n" + limits.map { "- " + $0 }.joined(separator: "\n") }
         return s
+    }
+
+    /// Clean, human-readable scene & character grounding appended to the `SYSTEM` prompt rather
+    /// than stuffed into the user's message. This lets the model treat the conversation history
+    /// as a real dialogue while still staying anchored to the room grid and character cards.
+    static func sceneContext(_ a: Adventure, arrived: Bool, roomAsked: Bool, talk: Bool,
+                             events: [String], kept: [Item], talkTo: String? = nil,
+                             also: String = "", reach showReach: Bool = false,
+                             inquirySections: [String] = []) -> String {
+        var sections: [String] = []
+
+        // 1. Who the player is with right now.
+        var faced = facing(a)
+        if let to = talkTo, !to.isEmpty {
+            let one = faced.filter { Cards.first($0.name).lowercased() == Cards.first(to).lowercased() || $0.name.lowercased().contains(to.lowercased()) }
+            if !one.isEmpty { faced = Array(one.prefix(1)) } else { faced = Array(faced.prefix(1)) }
+        }
+        if !also.isEmpty, !faced.contains(where: { $0.name.caseInsensitiveCompare(also) == .orderedSame }),
+           let w = a.whereabouts.first(where: { $0.here != false && $0.name.caseInsensitiveCompare(also) == .orderedSame }) {
+            faced.append(w)
+        }
+
+        // 2. Spatial grounding from the 1m grid: concise during talk, full room view when moving/exploring/asking.
+        let detailed = !talk || arrived || roomAsked
+        let ground = GridCheck.grounding(in: a, focused: faced, detailed: detailed, showReach: showReach)
+        if !ground.isEmpty {
+            sections.append("## RIGHT NOW\n" + ground.joined(separator: "\n"))
+        }
+
+        // 3. Arriving in a new place: paint it vividly in natural order.
+        if arrived {
+            let y = year(a)
+            let time = a.storyTime.isEmpty ? (a.clock.map { Continuity.clockText($0) } ?? "") : a.storyTime
+            let when = [y, time].filter { !$0.isEmpty }.joined(separator: ", ")
+            let r = a.room.flatMap { $0.name.caseInsensitiveCompare(a.location) == .orderedSame ? $0 : nil }
+            var arrive = "ARRIVING AT " + (a.location.isEmpty ? "A NEW PLACE" : a.location.uppercased())
+                + ": bring the place to life in vivid, sensory prose ("
+                + [when.isEmpty ? "" : when, (r?.outside ?? "").isEmpty ? "" : "outside: " + clip(r!.outside, 100), (r?.inside ?? "").isEmpty ? "" : "inside: " + clip(r!.inside, 100)]
+                    .filter { !$0.isEmpty }.joined(separator: "; ")
+                + ")."
+            if let card = Cards.placeCard(a), !card.desc.isEmpty { arrive += " " + clip(card.desc, 200) }
+            sections.append(arrive)
+        }
+
+        // 4. The person(s) you're with: living portrait (who they are, voice, motivation, relationship, inner life).
+        if !faced.isEmpty {
+            var who: [String] = []
+            for w in faced {
+                let c = Cards.card(for: w, in: a)
+                let name = c?.name ?? w.name
+                var line = name
+                if let role = c?.role, !role.isEmpty { line += " (" + role + ")" }
+                let pr = Cards.pronoun(name, in: a)
+                if !pr.isEmpty { line += ", " + pr }
+                if let c, !c.desc.isEmpty {
+                    let d = clip(c.desc, 180)
+                    line += ": " + d + (d.hasSuffix(".") || d.hasSuffix("!") || d.hasSuffix("?") ? "" : ".")
+                }
+                if let c {
+                    if arrived {
+                        line += presence(c)
+                    } else {
+                        let bits = [c.voice.isEmpty ? "" : "Voice: " + clip(c.voice, 140), c.habit.isEmpty ? "" : "Habit: " + clip(c.habit, 120)].filter { !$0.isEmpty }
+                        if !bits.isEmpty { line += " " + bits.joined(separator: ". ") + "." }
+                    }
+                    let dress = a.room?.named(name).map { outfit($0, c) } ?? c.wears
+                    if !dress.isEmpty {
+                        line += " Wearing: " + clip(dress, 90) + "."
+                    }
+                }
+                who.append(line)
+            }
+            let facingWords = Continuity.wordSet(who.joined(separator: " "))
+            let kept1 = kept.filter { !Continuity.grounded($0.text, in: facingWords, share: 0.75) }
+            if !kept1.isEmpty {
+                who += kept1.map { "- " + $0.text }
+            }
+            sections.append("## WHO YOU'RE WITH\n" + who.joined(separator: "\n"))
+        } else if !kept.isEmpty {
+            sections.append("## RELEVANT DETAILS\n" + kept.map { "- " + $0.text }.joined(separator: "\n"))
+        }
+
+        // 5. Guided Inquiry Mode ground truth (exact outfits, sightlines, ties, object cards, or recalled dialogue).
+        let cleanInquiry = inquirySections.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !cleanInquiry.isEmpty {
+            sections.append("## GROUND TRUTH FOR THIS QUESTION\n" + cleanInquiry.joined(separator: "\n\n"))
+        }
+
+        // 6. Real events or lookups for this moment (only when non-empty).
+        let cleanEvents = events.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !cleanEvents.isEmpty {
+            sections.append("## THIS MOMENT\n" + cleanEvents.map { "- " + $0 }.joined(separator: "\n"))
+        }
+
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// The player's actual turn as the final `user` message: clean and natural so it matches the
+    /// preceding conversation history, without wrapping it in a 600-token meta-form.
+    static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String) -> String {
+        if let p = parts {
+            let did = p.did.trimmingCharacters(in: .whitespacesAndNewlines)
+            let said = p.said.trimmingCharacters(in: .whitespacesAndNewlines)
+            var out: [String] = []
+            if !did.isEmpty {
+                out.append(did.hasSuffix(".") || did.hasSuffix("!") || did.hasSuffix("?") ? did : did + ".")
+            }
+            if !said.isEmpty {
+                let target = also.isEmpty || to.isEmpty ? to : to + " and " + also
+                let lead = out.isEmpty ? "I say" : "Then I say"
+                out.append(lead + (target.isEmpty ? "" : " to " + target) + ": \"" + said.replacingOccurrences(of: "\"", with: "'") + "\"")
+            } else if !did.isEmpty {
+                out.append("(I say nothing aloud.)")
+            }
+            if !out.isEmpty { return out.joined(separator: " ") }
+        }
+        return input.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The private note before the player's words: when and where, who they face, this turn's
@@ -405,11 +596,19 @@ enum Fovea {
             // what it is for.
             let month = monthOf(a.storyTime)
             let date = [y, month, a.storyTime.components(separatedBy: ",").first ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
-            var g = (instruction ? "OPENING" : "ARRIVING") + ": this is an interactive audio story; the player hears it and answers you, so it ends with room for them. Make it feel completely real, like stepping into a film: weave these into living prose, in this order, never as a list: "
-            g += "1) the date and the time of day" + (date.isEmpty ? (when.isEmpty ? "" : " (" + when + ")") : " (" + date + ")") + "; "
-            let cityFrom = a.setup.world.isEmpty ? a.setup.place : a.setup.world
-            g += "2) the city" + (cityFrom.isEmpty ? "" : " (as the story gives it: " + clip(cityFrom, 60) + ")") + "; "
-            g += "3) the weather outside" + ((r?.outside ?? "").isEmpty ? "" : " (" + clip(r!.outside, 120) + ")") + "; "
+            let setting = a.setup.world.isEmpty ? a.setup.place : a.setup.world
+            let settingLine: String = {
+                let d = date.isEmpty ? when : date
+                if setting.isEmpty { return d }
+                if !y.isEmpty, setting.contains(y), !d.isEmpty {
+                    let tOnly = d.replacingOccurrences(of: y + ", ", with: "").replacingOccurrences(of: y, with: "").trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+                    return tOnly.isEmpty ? clip(setting, 70) : clip(setting, 70) + ", " + tOnly
+                }
+                return [d, clip(setting, 70)].filter { !$0.isEmpty }.joined(separator: " — ")
+            }()
+            var g = (instruction ? "OPENING" : "ARRIVING") + ": this is an interactive audio story; the player hears it and answers you, so end with room for them. Write continuous, living prose as if stepping straight into a film—never open with bare date/time fragments or bullet-style headers, and use plain text with no italics or asterisks. "
+            if !settingLine.isEmpty { g += "Ground the moment naturally in " + settingLine + ". " }
+            if let out = r?.outside, !out.isEmpty { g += "Outside: " + clip(out, 120) + ". " }
             // Everyone the map has in the room, by name (names the player hasn't heard become roles
             // later), with what they are doing: each gets a line, even someone behind you.
             var here: [String] = []
@@ -419,10 +618,10 @@ enum Fovea {
                     here.append(p.name + (gridSpot(a, p.name).map { ", " + $0 } ?? "") + (d.isEmpty ? "" : ", " + clip(d, 60)))
                 }
             }
-            g += "4) inside " + (a.location.isEmpty ? "this place" : a.location) + ((r?.inside ?? "").isEmpty ? "" : " (" + clip(r!.inside, 120) + ")") + ": "
-                + (here.isEmpty ? "who is here and what they are doing, as the map has it. " : "everyone here, each caught in one true detail (their look, their voice, a habit): " + here.joined(separator: "; ") + ". ")
-                + "People move and talk like real people: their own rhythm and words, small imperfect habits, things left unsaid. "
-            g += "Then the rest. Every line serves the feeling: " + (a.setup.feeling.isEmpty ? "what the player came for" : a.setup.feeling) + "."
+            g += "Inside " + (a.location.isEmpty ? "this place" : a.location) + ((r?.inside ?? "").isEmpty ? "" : " (" + clip(r!.inside, 120) + ")") + ": "
+                + (here.isEmpty ? "show who is here and what they are doing, as the map has it. " : "show everyone here, each caught in one true detail (their look, their voice, a small habit): " + here.joined(separator: "; ") + ". ")
+                + "People move and talk like real people—their own rhythm and words, small imperfect habits, things left unsaid. "
+            g += "Every line serves the feeling: " + (a.setup.feeling.isEmpty ? "what the player came for" : a.setup.feeling) + "."
             l.append(g)
             if let card = Cards.placeCard(a), !card.desc.isEmpty { l.append("THE PLACE: " + clip(card.desc, 200)) }
         }

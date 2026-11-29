@@ -86,21 +86,22 @@ enum Continuity {
 
     /// A name the player gives for themselves: "My name is Ada", "I'm Ada Byron", "call me Ada".
     static func selfIntroduction(_ input: String) -> String? {
-        let plain = #"(?i:my name is|my name's|name's|call me|they call me|the name is|mine is|mine's)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
+        let plain = #"(?i:my name is|my name's|name's|call me|they call me|the name is|mine is|mine's)\s+([a-zA-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
         let short = #"(?i:\bi'm|\bi am|\bim)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)"#
-        let notNames: Set<String> = ["Sorry", "Fine", "Good", "Okay", "Ok", "Not", "Just", "Here", "So", "Tired", "Exhausted", "Hungry", "Lost", "New", "From",
-                                     "Looking", "Going", "Trying", "Can", "Could", "Would", "Will", "Do", "Does", "Is", "And", "What", "Who", "How", "Where", "Please", "The", "A", "An", "Very", "Really", "Happy", "Glad", "Sure", "Well", "Alright", "All", "In", "On", "At"]
+        let notNames: Set<String> = ["sorry", "fine", "good", "okay", "ok", "not", "just", "here", "so", "tired", "exhausted", "hungry", "lost", "new", "from",
+                                     "looking", "going", "trying", "can", "could", "would", "will", "do", "does", "is", "and", "what", "who", "how", "where", "please", "the", "a", "an", "very", "really", "happy", "glad", "sure", "well", "alright", "all", "in", "on", "at", "back", "done", "ready", "cold", "wet", "soaked", "warm", "home", "away", "off", "out"]
         for pattern in [plain, short] {
             guard let re = try? NSRegularExpression(pattern: pattern),
                   let m = re.firstMatch(in: input, range: NSRange(location: 0, length: (input as NSString).length)),
                   m.numberOfRanges > 1 else { continue }
             var name = (input as NSString).substring(with: m.range(at: 1))
             let words = name.split(separator: " ").map(String.init)
-            guard let first = words.first, !notNames.contains(first) else { continue }
+            guard let first = words.first, first.count >= 2, !notNames.contains(first.lowercased()) else { continue }
             // A second capitalised word is only a surname when Apple's tagger reads the pair as a
             // name: dictation capitalises a restart ("My name is Bob Can you tell me…").
-            if words.count > 1, notNames.contains(words[1]) || words[1].first?.isUppercase != true || !taggedAsName(words[1], in: input) { name = first }
-            return name
+            if words.count > 1, notNames.contains(words[1].lowercased()) || words[1].first?.isUppercase != true || !taggedAsName(words[1], in: input) { name = first }
+            // Capitalise a lowercase typed or dictated name ("my name is bob" -> "Bob").
+            return name.split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         }
         return nil
     }
@@ -121,7 +122,7 @@ enum Continuity {
     /// else, "what's her name?"), or nil when they don't ask a name at all.
     static func asksName(_ input: String) -> String? {
         let t = input.lowercased().replacingOccurrences(of: "’", with: "'")
-        if t.range(of: #"\b(what'?s|what is|whats|tell me|may i (have|ask)|can i (have|get|ask))\s+(your|ur)\s+name\b|\bwho are you\b|\byour name\b|\bintroduce yourself\b|\bwho might you be\b|\band you are\b"#, options: .regularExpression) != nil {
+        if t.range(of: #"\b(what'?s|what is|whats|tell me|may i (have|ask)|can i (have|get|ask))\s+(your|ur)\s+(name|story)\b|\bwho are you\b|\byour name\b|\bintroduce yourself\b|\bwho might you be\b|\band you are\b|\btell me about yourself\b"#, options: .regularExpression) != nil {
             return "you"
         }
         if t.range(of: #"\b(what'?s|what is|whats|know)\s+(his|her|their)\s+name\b|\bwho('?s| is)\s+(he|she|that|the)\b|\b(his|her|their) name\b"#, options: .regularExpression) != nil {
@@ -391,13 +392,38 @@ enum Continuity {
     }
 
     /// The reply writes the player's own words: a quote tagged "you say", "you whisper" and the
-    /// like, before or after it.
+    /// like, before or after it (strictly in narration outside spoken quotes, so an NPC saying
+    /// "You said earlier..." inside quotes never false-triggers).
     static func speaksForPlayer(_ reply: String) -> Bool {
         let verbs = "say|said|whisper|whispered|murmur|murmured|admit|admitted|reply|replied|answer|answered|ask|asked|tell|echo|echoed|add|added|call|called|offer|offered|confess|confessed|laugh|laughed"
-        let after = #"["”]\s*,?\s*you\s+(softly\s+|quietly\s+|gently\s+)?("# + verbs + #")\b"#
-        let before = #"\byou\s+(softly\s+|quietly\s+|gently\s+)?("# + verbs + #")\b[^."“]{0,30}[,:]\s*["“]"#
-        return reply.range(of: after, options: [.regularExpression, .caseInsensitive]) != nil
-            || reply.range(of: before, options: [.regularExpression, .caseInsensitive]) != nil
+        var spans: [(text: String, isQuote: Bool)] = []
+        var buf = ""
+        var inQ = false
+        for ch in reply {
+            if ch == "\"" {
+                spans.append((buf, inQ)); buf = ""; inQ.toggle()
+            } else if ch == "“" {
+                spans.append((buf, inQ)); buf = ""; inQ = true
+            } else if ch == "”" {
+                spans.append((buf, inQ)); buf = ""; inQ = false
+            } else {
+                buf.append(ch)
+            }
+        }
+        if !buf.isEmpty { spans.append((buf, inQ)) }
+        let afterPat = #"^\s*,?\s*you\s+(softly\s+|quietly\s+|gently\s+)?("# + verbs + #")\b"#
+        let beforePat = #"\byou\s+(softly\s+|quietly\s+|gently\s+)?("# + verbs + #")\b[^.?!\n]{0,30}[,:]\s*$"#
+        for i in spans.indices where spans[i].isQuote {
+            if i + 1 < spans.count, !spans[i + 1].isQuote,
+               spans[i + 1].text.range(of: afterPat, options: [.regularExpression, .caseInsensitive]) != nil {
+                return true
+            }
+            if i > 0, !spans[i - 1].isQuote,
+               spans[i - 1].text.range(of: beforePat, options: [.regularExpression, .caseInsensitive]) != nil {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: Things the player never had
@@ -463,14 +489,24 @@ enum Continuity {
 
     // MARK: Pronouns
 
-    /// The he/she words right after each mention of a person's first name, up to the next
+    /// The he/she words right after each subject mention of a person, up to the next
     /// person's name or paragraph.
     static func pronounCounts(in text: String, for name: String, others: [String]) -> (he: Int, she: Int) {
-        let first = name.split(separator: " ").first.map(String.init) ?? name
-        guard first.count > 1, let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b") else { return (0, 0) }
+        let parts = name.split(separator: " ").map(String.init)
+        let roleNamed = parts.count >= 2 && ["the", "a", "an"].contains(parts[0].lowercased())
+        let target = roleNamed ? name : (parts.first ?? name)
+        guard target.count > 1,
+              let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: target) + "\\b",
+                                                options: roleNamed ? [.caseInsensitive] : []) else { return (0, 0) }
+        let objectCue = #"(?i)\b(at|to|toward|towards|face|faces|faced|facing|beside|behind|past|with|for|of|from|watch|watches|watched|watching|see|sees|saw|seeing|glance|glances|glanced|glancing|nod|nods|nodded|nodding|tell|tells|told|ask|asks|asked|against|near)\s*$"#
         let ns = text as NSString
         var he = 0, she = 0
         for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let before = ns.substring(to: m.range.location)
+            // Skip mentions where this person is only the object of someone else's gaze or action
+            // ("She spins back to face the old man, gesturing with her free hand").
+            let lead = String(before.suffix(32))
+            if lead.range(of: objectCue, options: .regularExpression) != nil { continue }
             let start = m.range.location + m.range.length
             var window = ns.substring(with: NSRange(location: start, length: min(160, ns.length - start)))
             if let p = window.range(of: "\n\n") { window = String(window[..<p.lowerBound]) }
@@ -478,7 +514,6 @@ enum Continuity {
             // she after the closing quote is the speaker, so the window ends at the quote. Named in
             // the telling, another person's speech in the window is skipped. (Nov 27: a bartender's
             // "she says" and "She's got her sketchbook" were counted for Walter.)
-            let before = ns.substring(to: m.range.location)
             let inSpeech = before.filter { $0 == "\"" || $0 == "“" || $0 == "”" }.count % 2 == 1
             if inSpeech {
                 if let q = window.firstIndex(where: { $0 == "\"" || $0 == "”" || $0 == "“" }) { window = String(window[..<q]) }
@@ -486,7 +521,9 @@ enum Continuity {
                 window = window.replacingOccurrences(of: #""[^"]*"|“[^”]*”"#, with: " ", options: .regularExpression)
                 if let q = window.firstIndex(where: { $0 == "\"" || $0 == "“" }) { window = String(window[..<q]) }
             }
-            for o in others where o != first { if let r = window.range(of: o) { window = String(window[..<r.lowerBound]) } }
+            for o in others where o.caseInsensitiveCompare(target) != .orderedSame && o.count >= 3 {
+                if let r = window.range(of: o) { window = String(window[..<r.lowerBound]) }
+            }
             for w in window.lowercased().split(whereSeparator: { !$0.isLetter }) {
                 switch w {
                 case "he", "him", "his", "himself": he += 1
@@ -706,7 +743,7 @@ struct PresenceFilter {
     /// in a run of four or more words found there.
     func copied(_ unit: String) -> Double {
         let w = Self.words(unit)
-        guard w.count >= 8, !runs.isEmpty else { return 0 }
+        guard w.count >= 10, !runs.isEmpty else { return 0 }
         var covered = [Bool](repeating: false, count: w.count)
         for i in 0...(w.count - 4) where runs.contains(w[i..<(i + 4)].joined(separator: " ")) {
             for j in i..<(i + 4) { covered[j] = true }
@@ -714,10 +751,17 @@ struct PresenceFilter {
         return Double(covered.filter { $0 }.count) / Double(w.count)
     }
 
-    /// The sentence only quotes back what the player just said ("Yes I do.").
+    /// The sentence only quotes back what the player just said verbatim ("Yes I do, I came here for...").
+    /// Short natural callbacks ("Good?", "Rain?", "A night like this?") and mid-quote fragments are
+    /// kept so we never amputate the opening half of a character's spoken line.
     private func echoesPlayer(_ unit: String) -> Bool {
+        let trimmed = unit.trimmingCharacters(in: .whitespacesAndNewlines)
+        let straightQuotes = trimmed.filter { $0 == "\"" }.count
+        let balanced = (straightQuotes >= 2 && straightQuotes % 2 == 0) || (trimmed.contains("“") && trimmed.contains("”"))
+        guard balanced else { return false }
         let k = Self.key(unit)
-        return k.count >= 4 && playerKey.count >= 4 && playerKey.contains(k) && (unit.contains("\"") || unit.contains("“"))
+        let w = Self.words(unit)
+        return w.count >= 5 && k.count >= 24 && playerKey.count >= 24 && playerKey.contains(k)
     }
 
     /// Nothing to check: nobody is elsewhere and there are no earlier replies.
@@ -783,27 +827,23 @@ struct PresenceFilter {
         var keep = true
         if dropping {
             keep = false
-        } else if !isAnswer(unit), !speaksNew(unit, from: startsInQuote), said.contains(Self.key(unit)) || copied(unit) >= 0.6 || echoesPlayer(unit) {
+        } else if !isAnswer(unit), !speaksNew(unit, from: startsInQuote), said.contains(Self.key(unit)) || copied(unit) >= 0.78 || echoesPlayer(unit) {
             keep = false
             echoes += 1
         } else if voicing && startsInQuote {
             keep = false
-        } else if Self.playerVoice.firstMatch(in: unit, range: NSRange(location: 0, length: (unit as NSString).length)) != nil {
+        } else if Continuity.speaksForPlayer(unit) {
             // The reply gives the player words they never said ("...," you note). The player's
             // message is all the player says, so the line goes, and the rest of that quote with it.
             keep = false
             voicing = true
             spokeForPlayer += 1
-        } else if caught.count < 3, let who = hit(narrated) {
+        } else if caught.count < 3, let who = hit(narrated), !who.background {
+            // Only censor people who are genuinely elsewhere (not in this room). Bystanders in
+            // the same room reacting naturally make the place feel inhabited, not frozen.
             keep = false
-            if who.background {
-                // Someone here in the background: only their line goes. (Nov 26: "Marcus looks up
-                // from his notebook" took the barber's whole answer with it.)
-                quieted += 1
-            } else {
-                dropping = true
-                if !caught.contains(where: { $0.name == who.name }) { caught.append(who) }
-            }
+            dropping = true
+            if !caught.contains(where: { $0.name == who.name }) { caught.append(who) }
         }
         if endsParagraph { dropping = false; inQuote = false; voicing = false }
         if keep {
@@ -830,21 +870,13 @@ struct PresenceFilter {
     /// The sentence carries new spoken words (an answer in quotes that no earlier reply had):
     /// it stays, even if the narration around it is a copy.
     private func speaksNew(_ unit: String, from quoted: Bool) -> Bool {
-        // Only the words inside quotation marks, in order. (Taking the narration's letters out one
-        // by one scrambled the words, so a copied line read as new speech and went through.)
         let spoken = speech(of: unit, from: quoted)
         let w = Self.words(spoken)
-        // A short answer ("Sam," he says) is still an answer: new when no earlier reply said it.
         if w.count < 3 {
             let k = Self.key(spoken)
             return !k.isEmpty && !spokenBefore.contains(k) && !playerKey.contains(k)
         }
-        // Even a short line ("I'll be right back with—") counts as a copy when a run of four of
-        // its words was in an earlier reply.
-        if w.count >= 4, (0...(w.count - 4)).contains(where: { runs.contains(w[$0..<($0 + 4)].joined(separator: " ")) }), copied(spoken) >= 0.6 || w.count < 8 {
-            return false
-        }
-        return !said.contains(Self.key(spoken)) && copied(spoken) < 0.6
+        return !said.contains(Self.key(spoken)) && !spokenBefore.contains(Self.key(spoken)) && copied(spoken) < 0.78
     }
 
     /// Each quoted stretch of a text, on its own.

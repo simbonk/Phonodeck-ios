@@ -87,38 +87,483 @@ enum ReadChecks {
                                            ["name": "Mary Crane", "where": "upstairs", "with_player": 0]])
         check(two.count == 2 && two.allSatisfy { $0.here == false }, "whereabouts with false and 0 should be two people, not here")
 
-        // "Who is here?" asked every which way, and questions that aren't it.
-        for q in ["Who is here with us now?", "Who's around tonight?", "So who all is in here with us?", "Who else is in the room?",
-                  "Is anyone else here?", "Is there anybody else around?", "Who are all these people?"] {
-            check(StoryEngine.asksWhoIsHere(q), "asksWhoIsHere(\"\(q)\") should be true")
-        }
-        for q in ["Who is she?", "What's your name?", "Where is the door?", "Who was in the war with you?", "Who here has a light?"] {
-            check(!StoryEngine.asksWhoIsHere(q), "asksWhoIsHere(\"\(q)\") should be false")
-        }
-
-        // Real interest in the person you talk with opens one more of what they keep close.
-        for q in ["How long have you lived here?", "Tell me more about that.", "Go on.", "That sounds hard.", "I'm sorry, that must have been lonely.",
-                  "What happened after that?", "Do you miss your brother?", "Could you tell me more about the war?"] {
-            check(StoryEngine.opensUp(q), "opensUp(\"\(q)\") should be true")
-        }
-        for q in ["Could you pour me another?", "Can you pass the salt?", "I sit down by the fire.", "Nice weather.", "Where is the door?"] {
-            check(!StoryEngine.opensUp(q), "opensUp(\"\(q)\") should be false")
-        }
-
-        // Who the player speaks to, and who they only ask about (Nov 27: a question about the old
-        // barber, put to his nephew, moved the talk to the barber).
-        let earl = LoreEntry(name: "Earl Hollis", kind: .person, role: "the old barber")
-        let hannah = LoreEntry(name: "Hannah Crane", kind: .person, role: "the grown daughter")
-        check(!StoryEngine.addresses(earl, in: "I say: \"How long have you known the old barber?\""), "a question about the old barber isn't speaking to him")
-        check(StoryEngine.addresses(earl, in: "I turn to the old barber. Then I say: \"How's business?\""), "turning to the old barber is speaking to him")
-        check(StoryEngine.addresses(earl, in: "I say: \"Earl, how's business?\""), "\"Earl, ...\" is speaking to Earl")
-        check(!StoryEngine.addresses(hannah, in: "I turn to the old keeper. Then I say: \"Is the grown daughter all right?\""), "asking after the daughter isn't speaking to her")
 
         // He and she after a name said inside someone's speech belong to the speaker (Nov 27).
         let walter = Continuity.pronounCounts(in: "\"Walter's right there behind you,\" she says softly. \"And the costumer? She's got her sketchbook open.\"", for: "Walter Pruitt", others: ["Walter", "Dolores"])
         check(walter.she == 0, "the speaker's \"she says\" was counted for Walter (\(walter.she))")
         let elias = Continuity.pronounCounts(in: "Elias sets down the tool. \"Fine,\" he says, and he turns back.", for: "Elias Crane", others: ["Elias"])
         check(elias.he == 2, "Elias's own \"he says\" should count (\(elias.he))")
+        // Role-named newcomer ("The old man") must never match bare "The" or steal the speaker's "she/her".
+        let oldMan = Continuity.pronounCounts(in: "She pushes it across the counter, then spins back to face the old man, gesturing with her free hand. \"If he starts talking,\" she says.", for: "The old man", others: ["Marlene", "Sal", "man"])
+        check(oldMan.she == 0, "Marlene's \"she/her\" was counted for The old man (\(oldMan.she))")
+
+        // speaksForPlayer must never flag an NPC saying "You said earlier..." inside spoken quotes.
+        check(!Continuity.speaksForPlayer("She leans forward. \"You said earlier you didn't have much.\" Her eyes search yours."), "NPC quote starting with \"You said\" should not trigger speaksForPlayer")
+        check(Continuity.speaksForPlayer("\"I'll take coffee,\" you say softly."), "narration tag \"you say\" after quote should trigger speaksForPlayer")
+        check(Continuity.selfIntroduction("What's your name? My name is bob.") == "Bob", "lowercase self-introduction 'my name is bob' should return Bob")
+        check(StoryEngine.hasSpokenQuestion("He sets the glass down. \"Where'd you blow in from, Bob?\""), "quoted question should trigger hasSpokenQuestion")
+        check(!StoryEngine.hasSpokenQuestion("He sets the glass down. \"Coffee's still hot.\""), "statement without question mark should not trigger hasSpokenQuestion")
+
+        // VoiceCast clause-aware speaker attribution, shared surname, & distinct voice assignment.
+        let vcCast = [
+            LoreEntry(name: "Walter Pruitt", kind: .person, role: "the bartender"),
+            LoreEntry(name: "Dolores Reyes", kind: .person, role: "the friendly regular"),
+        ]
+        let vcFacts = ["Walter Pruitt uses he/him.", "Dolores Reyes uses she/her."]
+        let vc = VoiceCast.build(cast: vcCast, facts: vcFacts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Walter Pruitt")
+        check(vc.characters.allSatisfy { $0.kokoroVoice != "am_michael" }, "VoiceCast should not collide with narrator am_michael")
+        check(Set(vc.characters.map(\.kokoroVoice)).count == 2, "VoiceCast should give distinct Kokoro voices to Walter and Dolores")
+        let s1 = vc.matchSpeaker(in: "He turns to the neighbor stools where the friendly regular hums, then back to you.")
+        check(s1?.name == "Walter Pruitt", "subordinate mention of regular should not steal speaker from Walter (got \(s1?.name ?? "nil"))")
+        var inQ = false
+        var curSp: String? = "Walter Pruitt"
+        let segs = vc.segment("\"My name's Dolores,\" the friendly regular says.", inQuote: &inQ, currentSpeaker: &curSp)
+        check(segs.first(where: \.isDialogue)?.speaker?.name == "Dolores Reyes", "post-quote tag should attribute quote to Dolores")
+        // Streamed sentence splitting must keep post-quote dialogue tags ("the bartender asks") attached.
+        let openQuote = "\"Care for a refill while that storm keeps us all indoors?\" the bartender asks, finally setting his glass down.\n"
+        if let cut = Narrator.sentenceEnd(in: openQuote) {
+            let chunk = String(openQuote[..<cut])
+            check(chunk.contains("the bartender asks"), "Narrator.sentenceEnd split before post-quote tag: \"\(chunk)\"")
+            var inQ2 = false
+            var curSp2: String? = "Dolores Reyes"
+            let segs2 = vc.segment(chunk, inQuote: &inQ2, currentSpeaker: &curSp2)
+            check(segs2.first(where: \.isDialogue)?.speaker?.name == "Walter Pruitt", "post-quote tag \"the bartender asks\" should override Dolores to Walter")
+        } else {
+            check(false, "Narrator.sentenceEnd returned nil on completed quote with tag")
+        }
+        // Batched LLM quote-speaker attribution maps each quote 1-to-1 to its assigned speaker.
+        let banter = "He wipes a glass. \"Rough night out there.\" She laughs softly. \"You should see the studio lot.\" He nods. \"Coffee's on.\""
+        let qs = VoiceCast.extractQuotes(banter)
+        check(qs.count == 3, "extractQuotes should find 3 quotes (got \(qs.count))")
+        let attrSegs = vc.segmentAttributed(banter, quoteSpeakers: ["Walter Pruitt", "Dolores Reyes", "Walter Pruitt"]).filter(\.isDialogue)
+        check(attrSegs.map { $0.speaker?.name ?? "" } == ["Walter Pruitt", "Dolores Reyes", "Walter Pruitt"],
+              "segmentAttributed speakers mismatch: \(attrSegs.map { $0.speaker?.name ?? "nil" })")
+
+        // Two-male shared-surname cast (Earl Hollis & Marcus Hollis) with empty defaultSpeaker.
+        let hollisCast = [
+            LoreEntry(name: "Earl Hollis", kind: .person, role: "the old barber"),
+            LoreEntry(name: "Marcus Hollis", kind: .person, role: "the young apprentice"),
+        ]
+        let hollisFacts = ["Earl Hollis uses he/him.", "Marcus Hollis uses he/him."]
+        let hvc = VoiceCast.build(cast: hollisCast, facts: hollisFacts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "")
+        check(hvc.matchSpeaker(in: "Inside, Hollis watches you settle back into the leather.")?.name == "Earl Hollis", "shared surname Hollis should resolve to senior barber Earl Hollis")
+        check(hvc.matchSpeaker(in: "You step across the linoleum as you approach the stool where the old barber sits.")?.name == "Earl Hollis", "single unambiguous character mention should resolve to Earl Hollis")
+
+        // Fire hydrant must not map to indoor fireplace.
+        check(Rules.icon(for: "a fire hydrant") != "fireplace", "fire hydrant should not map to fireplace (got \(Rules.icon(for: "a fire hydrant")))")
+
+        // RoomBuilder room-type library & unknown-room fallback detection.
+        for (place, wantType) in [
+            ("La Boulangerie", "bakery"), ("The Little Bakery", "bakery"),
+            ("The Corner Café", "café"), ("The Dining Room", "dining room"),
+            ("The Public Library", "library"), ("The Clockmaker's Workshop", "workshop"),
+            ("The Grand Lobby", "lobby"), ("The Stone Chapel", "chapel"),
+            ("The Train Car", "train car"), ("The Back Porch", "porch"),
+            ("The Brass Observatory", "other"), ("The Photo Darkroom", "other"),
+        ] {
+            let got = RoomBuilder.type(for: place)
+            check(got == wantType, "RoomBuilder.type(for: \"\(place)\") gave \"\(got)\", wanted \"\(wantType)\"")
+        }
+
+        // All curated PrebuiltWorlds load with valid maps, casts, doors, clocks, and clean city · year badges.
+        check(CuratedExperiences.all.count == 4, "Expected 4 curated experiences, got \(CuratedExperiences.all.count)")
+        for exp in CuratedExperiences.all {
+            let built = PrebuiltWorlds.adventure(for: exp, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""))
+            check(built != nil, "PrebuiltWorlds missing for \(exp.title)")
+            if let a = built, let r = a.room {
+                check(r.player != nil, "Prebuilt \(exp.title) missing player on map")
+                check(a.cast.count >= 2, "Prebuilt \(exp.title) has fewer than 2 cast (\(a.cast.count))")
+                check(r.objects.count >= 3, "Prebuilt \(exp.title) has too few objects (\(r.objects.count))")
+                check(!r.doors.isEmpty, "Prebuilt \(exp.title) missing doors")
+                check(a.clock != nil, "Prebuilt \(exp.title) missing clock")
+                let badge = Fovea.settingBadge(a)
+                check(badge.contains(" · ") && !Fovea.year(a).isEmpty && !Fovea.city(a).isEmpty,
+                      "Prebuilt \(exp.title) settingBadge should include city and year (got \"\(badge)\")")
+            }
+        }
+
+        // Player references ("you (the rifleman)", "The you (the rifleman)") must never become NPCs.
+        for ref in ["you", "you (the rifleman)", "The you (the rifleman)", "the player", "yourself"] {
+            check(StoryEngine.isPlayerReference(ref, playerName: ""), "isPlayerReference(\"\(ref)\") should be true")
+        }
+        check(StoryEngine.isPlayerReference("Simon", playerName: "Simon Vance"), "isPlayerReference should match player's first name")
+        for npc in ["the widow", "the young man", "another soldier", "Mother"] {
+            check(!StoryEngine.isPlayerReference(npc, playerName: "Simon Vance"), "isPlayerReference(\"\(npc)\") should be false")
+        }
+
+        // Portrait life/depths packed into a single comma- or period-separated string must unpack into separate tiers.
+        let packedDepths = ["I hope the dry cloak will keep my daughter warm before her wedding day, I wish my other son had come back from his fight instead of dying at Gettysburg, nobody knows how often I sit awake listening to the rain"]
+        let unpackedDepths = StoryEngine.unpackSentences(packedDepths, max: 3)
+        check(unpackedDepths.count == 3, "unpackSentences should split comma-spliced depths into 3 items (got \(unpackedDepths.count))")
+        let packedLife = ["Mother was a baker's daughter who fled the city for this quiet roadside, she remembers tasting her mother's sugar-cake recipe during winter storms, she is proud that her stall survived the war"]
+        let unpackedLife = StoryEngine.unpackSentences(packedLife, max: 3)
+        check(unpackedLife.count == 3, "unpackSentences should split comma-spliced life into 3 items (got \(unpackedLife.count))")
+        let alreadySplit = ["First depth sentence.", "Second depth sentence.", "Third depth sentence."]
+        check(StoryEngine.unpackSentences(alreadySplit, max: 3) == alreadySplit, "unpackSentences should keep already-split arrays intact")
+
+        // Generic salvageJSON must recover "things" and portrait fields when a response truncates mid-array.
+        let cutRoom = """
+        { "things": [ { "name": "the long wooden counter", "sort": "furniture", "kind": "counter", "len": 6, "stools": 0, "who": "Mother" }, { "name": "the damp wool apron", "sort": "worn", "kind": "other", "len": 1, "stools": 0, "who": "Mother" }, { "name": "rusty tin coffee cu
+        """
+        let salvagedRoom = StoryEngine.salvageJSON(cutRoom)
+        let salvagedThings = ((salvagedRoom["things"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        check(salvagedThings.count == 2 && (salvagedThings.first?["name"] as? String) == "the long wooden counter",
+              "salvageJSON should recover 2 complete room things from truncated JSON (got \(salvagedThings.count))")
+        let cutShell = #"{"where":"indoors","type":"shop","width":6,"depth":5,"doors":[{"wall":"west","leads_to":"street"}],"windows":[{"wall":"east","view":"wo"#
+        let salvagedShell = StoryEngine.salvageJSON(cutShell)
+        check((salvagedShell["width"] as? Int) == 6 && ((salvagedShell["doors"] as? [Any])?.count == 1),
+              "salvageJSON should recover numbers and finished arrays from truncated room shell")
+
+        // AI SceneTransition parser & hard invariants (stay / return / new + companion togetherness).
+        let stVisited = ["The Left Bank Bookshop"]
+        let stPresent = ["Margot Fairley"]
+        let stNew = StoryEngine.parseSceneTransition(
+            #"{"move":"new","place":"The Corner Restaurant","type":"dining room","indoors":"yes","with_you":["Margot"],"together":"yes"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stNew?.mode == .newPlace && stNew?.place == "The Corner Restaurant" && stNew?.roomType == "dining room" && stNew?.indoors == true
+              && stNew?.companions == ["Margot Fairley"] && stNew?.together == true,
+              "parseSceneTransition new restaurant failed: \(String(describing: stNew))")
+        let stSlip = StoryEngine.parseSceneTransition(
+            #"{"move":"return","place":"The Corner Restaurant","type":"dining room","indoors":"yes","with_you":["Margot Fairley"],"together":"no"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stSlip?.mode == .newPlace && stSlip?.place == "The Corner Restaurant",
+              "parseSceneTransition should promote unvisited return destination to newPlace: \(String(describing: stSlip))")
+        let stReturn = StoryEngine.parseSceneTransition(
+            #"{"move":"return","place":"left bank bookshop","type":"","indoors":"","with_you":["Margot Fairley"],"together":"no"}"#,
+            currentLocation: "Rain-slicked left bank street", visitedPlaces: stVisited, presentPeople: stPresent
+        )
+        check(stReturn?.mode == .returning && stReturn?.place == "The Left Bank Bookshop",
+              "parseSceneTransition return to visited bookshop failed: \(String(describing: stReturn))")
+        let stStay = StoryEngine.parseSceneTransition(
+            #"{"move":"stay","place":"","type":"","indoors":"","with_you":[],"together":"no"}"#,
+            currentLocation: "The Left Bank Bookshop", visitedPlaces: [], presentPeople: stPresent
+        )
+        check(stStay?.mode == .stay && stStay?.place == "", "parseSceneTransition stay failed: \(String(describing: stStay))")
+
+        // Immovable street/room fixtures must never be placed in someone's hands.
+        check(!StoryEngine.holdable("a brass street lamp"), "street lamp must never be holdable")
+        check(!StoryEngine.holdable("a wooden bench"), "wooden bench must never be holdable")
+        check(!StoryEngine.holdable("a wet newspaper rack"), "newspaper rack must never be holdable")
+        check(StoryEngine.holdable("a leather notebook"), "leather notebook should remain holdable")
+
+        // Restaurant room type & Fovea.bare article cleanup.
+        check(RoomBuilder.type(for: "The Left Bank Bistro") == "restaurant", "bistro should map to restaurant type")
+        check(RoomBuilder.type(for: "The Corner Restaurant") == "restaurant", "restaurant should map to restaurant type")
+        check(Fovea.bare("another table") == "the table", "Fovea.bare should not produce 'the another table'")
+
+        // replyWindow preserves full ~2,100-char arrival replies and keeps the tail on very long replies.
+        let longArrival = String(repeating: "Bookshop departure sentence. ", count: 60) + "Inside the restaurant, a waiter approaches with a tray."
+        check(StoryEngine.replyWindow(longArrival, max: 3200) == longArrival, "replyWindow should keep normal arrival replies completely intact")
+        let hugeReply = String(repeating: "Bookshop departure. ", count: 220) + "FINAL_ARRIVAL_WAITER_MARKER"
+        let windowed = StoryEngine.replyWindow(hugeReply, max: 1200)
+        check(windowed.contains("FINAL_ARRIVAL_WAITER_MARKER"), "replyWindow must preserve the arrival tail when truncating")
+
+        // Separate-building entrance door must open onto the street, never directly back into the previous building.
+        check(StoryEngine.expectedEntranceBack(from: "The Left Bank Bookshop", wayInExists: false, wayOutLeadsTo: "rain-slicked Left Bank street") == "rain-slicked Left Bank street",
+              "separate building should open onto the street, not back into the previous building")
+        check(StoryEngine.expectedEntranceBack(from: "The Left Bank Bookshop", wayInExists: true, wayOutLeadsTo: "rain-slicked Left Bank street") == "The Left Bank Bookshop",
+              "directly connected room should open back into the previous room")
+
+        // AI redraw people parser: accepts waiter + patrons with pronouns/holding, filters player & existing cast & vague plurals.
+        let redrawPeopleJSON = """
+        {"people":[
+          {"name":"a waiter","role":"waiter","pronouns":"he/him","staff":"yes","doing":"approaching with a tray","holding":"a tray"},
+          {"name":"The patron by the window","role":"diner","pronouns":"she/her","staff":"no","doing":"dining quietly over wine","holding":"a wine glass"},
+          {"name":"Margot Fairley","role":"bookshop owner","pronouns":"she/her","staff":"no","doing":"standing","holding":""},
+          {"name":"you","role":"the player","pronouns":"he/him","staff":"no","doing":"standing","holding":""},
+          {"name":"patrons","role":"crowd","pronouns":"they/them","staff":"no","doing":"talking","holding":""}
+        ]}
+        """
+        let parsedLocals = StoryEngine.parseRedrawPeople(redrawPeopleJSON, playerName: "Sam", existingCast: ["Margot Fairley", "Théo Lambert"])
+        check(parsedLocals.count == 2, "parseRedrawPeople should keep 2 valid locals (got \(parsedLocals.count))")
+        if parsedLocals.count == 2 {
+            check(parsedLocals[0].name == "The waiter" && parsedLocals[0].staff && parsedLocals[0].pronouns == "he/him" && parsedLocals[0].holding == "a tray",
+                  "parseRedrawPeople waiter mismatch: \(parsedLocals[0])")
+            check(parsedLocals[1].name == "The patron by the window" && !parsedLocals[1].staff && parsedLocals[1].pronouns == "she/her",
+                  "parseRedrawPeople patron mismatch: \(parsedLocals[1])")
+        }
+
+        // Single-companion scene transition leaves uninvited background character behind.
+        let stSoloWithHost = StoryEngine.parseSceneTransition(
+            #"{"move":"new","place":"The Left Bank Bistro","type":"restaurant","indoors":"yes","with_you":["Margot Fairley"],"together":"yes"}"#,
+            currentLocation: "The Left Bank Bookshop", visitedPlaces: [], presentPeople: ["Margot Fairley", "Théo Lambert"]
+        )
+        check(stSoloWithHost?.companions == ["Margot Fairley"] && stSoloWithHost?.roomType == "restaurant" && stSoloWithHost?.together == true,
+              "parseSceneTransition should keep only invited companion: \(String(describing: stSoloWithHost))")
+
+        // Zone.parse must preserve explicit table targets over generic area words ("at a window table" -> .at("window table")).
+        check(Zone.parse("at a window table") == .at("window table"), "Zone.parse('at a window table') gave \(String(describing: Zone.parse("at a window table")))")
+        check(Zone.parse("at the centre table") == .at("centre table"), "Zone.parse('at the centre table') gave \(String(describing: Zone.parse("at the centre table")))")
+        check(Zone.parse("near the window") == .window, "Zone.parse('near the window') should still be .window")
+
+        // Restaurant template builds horizontal wall counter + 2 chairs per dining table, and Adventure.zone
+        // must never confuse "by the window" with "The waiter".
+        var bistro = RoomBuilder.shell(name: "The Saint-Germain Bistro", type: "restaurant", size: "large", from: "Left Bank street", metres: (12, 8))
+        bistro.doors = [Opening(wall: .west, at: 4, leadsTo: "Left Bank street"), Opening(wall: .north, at: 6, leadsTo: "Kitchen")]
+        bistro.windows = [Opening(wall: .south, at: 6, width: 2, view: "wet cobblestones")]
+        RoomBuilder.furnish(&bistro, RoomBuilder.template("restaurant").pieces)
+        let counterObj = bistro.objects.first { $0.icon == "counter" }
+        check(counterObj != nil && counterObj!.w == 3 && counterObj!.d == 1,
+              "restaurant service counter should be horizontal 3×1 along wall (got \(counterObj.map { "\($0.w)×\($0.d)" } ?? "nil"))")
+        let chairCount = bistro.objects.filter { $0.icon == "chair" }.count
+        check(chairCount >= 6, "restaurant template should place 2 chairs per table (>=6, got \(chairCount))")
+        let bistroPlayer = Thing(kind: .player, name: "You", x: 3, y: 4)
+        let bistroMargot = Thing(kind: .person, name: "Margot Fairley", x: 4, y: 4)
+        let bistroWaiter = Thing(kind: .person, name: "The waiter", x: 5, y: 2)
+        bistro.things += [bistroPlayer, bistroMargot, bistroWaiter]
+        let parsedCornerWindow = Adventure.zone(from: "in the cozy corner by the window", in: bistro)
+        check(parsedCornerWindow != .beside("The waiter"),
+              "Adventure.zone('in the cozy corner by the window') must not match 'The waiter' (got \(String(describing: parsedCornerWindow)))")
+        // Standing staff placed with allowSit: false must never auto-sit on a nearby chair.
+        Placer.placePerson(&bistro, bistroWaiter, zone: .at("the service counter"), allowSit: false)
+        check(bistro.named("The waiter")?.on == nil, "standing waiter placed with allowSit:false must stay standing")
+        // Curated placement menu should list tables cleanly without duplicate generic chairs or bare walls.
+        let pMenu = Zone.placementMenu(bistro, includePeople: true, includeBareWalls: false)
+        check(pMenu.contains("at the window table") && !pMenu.contains("by the east wall"),
+              "placementMenu should feature tables and omit bare walls: \(pMenu)")
+
+        // Unified AI RoomArrangement: "We take a seat in the cozy corner by the window" moves & seats BOTH you and Margot at the same table.
+        let arrParsed = StoryEngine.parseRoomArrangement(
+            #"{"moves":"yes","where":"at the window table","posture":"sitting","companion_comes":"yes","companion_posture":"sitting","facing":"Margot Fairley"}"#
+        )
+        check(arrParsed != nil && arrParsed!.moves && arrParsed!.posture == .sitting && arrParsed!.companionComes && arrParsed!.companionPosture == .sitting,
+              "parseRoomArrangement failed: \(String(describing: arrParsed))")
+        if let arr = arrParsed, let sampleSetup = CuratedExperiences.all.first {
+            var adv = Adventure(setup: sampleSetup, title: "Test", minutes: 15)
+            adv.location = bistro.name
+            adv.rooms = [bistro]
+            adv.roomID = bistro.id
+            adv.whereabouts = [Whereabout(name: "Margot Fairley", at: bistro.name, here: true, engaged: true)]
+            let res = StoryEngine.applyRoomArrangement(&adv, arr, targetName: "Margot Fairley")
+            let meNow = adv.room?.player
+            let margotNow = adv.room?.named("Margot Fairley")
+            check(res.changed && meNow?.on != nil && margotNow?.on != nil && meNow?.on != margotNow?.on,
+                  "applyRoomArrangement should seat both player and companion on two distinct chairs (me:\(String(describing: meNow?.on)), margot:\(String(describing: margotNow?.on)))")
+            if let rAfter = adv.room, let meNow, let margotNow, let wt = rAfter.named("window table") {
+                check(RoomGrid.distance(meNow, wt) <= 2.0 && RoomGrid.distance(margotNow, wt) <= 2.0,
+                      "both player and companion should be seated right at the window table")
+            }
+        }
+
+        // Redraw people location/posture clues, layout check fixes, and sticky holding release parser.
+        let hintedLocals = StoryEngine.parseRedrawPeople(
+            #"{"people":[{"name":"a waiter","role":"waiter","pronouns":"he/him","staff":"yes","where_hint":"behind the service counter","sitting":"no","doing":"wiping glasses","holding":"a cloth"},{"name":"The woman with fur-lined gloves","role":"patron","pronouns":"she/her","staff":"no","where_hint":"at a window table","sitting":"yes","doing":"sipping coffee","holding":"a coffee cup"}]}"#,
+            playerName: "Sam", existingCast: ["Margot Fairley"]
+        )
+        check(hintedLocals.count == 2 && hintedLocals[0].whereHint == "behind the service counter" && !hintedLocals[0].sitting
+              && hintedLocals[1].whereHint == "at a window table" && hintedLocals[1].sitting,
+              "parseRedrawPeople should preserve where_hint and sitting clues: \(hintedLocals)")
+        let fixes = StoryEngine.parseRedrawLayoutFixes(
+            #"{"fixes":[{"name":"The waiter","where":"behind the service counter","sitting":"no","facing":"the centre"}]}"#
+        )
+        check(fixes.count == 1 && fixes[0].name == "The waiter" && !fixes[0].sitting && fixes[0].whereText == "behind the service counter",
+              "parseRedrawLayoutFixes failed: \(fixes)")
+        check(StoryEngine.releasedHolding("'nothing' (she set the novel down)"), "releasedHolding should accept quoted 'nothing' with note")
+        check(StoryEngine.releasedHolding("she set the novel down"), "releasedHolding should accept separated 'set <obj> down'")
+        check(!StoryEngine.releasedHolding("menu"), "releasedHolding should be false for 'menu'")
+        check(!StoryEngine.releasedHolding("same as before"), "releasedHolding should be false for 'same as before'")
+
+        // Fixed bar/tabletop fixtures must never be holdable; inline markdown asterisks must be stripped.
+        check(!StoryEngine.holdable("the brass taps and steaming coffee pot"), "brass taps must not be holdable")
+        check(!StoryEngine.holdable("warm green glass bar lamp"), "bar lamp must not be holdable")
+        check(!StoryEngine.holdable("crackling brass-horn gramophone"), "gramophone must not be holdable")
+        check(StoryEngine.tidy("He sets it down with a soft *clink* and sighs **quietly**.") == "He sets it down with a soft clink and sighs quietly.",
+              "tidy should strip inline markdown asterisks")
+
+        // Fovea.items must preserve all character facts, wants, and ties (never wiped by 3-keyword age fact dedup).
+        if let speakeasy = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            let fItems = Fovea.items(speakeasy, input: "Tell me about her", asking: true)
+            let joined = fItems.map(\.text).joined(separator: "\n")
+            check(joined.contains("Bakersfield"), "Fovea.items dropped Walter's Bakersfield fact")
+            check(joined.contains("1923"), "Fovea.items dropped Walter's ties with Dolores")
+            check(joined.contains("What drives Walter Pruitt"), "Fovea.items dropped Walter's wants")
+
+            // GridCheck.grounding includes Dolores's real outfit, dual-POV sightline, and room landmarks even on talk turns.
+            let ground = GridCheck.grounding(in: speakeasy, focused: Fovea.facing(speakeasy), detailed: false, showReach: false).joined(separator: "\n")
+            check(ground.lowercased().contains("mustard wool cardigan"), "GridCheck.grounding missing Dolores's real outfit: \(ground)")
+            check(ground.contains("CAN see them clearly"), "GridCheck.grounding missing dual-POV partner sightline: \(ground)")
+            check(ground.contains("Around the room"), "GridCheck.grounding missing compact room landmarks on talk turn")
+
+            // AI-chosen room soundscape (no keyword regexes).
+            check(AmbientSoundscape.mood(for: speakeasy) == .rainIndoors,
+                  "Speakeasy room.soundscape should resolve to .rainIndoors (got \(AmbientSoundscape.mood(for: speakeasy)))")
+
+            // Individual-question AI TurnRouter + specialist parsers.
+            check(TurnRouter.resolvePerson("the bartender", in: speakeasy) == "Walter Pruitt",
+                  "TurnRouter.resolvePerson('the bartender') should resolve Walter Pruitt")
+            check(TurnRouter.resolvePerson("Dolores Vega (the friendly regular)", in: speakeasy) == "Dolores Vega",
+                  "TurnRouter.resolvePerson with role parenthetical should resolve Dolores Vega")
+            check(TurnRouter.resolvePerson("nobody", in: speakeasy) == nil,
+                  "TurnRouter.resolvePerson('nobody') should be nil")
+
+            let splitBoth = TurnRouter.splitTurn(
+                input: "I stand up and approach the regular. Then I say: \"Good evening, my name is Simon.\"",
+                parts: nil
+            )
+            check(splitBoth.did == "I stand up and approach the regular." && splitBoth.said == "Good evening, my name is Simon.",
+                  "TurnRouter.splitTurn(action + Then I say) failed: \(splitBoth)")
+            let splitSay = TurnRouter.splitTurn(input: "I say: \"What is she wearing?\"", parts: nil)
+            check(splitSay.did.isEmpty && splitSay.said == "What is she wearing?",
+                  "TurnRouter.splitTurn(I say only) failed: \(splitSay)")
+
+            check(TurnRouter.parseMove(#"{"move":"in_room"}"#) == .inRoom, "TurnRouter.parseMove(in_room) failed")
+            check(TurnRouter.parseMove(#"{"move":"leave_room"}"#) == .leaveRoom, "TurnRouter.parseMove(leave_room) failed")
+            check(TurnRouter.parseMove(#"{"move":"stay"}"#) == .stay, "TurnRouter.parseMove(stay) failed")
+
+            let whoAbout = TurnRouter.parseWho(#"{"to":"Walter Pruitt","about":"the friendly regular"}"#, in: speakeasy)
+            check(whoAbout.to == "Walter Pruitt" && whoAbout.about == "Dolores Vega",
+                  "TurnRouter.parseWho(asking Walter about Dolores) failed: \(whoAbout)")
+
+            let whoRole = TurnRouter.parseWho(#"{"to":"the regular","about":"none"}"#, in: speakeasy)
+            check(whoRole.to == "Dolores Vega" && whoRole.about.isEmpty,
+                  "TurnRouter.parseWho(the regular) failed: \(whoRole)")
+
+            let whoAll = TurnRouter.parseWho(#"{"to":"both","about":"none"}"#, in: speakeasy)
+            check(whoAll.to == "Walter Pruitt" && whoAll.alsoTo == "Dolores Vega",
+                  "TurnRouter.parseWho(both) should populate to and alsoTo: \(whoAll)")
+
+            let flagsName = TurnRouter.parseFlags(#"{"inquiry":"no","extra":["name"]}"#)
+            check(!flagsName.inquiry && flagsName.extras == [.name],
+                  "TurnRouter.parseFlags(name only) failed: \(flagsName)")
+
+            let flagsInq = TurnRouter.parseFlags(#"{"inquiry":"yes","extra":[]}"#)
+            check(flagsInq.inquiry && flagsInq.extras.isEmpty,
+                  "TurnRouter.parseFlags(inquiry only) failed: \(flagsInq)")
+
+            // Adaptive routing mode selection (Individual recommended default, Auto MLX/GGUF split, Combined).
+            check(!TurnRouter.usesCombined(mode: .individual, isGGUF: false) && !TurnRouter.usesCombined(mode: .individual, isGGUF: true),
+                  "TurnRouter.usesCombined(.individual) must always be false")
+            check(!TurnRouter.usesCombined(mode: .auto, isGGUF: false) && TurnRouter.usesCombined(mode: .auto, isGGUF: true),
+                  "TurnRouter.usesCombined(.auto) must use individual for MLX and combined for GGUF")
+            check(TurnRouter.usesCombined(mode: .combined, isGGUF: false),
+                  "TurnRouter.usesCombined(.combined) must be true")
+            let combinedDec = TurnRouter.parseDecision(
+                #"{"move":"in_room","to":"Walter Pruitt","about":"none","inquiry":"no","extra":["item"]}"#,
+                in: speakeasy
+            )
+            check(combinedDec?.move == .inRoom && combinedDec?.to == "Walter Pruitt" && combinedDec?.extras == [.item],
+                  "TurnRouter.parseDecision(combined) failed: \(String(describing: combinedDec))")
+
+            // Yes/no gate parser handles both keyed JSON objects and positional JSON arrays (common on MLX).
+            let gateObj = Fovea.parseGateAnswer(#"{"1":"yes","2":"no","3":"yes"}"#)
+            check((gateObj["1"] as? String) == "yes" && (gateObj["2"] as? String) == "no" && (gateObj["3"] as? String) == "yes",
+                  "Fovea.parseGateAnswer(object) failed: \(gateObj)")
+            let gateArr = Fovea.parseGateAnswer(#"["yes","no","yes"]"#)
+            check((gateArr["1"] as? String) == "yes" && (gateArr["2"] as? String) == "no" && (gateArr["3"] as? String) == "yes",
+                  "Fovea.parseGateAnswer(array) failed: \(gateArr)")
+
+            // Person zone resolution preserves canonical capitalization ("beside Walter Pruitt", never "beside the walter pruitt").
+            if let r = speakeasy.room {
+                let z = Placer.resolveZone("beside Walter Pruitt", in: r)
+                check(z?.text == "beside Walter Pruitt",
+                      "Placer.resolveZone('beside Walter Pruitt').text should be 'beside Walter Pruitt', got \(String(describing: z?.text))")
+            }
+
+            let partialDrink = TurnRouter.parseItemAction(
+                #"{"action":"hand_over","item":"glass of stout","recipient":"Dolores Vega","remaining":"glass of stout"}"#,
+                in: speakeasy
+            )
+            check(partialDrink.kind == .handOver && partialDrink.item == "glass of stout" && partialDrink.recipient == "Dolores Vega" && partialDrink.remaining == "glass of stout",
+                  "TurnRouter.parseItemAction(partial handoff) failed: \(partialDrink)")
+
+            let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
+            check(castDep.kind == .departure && castDep.who == "Dolores Vega",
+                  "TurnRouter.parseCastAction(departure) failed: \(castDep)")
+
+            let nameIntro = TurnRouter.parseNameAction(#"{"asks_name":"self_intro","player_name":"Bob Cratchit"}"#)
+            check(nameIntro.kind == .selfIntro && nameIntro.playerName == "Bob Cratchit",
+                  "TurnRouter.parseNameAction(self_intro) failed: \(nameIntro)")
+
+            let twSkip = TurnRouter.parseTimeWeather(#"{"skips_hours":3,"weather":"the rain stops"}"#)
+            check(twSkip.skipsHours == 3 && twSkip.weather == "the rain stops",
+                  "TurnRouter.parseTimeWeather failed: \(twSkip)")
+
+            // Locomotion & map-driven perspective redraw:
+            // 1. Walking beside someone behind a bar resolves strictly to the guest side (y == 2), never behind the bar (y == 0).
+            if let r = speakeasy.room {
+                let barGuest = Placer.cells(.beside("Walter Pruitt"), in: r, forPeople: true)
+                check(!barGuest.isEmpty && barGuest.allSatisfy { $0.y >= 2 },
+                      "Placer.cells(.beside(Walter Pruitt)) must stay on guest side of bar: \(barGuest)")
+            }
+            // 2. Walking from bar stool to Dolores with posture=.stays stands you up, relocates, engages Dolores, and redraws eye sightline.
+            var walkAdv = speakeasy
+            let toDolores = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Dolores Vega", posture: .stays,
+                companionComes: false, companionPosture: .stays, facing: ""
+            )
+            let movedD = StoryEngine.applyRoomArrangement(&walkAdv, toDolores, targetName: "Walter Pruitt")
+            check(movedD.changed && movedD.relocated && movedD.postureChanged && movedD.engagedPerson == "Dolores Vega",
+                  "applyRoomArrangement(beside Dolores) should stand up, relocate, and engage Dolores: \(movedD)")
+            if let meD = walkAdv.room?.player, let dol = walkAdv.room?.named("Dolores Vega") {
+                check(meD.on == nil && RoomGrid.distance(meD, dol) <= 2.3,
+                      "player should be standing beside Dolores (on=\(String(describing: meD.on)), dist=\(RoomGrid.distance(meD, dol)))")
+            }
+            check(walkAdv.whereabouts.first(where: { $0.name == "Dolores Vega" })?.engaged == true
+                  && walkAdv.whereabouts.first(where: { $0.name == "Walter Pruitt" })?.engaged == false,
+                  "whereabouts engagement should switch from Walter to Dolores after walking over")
+            let redrawn = GridCheck.grounding(in: walkAdv, focused: Fovea.facing(walkAdv), detailed: true, showReach: true).joined(separator: "\n")
+            check(redrawn.contains("From your eyes") && redrawn.contains("Dolores Vega"),
+                  "detailed GridCheck.grounding after moving must include player eye sightline with Dolores: \(redrawn)")
+            // 2b. Sitting down across from Dolores seats you at her booth/table right next to her.
+            let sitDolores = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Dolores Vega", posture: .sitting,
+                companionComes: false, companionPosture: .stays, facing: "Dolores Vega"
+            )
+            let satD = StoryEngine.applyRoomArrangement(&walkAdv, sitDolores, targetName: "Dolores Vega")
+            check(satD.changed && satD.postureChanged && walkAdv.room?.player?.on != nil,
+                  "applyRoomArrangement(sit beside Dolores) should seat player in booth/table: \(satD)")
+            // 3. Walking back up to Walter lands on the guest side of the bar (never behind it) and re-engages Walter.
+            let backToWalter = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Walter Pruitt", posture: .standing,
+                companionComes: false, companionPosture: .stays, facing: ""
+            )
+            let movedW = StoryEngine.applyRoomArrangement(&walkAdv, backToWalter, targetName: "Dolores Vega")
+            check(movedW.changed && movedW.relocated && movedW.engagedPerson == "Walter Pruitt",
+                  "applyRoomArrangement(beside Walter) should relocate back to bar and engage Walter: \(movedW)")
+            if let meW = walkAdv.room?.player {
+                check(meW.y >= 2 && meW.on == nil,
+                      "walking up to bartender must stay standing on guest side (y >= 2), got (\(meW.x),\(meW.y)) on=\(String(describing: meW.on))")
+            }
+
+            // Guided AI Inquiry Mode: shouldRun, category/target parsers, and ground-truth assembly.
+            check(Inquiry.shouldRun(input: "I say: \"It’s dark in here. Can you tell me what that pretty lady over there is wearing??\"", parts: nil),
+                  "Inquiry.shouldRun should trigger on outfit question")
+            check(Inquiry.shouldRun(input: "Hey, what's going on in this room right now?", parts: nil),
+                  "Inquiry.shouldRun should trigger on room question")
+            check(!Inquiry.shouldRun(input: "Yes sir, just back from Vicksburg. We lost some good men down there.", parts: nil),
+                  "Inquiry.shouldRun should skip plain conversational statement")
+            let cats = Inquiry.parseCategories(#"{"needs":["clothing","relationship"]}"#)
+            check(cats == [.clothing, .relationship], "Inquiry.parseCategories failed: \(cats)")
+            let synCats = Inquiry.parseCategories(#"{"needs":["outfit","ties","recall"]}"#)
+            check(synCats == [.clothing, .relationship, .pastDialogue], "Inquiry.parseCategories synonym mapping failed: \(synCats)")
+            let objs = Inquiry.objectMenu(in: speakeasy)
+            let targs = Inquiry.parseTargets(#"{"people":["Dolores Vega"],"objects":["crackling brass-horn gramophone"],"recall_query":"studio rent"}"#, in: speakeasy, objects: objs)
+            check(targs.people == ["Dolores Vega"] && targs.objects == ["crackling brass-horn gramophone"] && targs.recallQuery == "studio rent",
+                  "Inquiry.parseTargets failed: \(targs)")
+            let assembled = Inquiry.assemble(in: speakeasy, partner: "Walter Pruitt", categories: [.clothing, .relationship], targets: targs)
+            let secText = assembled.sections.joined(separator: "\n")
+            check(secText.lowercased().contains("mustard wool cardigan") && secText.contains("1923") && secText.contains("CAN see them clearly"),
+                  "Inquiry.assemble missing outfit/ties/dual-POV: \(secText)")
+            check(assembled.askedAboutOthers == ["Dolores Vega"] && !assembled.askedPartnerLife,
+                  "Inquiry.assemble should mark askedAboutOthers=[Dolores Vega] and askedPartnerLife=false")
+            let roomInq = Inquiry.assemble(in: speakeasy, partner: "Walter Pruitt", categories: [.room], targets: Inquiry.Targets())
+            check(roomInq.forceDetailedRoom && roomInq.sections.joined(separator: "\n").contains("gramophone"),
+                  "Inquiry.assemble(.room) should set forceDetailedRoom and list room objects")
+
+            // Looks.belongings must not match "has lived" / "has been" facts.
+            var movedAdv = speakeasy
+            movedAdv.roomID = UUID() // simulate being in another room where Walter isn't on the map
+            let belong = Looks.answer(Looks.Look(kind: .belongings, target: "Walter Pruitt"), in: movedAdv).text
+            check(!belong.contains("has lived") && belong.lowercased().contains("white shirt"),
+                  "Looks.belongings should return card outfit and never 'has lived': \(belong)")
+        }
+
+        if let park = PrebuiltWorlds.adventure(for: CuratedExperiences.civilWarPark, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            check(AmbientSoundscape.mood(for: park) == .forest,
+                  "Civil War Park room.soundscape should resolve to .forest (got \(AmbientSoundscape.mood(for: park)))")
+        }
 
         count = n
         failures = bad
