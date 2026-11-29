@@ -390,7 +390,7 @@ enum ReadChecks {
             check(AmbientSoundscape.mood(for: speakeasy) == .rainIndoors,
                   "Speakeasy room.soundscape should resolve to .rainIndoors (got \(AmbientSoundscape.mood(for: speakeasy)))")
 
-            // Lean 5-field AI TurnRouter + specialist parsers.
+            // Individual-question AI TurnRouter + specialist parsers.
             check(TurnRouter.resolvePerson("the bartender", in: speakeasy) == "Walter Pruitt",
                   "TurnRouter.resolvePerson('the bartender') should resolve Walter Pruitt")
             check(TurnRouter.resolvePerson("Dolores Vega (the friendly regular)", in: speakeasy) == "Dolores Vega",
@@ -398,32 +398,39 @@ enum ReadChecks {
             check(TurnRouter.resolvePerson("nobody", in: speakeasy) == nil,
                   "TurnRouter.resolvePerson('nobody') should be nil")
 
-            let routeAbout = TurnRouter.parseDecision(
-                #"{"move":"stay","to":"Walter Pruitt","about":"the friendly regular","inquiry":"yes","extra":[]}"#,
-                in: speakeasy
+            let splitBoth = TurnRouter.splitTurn(
+                input: "I stand up and approach the regular. Then I say: \"Good evening, my name is Simon.\"",
+                parts: nil
             )
-            check(routeAbout?.to == "Walter Pruitt" && routeAbout?.about == "Dolores Vega" && routeAbout?.move == .stay && routeAbout?.inquiry == true,
-                  "TurnRouter.parseDecision(asking Walter about Dolores) failed: \(String(describing: routeAbout))")
+            check(splitBoth.did == "I stand up and approach the regular." && splitBoth.said == "Good evening, my name is Simon.",
+                  "TurnRouter.splitTurn(action + Then I say) failed: \(splitBoth)")
+            let splitSay = TurnRouter.splitTurn(input: "I say: \"What is she wearing?\"", parts: nil)
+            check(splitSay.did.isEmpty && splitSay.said == "What is she wearing?",
+                  "TurnRouter.splitTurn(I say only) failed: \(splitSay)")
 
-            let routeApproach = TurnRouter.parseDecision(
-                #"{"move":"in_room","to":"the regular","about":"none","inquiry":"no","extra":["name"]}"#,
-                in: speakeasy
-            )
-            check(routeApproach?.move == .inRoom && routeApproach?.to == "Dolores Vega" && routeApproach?.about.isEmpty == true && routeApproach?.inquiry == false && routeApproach?.extras == [.name],
-                  "TurnRouter.parseDecision(approach regular + intro) failed: \(String(describing: routeApproach))")
+            check(TurnRouter.parseMove(#"{"move":"in_room"}"#) == .inRoom, "TurnRouter.parseMove(in_room) failed")
+            check(TurnRouter.parseMove(#"{"move":"leave_room"}"#) == .leaveRoom, "TurnRouter.parseMove(leave_room) failed")
+            check(TurnRouter.parseMove(#"{"move":"stay"}"#) == .stay, "TurnRouter.parseMove(stay) failed")
 
-            let routeBoth = TurnRouter.parseDecision(
-                #"{"move":"stay","to":"both","about":"none","inquiry":"no","extra":[]}"#,
-                in: speakeasy
-            )
-            check(routeBoth?.to == "Walter Pruitt" && routeBoth?.alsoTo == "Dolores Vega",
-                  "TurnRouter.parseDecision(both) should populate to and alsoTo: \(String(describing: routeBoth))")
+            let whoAbout = TurnRouter.parseWho(#"{"to":"Walter Pruitt","about":"the friendly regular"}"#, in: speakeasy)
+            check(whoAbout.to == "Walter Pruitt" && whoAbout.about == "Dolores Vega",
+                  "TurnRouter.parseWho(asking Walter about Dolores) failed: \(whoAbout)")
 
-            let routeLeave = TurnRouter.parseDecision(
-                #"{"move":"leave_room","to":"Walter Pruitt","about":"none","inquiry":"no","extra":[]}"#,
-                in: speakeasy
-            )
-            check(routeLeave?.move == .leaveRoom, "TurnRouter.parseDecision(leave_room) failed: \(String(describing: routeLeave))")
+            let whoRole = TurnRouter.parseWho(#"{"to":"the regular","about":"none"}"#, in: speakeasy)
+            check(whoRole.to == "Dolores Vega" && whoRole.about.isEmpty,
+                  "TurnRouter.parseWho(the regular) failed: \(whoRole)")
+
+            let whoAll = TurnRouter.parseWho(#"{"to":"both","about":"none"}"#, in: speakeasy)
+            check(whoAll.to == "Walter Pruitt" && whoAll.alsoTo == "Dolores Vega",
+                  "TurnRouter.parseWho(both) should populate to and alsoTo: \(whoAll)")
+
+            let flagsName = TurnRouter.parseFlags(#"{"inquiry":"no","extra":["name"]}"#)
+            check(!flagsName.inquiry && flagsName.extras == [.name],
+                  "TurnRouter.parseFlags(name only) failed: \(flagsName)")
+
+            let flagsInq = TurnRouter.parseFlags(#"{"inquiry":"yes","extra":[]}"#)
+            check(flagsInq.inquiry && flagsInq.extras.isEmpty,
+                  "TurnRouter.parseFlags(inquiry only) failed: \(flagsInq)")
 
             let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
             check(castDep.kind == .departure && castDep.who == "Dolores Vega",
@@ -463,6 +470,14 @@ enum ReadChecks {
             let redrawn = GridCheck.grounding(in: walkAdv, focused: Fovea.facing(walkAdv), detailed: true, showReach: true).joined(separator: "\n")
             check(redrawn.contains("From your eyes") && redrawn.contains("Dolores Vega"),
                   "detailed GridCheck.grounding after moving must include player eye sightline with Dolores: \(redrawn)")
+            // 2b. Sitting down across from Dolores seats you at her booth/table right next to her.
+            let sitDolores = StoryEngine.RoomArrangement(
+                moves: true, whereText: "beside Dolores Vega", posture: .sitting,
+                companionComes: false, companionPosture: .stays, facing: "Dolores Vega"
+            )
+            let satD = StoryEngine.applyRoomArrangement(&walkAdv, sitDolores, targetName: "Dolores Vega")
+            check(satD.changed && satD.postureChanged && walkAdv.room?.player?.on != nil,
+                  "applyRoomArrangement(sit beside Dolores) should seat player in booth/table: \(satD)")
             // 3. Walking back up to Walter lands on the guest side of the bar (never behind it) and re-engages Walter.
             let backToWalter = StoryEngine.RoomArrangement(
                 moves: true, whereText: "beside Walter Pruitt", posture: .standing,

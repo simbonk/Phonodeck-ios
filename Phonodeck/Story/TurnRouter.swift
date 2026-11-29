@@ -1,14 +1,15 @@
 import Foundation
 
-/// Unified, lean AI-first Turn Router and gated 25-token specialists.
+/// AI-first Turn Router built from three ultra-focused individual questions plus gated specialists.
 ///
-/// Runs ONE tiny, focused 5-field JSON pass (`move`, `to`, `about`, `inquiry`, `extra`)
-/// on every turn (~28 output tokens, ~2.5–3s on-device) with `move` FIRST so a 4B model
-/// never collapses locomotion/approaches into the default partner.
+/// Rather than overloading a 4B model with one multi-field bundled classification prompt, each turn
+/// asks three tiny, isolated single-purpose questions (~1.2–1.5s each on-device):
+/// 1. `Did you move?` (`{"move":"in_room | leave_room | stay"}`)
+/// 2. `Who are you talking to?` (`{"to":"...","about":"..."}`) — skipped when 0/1 solo NPC
+/// 3. `Anything special in this turn?` (`{"inquiry":"yes|no","extra":[...]}`)
 ///
 /// Specialists (`planRoomArrangement`, `decideSceneTransition`, `Inquiry`, `ItemAction`,
-/// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when explicitly requested by the router
-/// (0 ms on all other turns).
+/// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when requested (0 ms otherwise).
 @MainActor
 enum TurnRouter {
     struct Decision: Equatable {
@@ -136,34 +137,103 @@ enum TurnRouter {
         return nil
     }
 
-    // MARK: - Step 1: Lean 5-Field Turn Router
+    // MARK: - Clean Action / Speech Separation
 
-    static func routePrompt(in a: Adventure, input: String, lastReply: String) -> String {
+    /// Splits a player turn into physical `did` (action) and spoken `said` (dialogue) using
+    /// `partsThisTurn` when available, or Phonodeck's `" Then I say: "` / `"I say: "` framing.
+    static func splitTurn(input: String, parts: (did: String, said: String)?) -> (did: String, said: String) {
+        if let p = parts {
+            let d = p.did.trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = p.said.trimmingCharacters(in: CharacterSet(charactersIn: "\"“” \n\t"))
+            if !d.isEmpty || !s.isEmpty { return (d, s) }
+        }
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimQ = CharacterSet(charactersIn: "\"“” \n\t")
+        if let r = raw.range(of: " Then I say:", options: .caseInsensitive) {
+            let d = String(raw[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = String(raw[r.upperBound...]).trimmingCharacters(in: trimQ)
+            return (d, s)
+        }
+        if raw.lowercased().hasPrefix("i say:") {
+            let s = String(raw.dropFirst(6)).trimmingCharacters(in: trimQ)
+            return ("", s)
+        }
+        return (raw, "")
+    }
+
+    private static func labelFor(_ name: String, in a: Adventure) -> String {
+        let role = a.cast.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.role ?? ""
+        return role.isEmpty ? name : "\(name) (\(Continuity.roleLabel(role)))"
+    }
+
+    // MARK: - Individual Question 1: Dedicated Movement Check (~8 output tokens)
+
+    static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
         let place = a.location.isEmpty ? "(unnamed place)" : a.location
         let youLine: String = {
             if let r = a.room, let me = r.player { return Fovea.youAt(r, me) }
             return a.spot.isEmpty ? "here" : a.spot
         }()
+        let peopleHere = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
+        let split = splitTurn(input: input, parts: parts)
+        let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
+        let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
 
-        func labelFor(_ name: String) -> String {
-            let role = a.cast.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.role ?? ""
-            return role.isEmpty ? name : "\(name) (\(Continuity.roleLabel(role)))"
-        }
-
-        let engagedNames = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
-        let talkingWith = engagedNames.isEmpty ? "nobody" : engagedNames.map(labelFor).joined(separator: "; ")
-
-        let inRoomLines: [String] = a.whereabouts.filter { $0.here != false }.map { w in
-            let spot = Fovea.gridSpot(a, w.name) ?? w.at
-            return "- \(labelFor(w.name))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
-        }
-        let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name) }
-
-        var prompt = """
-        Route this player turn into 5 compact JSON fields.
+        return """
+        Decide ONLY whether the player physically moves, changes posture, or leaves the room.
 
         PLACE: \(place)
         YOU NOW: \(youLine)
+        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: "; "))
+        ACTION: \(actionLine)
+        SAID: \(saidLine)
+
+        Pick ONE value for "move":
+        - "in_room": standing up, sitting down, walking, going, crossing, stepping, moving beside someone, or approaching a person, seat, booth, table, bar, or window inside \(place).
+        - "leave_room": physically exiting \(place) to go outside or to another room/building (or saying "let's go outside / leave here").
+        - "stay": NO physical movement or posture change (only talking, looking, nodding, sipping, biting, eating, or gesturing in place).
+
+        Output ONLY one JSON object:
+        {"move":"in_room, leave_room, or stay"}
+        The form:
+        """
+    }
+
+    static func parseMove(_ raw: String) -> Decision.Move {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+        let moveRaw = ((m["move"] as? String) ?? (m["movement"] as? String) ?? (m["going"] as? String) ?? "")
+            .trimmingCharacters(in: trim).lowercased()
+        if moveRaw.contains("leave") || moveRaw.contains("exit") || moveRaw == "new_room" || moveRaw == "outside" {
+            return .leaveRoom
+        }
+        if moveRaw.contains("in_room") || moveRaw.contains("in room") || moveRaw.contains("move")
+            || moveRaw.contains("walk") || moveRaw.contains("approach") || moveRaw.contains("sit")
+            || moveRaw.contains("stand") || moveRaw == "yes" {
+            return .inRoom
+        }
+        return .stay
+    }
+
+    // MARK: - Individual Question 2: Dedicated Target & About Check (~15 output tokens)
+
+    static func whoPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
+        let engagedNames = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
+        let talkingWith = engagedNames.isEmpty ? "nobody" : engagedNames.map { labelFor($0, in: a) }.joined(separator: "; ")
+        let inRoomLines: [String] = a.whereabouts.filter { $0.here != false }.map { w in
+            let spot = Fovea.gridSpot(a, w.name) ?? w.at
+            return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
+        }
+        let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
+        let split = splitTurn(input: input, parts: parts)
+        let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
+        let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
+
+        var prompt = """
+        Decide ONLY who the player is approaching or talking to right now, and whether they ask ABOUT a different third person.
+
         WAS TALKING WITH: \(talkingWith)
         PEOPLE HERE:
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
@@ -171,39 +241,25 @@ enum TurnRouter {
         if !elsewhereNames.isEmpty {
             prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ")
         }
-        if !a.carrying.isEmpty {
-            prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ")
-        }
-        if !lastReply.isEmpty {
-            prompt += "\nBEFORE THIS: \(Fovea.clip(lastReply, 140))"
-        }
-        prompt += "\nPLAYER: \(Fovea.clip(input, 280))\n\n"
         prompt += """
-        FIELDS (decide in this exact order):
-        1. move:
-           - "in_room": player stands up, sits down, walks/goes/approaches/crosses to someone or a seat/table/bar/window inside \(place) (e.g. "I stand up and approach the regular", "I walk up to the bartender").
-           - "leave_room": player physically exits \(place) to go outside or to another building/room.
-           - "stay": only talking, nodding, sipping, biting, or gesturing in place.
-        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). If they approach/turn to someone by role ("the regular", "the bartender"), put THAT person's exact name here!
-        3. about: exact name ONLY if the player stays talking to "to" and asks them ABOUT a different third person ("what is that lady over there wearing?"); otherwise "none".
-        4. inquiry: "yes" ONLY if asking a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you have, or earlier dialogue; "no" for actions, introductions, drink orders, or ordinary chat.
-        5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
-           - "item": picking up, putting down, handing over, asking back, or pulling out/using an object (NOT idioms like "take a sip/seat/walk" or refusing).
-           - "cast_event": player narrates a NEW person arriving or an existing NPC leaving/returning without the player.
-           - "name": asking someone's name OR introducing yourself ("introduce myself", "my name is...").
-           - "time_weather": player explicitly skips hours/days or changes the weather.
+
+        ACTION: \(actionLine)
+        SAID: \(saidLine)
+
+        RULES:
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".
+        - "about": exact name ONLY if the player stays talking to "to" and asks them ABOUT a different third person (e.g. "what is that lady over there wearing?"); otherwise "none".
 
         Output ONLY one JSON object:
-        {"move":"stay, in_room, or leave_room","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
+        {"to":"exact name, both, or nobody","about":"exact name or none"}
         The form:
         """
         return prompt
     }
 
-    static func parseDecision(_ raw: String, in a: Adventure) -> Decision? {
+    static func parseWho(_ raw: String, in a: Adventure) -> (to: String, alsoTo: String, about: String) {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
         let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
-        guard !obj.isEmpty else { return nil }
         let m = JSONExtract.plainKeys(obj)
         let trim = CharacterSet(charactersIn: " .,\n\"'")
 
@@ -217,67 +273,92 @@ enum TurnRouter {
             return ""
         }
 
-        var d = Decision()
-
-        // 1. Move enum (flexible parsing for MLX).
-        let moveRaw = str("move", "movement", "going").lowercased()
-        if moveRaw.contains("leave") || moveRaw.contains("exit") || moveRaw == "new_room" || moveRaw == "outside" {
-            d.move = .leaveRoom
-        } else if moveRaw.contains("in_room") || moveRaw.contains("in room") || moveRaw.contains("walk")
-                    || moveRaw.contains("approach") || moveRaw.contains("sit") || moveRaw.contains("stand") {
-            d.move = .inRoom
-        } else {
-            d.move = .stay
-        }
-
-        // 2. Target ("to" / "both" / "everyone") validated against actual cast.
+        var to = ""
+        var alsoTo = ""
         let toRaw = str("to", "target", "speaking_to")
         let toLow = toRaw.lowercased()
         if ["both", "everyone", "everybody", "all"].contains(toLow) {
             let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
             let others = a.whereabouts.filter { $0.here != false && !engaged.contains($0.name) }.map(\.name)
             let ordered = engaged + others
-            if let first = ordered.first { d.to = first }
-            if ordered.count >= 2 { d.alsoTo = ordered[1] }
+            if let first = ordered.first { to = first }
+            if ordered.count >= 2 { alsoTo = ordered[1] }
         } else if let resolved = resolvePerson(toRaw, in: a, includeElsewhere: false) {
-            d.to = resolved
+            to = resolved
         } else if !["nobody", "none", "no one"].contains(toLow) {
             let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
-            if engaged.count == 1 { d.to = engaged[0].name }
+            if engaged.count == 1 { to = engaged[0].name }
         }
 
-        // 3. About (different third person).
+        var about = ""
         let aboutRaw = str("about", "asking_about")
         if let resolvedAbout = resolvePerson(aboutRaw, in: a, includeElsewhere: true),
-           resolvedAbout.caseInsensitiveCompare(d.to) != .orderedSame {
-            d.about = resolvedAbout
+           resolvedAbout.caseInsensitiveCompare(to) != .orderedSame {
+            about = resolvedAbout
         }
 
-        // 4. Inquiry flag.
-        let inqRaw = str("inquiry", "asks", "question").lowercased()
-        d.inquiry = inqRaw == "yes" || inqRaw == "true" || (m["inquiry"] as? Bool == true)
+        return (to, alsoTo, about)
+    }
 
-        // 5. Extra specialist tags (array or comma-separated string).
+    // MARK: - Individual Question 3: Dedicated Inquiry & Specialist Flags (~16 output tokens)
+
+    static func flagsPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
+        let split = splitTurn(input: input, parts: parts)
+        let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
+        let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
+
+        var prompt = "Tag ONLY whether this turn needs a fact lookup (\"inquiry\") or a special handler (\"extra\").\n\n"
+        if !a.carrying.isEmpty {
+            prompt += "HOLDING: " + a.carrying.prefix(5).joined(separator: ", ") + "\n"
+        }
+        prompt += """
+        ACTION: \(actionLine)
+        SAID: \(saidLine)
+
+        1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, or earlier dialogue; "no" for actions, greetings, introductions, name exchanges, drink orders, or ordinary chat.
+        2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
+           - "item": picking up, putting down, handing over, asking back, or pulling out/using an object (NOT idioms like "take a sip/seat/walk" or refusing).
+           - "cast_event": player narrates a NEW person arriving or an existing NPC leaving/returning without the player.
+           - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
+           - "time_weather": player explicitly skips hours/days or changes the weather.
+
+        Output ONLY one JSON object:
+        {"inquiry":"yes or no","extra":[]}
+        The form:
+        """
+        return prompt
+    }
+
+    static func parseFlags(_ raw: String) -> (inquiry: Bool, extras: Set<Decision.Extra>) {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        guard !obj.isEmpty else { return (false, []) }
+        let m = JSONExtract.plainKeys(obj)
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+
+        let inqRaw = ((m["inquiry"] as? String) ?? (m["asks"] as? String) ?? "").trimmingCharacters(in: trim).lowercased()
+        let inquiry = inqRaw == "yes" || inqRaw == "true" || (m["inquiry"] as? Bool == true)
+
         var rawTags: [String] = []
         if let arr = m["extra"] as? [Any] ?? m["extras"] as? [Any] {
             rawTags = arr.compactMap { $0 as? String }
-        } else {
-            let s = str("extra", "extras")
-            if !s.isEmpty { rawTags = s.components(separatedBy: CharacterSet(charactersIn: ",;| ")) }
+        } else if let s = (m["extra"] as? String) ?? (m["extras"] as? String), !s.isEmpty {
+            rawTags = s.components(separatedBy: CharacterSet(charactersIn: ",;| "))
         }
+        var extras = Set<Decision.Extra>()
         for t in rawTags {
             let low = t.trimmingCharacters(in: trim).lowercased()
             switch low {
-            case "item", "items", "object", "take", "hand_over", "put_down": d.extras.insert(.item)
-            case "cast_event", "cast", "arrival", "departure", "return": d.extras.insert(.castEvent)
-            case "name", "names", "intro", "introduce", "self_intro": d.extras.insert(.name)
-            case "time_weather", "time", "weather", "skip": d.extras.insert(.timeWeather)
+            case "item", "items", "object", "take", "hand_over", "put_down": extras.insert(.item)
+            case "cast_event", "cast", "arrival", "departure", "return": extras.insert(.castEvent)
+            case "name", "names", "intro", "introduce", "self_intro": extras.insert(.name)
+            case "time_weather", "time", "weather", "skip": extras.insert(.timeWeather)
             default: break
             }
         }
-
-        return d
+        return (inquiry, extras)
     }
+
 
     // MARK: - Specialist 1: AI Item Action Resolver (only when extras contains .item)
 

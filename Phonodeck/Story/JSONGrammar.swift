@@ -799,27 +799,39 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    /// Lean 5-field move-first AI Turn Router grammar (`move`, `to`, `about`, `inquiry`, `extra`).
-    static func turnRouter(people: [String], allPeople: [String]) -> String {
+    /// Focused individual Question 1: physical movement / posture / room-exit check.
+    static let moveCheck: String = [
+        "root ::= \"{\" ws " + key("move") + " mv ws \"}\"",
+        choice("mv", ["stay", "in_room", "leave_room"]),
+        common,
+    ].joined(separator: "\n")
+
+    /// Focused individual Question 2: who the player is addressing (`to`) and asking about (`about`).
+    static func whoCheck(people: [String], allPeople: [String]) -> String {
         let toOpts = safe(["nobody", "both"] + people, max: 50)
         let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("move") + " mv",
                 key("to") + " pn",
                 key("about") + " anone",
-                key("inquiry") + " yn",
-                key("extra") + " ex",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
-            choice("mv", ["stay", "in_room", "leave_room"]),
             choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
             choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
-            choice("yn", ["yes", "no"]),
-            #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
-            choice("tag", ["item", "cast_event", "name", "time_weather"]),
             common,
         ].joined(separator: "\n")
     }
+
+    /// Focused individual Question 3: inquiry flag and special handler tags.
+    static let flagsCheck: String = [
+        "root ::= \"{\" ws " + [
+            key("inquiry") + " yn",
+            key("extra") + " ex",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
+        choice("tag", ["item", "cast_event", "name", "time_weather"]),
+        common,
+    ].joined(separator: "\n")
 
     /// AI Item Action resolver grammar (`action`, `item`, `recipient`).
     static func itemAction(people: [String]) -> String {

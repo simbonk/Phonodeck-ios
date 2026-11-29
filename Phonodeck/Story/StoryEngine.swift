@@ -1617,7 +1617,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-11-28-ai-router"
+    static let build = "build 2026-11-28-individual-questions"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1976,25 +1976,77 @@ final class StoryEngine {
         return low.range(of: cue, options: .regularExpression) != nil
     }
 
-    /// Lean 5-field AI Turn Router: one compact, move-first JSON pass (~28 output tokens).
-    private func routeTurn(_ a: Adventure, input: String, lastReply: String) async -> TurnRouter.Decision? {
-        let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
-        let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
-        let prompt = TurnRouter.routePrompt(in: a, input: input, lastReply: lastReply)
-        let q0 = Date()
-        let raw = (try? await llm.complete(
+    /// Three crisp, isolated single-purpose AI questions per turn (~1.2–1.5s each on-device):
+    /// 1. `Did you move?` (`in_room` / `leave_room` / `stay`)
+    /// 2. `Who are you talking to?` (`to` + `about`, skipped in 0 ms when 0 or 1 solo NPC)
+    /// 3. `Anything special in this turn?` (`inquiry` + `extra` specialist tags)
+    private func routeTurn(_ a: Adventure, input: String, parts: (did: String, said: String)?) async -> TurnRouter.Decision? {
+        var decision = TurnRouter.Decision()
+
+        // Q1: Movement / posture / room-exit check (completely isolated from dialogue/targeting).
+        let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts)
+        let m0 = Date()
+        let moveRaw = (try? await llm.complete(
             system: nil,
-            prompt: prompt,
+            prompt: movePrompt,
             options: .init(
-                maxTokens: 70,
-                temperature: 0.1,
+                maxTokens: 20,
+                temperature: 0.05,
                 repetitionPenalty: 1.0,
-                grammar: JSONGrammar.turnRouter(people: herePeople, allPeople: allPeople)
+                grammar: JSONGrammar.moveCheck
             )
         )) ?? ""
-        noteQ("turn", "Route turn", raw, since: q0)
+        noteQ("turn", "Did you move?", moveRaw, since: m0)
         guard !Task.isCancelled else { return nil }
-        return TurnRouter.parseDecision(raw, in: a)
+        decision.move = TurnRouter.parseMove(moveRaw)
+
+        // Q2: Target / about check (skip in 0 ms when nobody is here, or only 1 solo NPC exists).
+        let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let elsewherePeople = a.whereabouts.filter { $0.here == false }.map(\.name)
+        let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
+        if herePeople.count == 1 && elsewherePeople.isEmpty {
+            decision.to = herePeople[0]
+        } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
+            let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts)
+            let w0 = Date()
+            let whoRaw = (try? await llm.complete(
+                system: nil,
+                prompt: whoPrompt,
+                options: .init(
+                    maxTokens: 35,
+                    temperature: 0.05,
+                    repetitionPenalty: 1.0,
+                    grammar: JSONGrammar.whoCheck(people: herePeople, allPeople: allPeople)
+                )
+            )) ?? ""
+            noteQ("turn", "Who are you talking to?", whoRaw, since: w0)
+            guard !Task.isCancelled else { return nil }
+            let who = TurnRouter.parseWho(whoRaw, in: a)
+            decision.to = who.to
+            decision.alsoTo = who.alsoTo
+            decision.about = who.about
+        }
+
+        // Q3: Inquiry & specialist flags check (isolated from movement and targeting).
+        let flagsPrompt = TurnRouter.flagsPrompt(in: a, input: input, parts: parts)
+        let f0 = Date()
+        let flagsRaw = (try? await llm.complete(
+            system: nil,
+            prompt: flagsPrompt,
+            options: .init(
+                maxTokens: 35,
+                temperature: 0.05,
+                repetitionPenalty: 1.0,
+                grammar: JSONGrammar.flagsCheck
+            )
+        )) ?? ""
+        noteQ("turn", "Anything special in this turn?", flagsRaw, since: f0)
+        guard !Task.isCancelled else { return nil }
+        let flags = TurnRouter.parseFlags(flagsRaw)
+        decision.inquiry = flags.inquiry
+        decision.extras = flags.extras
+
+        return decision
     }
 
     /// Gated AI Item Action Resolver: runs ONLY when `TurnRouter` tags `"item"` (0 ms otherwise).
@@ -2535,15 +2587,15 @@ final class StoryEngine {
         if hidden { traceBlock("OPENING", "(no player words: the app asks for the opening scene)") } else { traceBlock("YOU SAID", input) }
         if !hidden { step("You said → " + clip(input.replacingOccurrences(of: "\n", with: " "), 140)) }
 
-        // 1. Lean 5-field AI Turn Router (`move`, `to`, `about`, `inquiry`, `extra`).
-        //    Specialists run ONLY when tagged in `extra` (0 ms on ordinary turns).
+        // 1. Focused individual AI questions (`Did you move?`, `Who are you talking to?`,
+        //    `Anything special in this turn?`). Specialists run ONLY when tagged (0 ms otherwise).
         var read: PlayerRead? = nil
         var extra: [String] = []
         let context = readContext(a, input: input)
         if !hidden, !playerNarrates {
             stage = "Reading your turn"
             lapFrom = Date()
-            var decision = await routeTurn(a, input: input, lastReply: lastGMBefore)
+            var decision = await routeTurn(a, input: input, parts: partsThisTurn)
             guard !Task.isCancelled else { adventure = snapshot; return }
             lap("route")
 
@@ -3804,7 +3856,7 @@ final class StoryEngine {
                 + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
                 + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
                 + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
-                + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), one short line starting 'You'; otherwise empty\","
+                + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or questions); otherwise empty\","
                 + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
                 + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
                 + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
@@ -3855,6 +3907,7 @@ final class StoryEngine {
                 }
                 let betweenSaid = JSONExtract.text(m["between"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
                 if betweenSaid.count > 6, !Self.echoesPrompt(betweenSaid),
+                   !betweenSaid.contains("?"), !betweenSaid.contains("\""), !betweenSaid.contains("“"),
                    !["nothing", "none", "n/a", "empty"].contains(betweenSaid.lowercased()),
                    Continuity.grounded(betweenSaid, in: Continuity.wordSet(playerSaid + " " + reply + " you your " + focus), share: 0.45) {
                     commit { now in
@@ -4384,7 +4437,9 @@ final class StoryEngine {
             let betweenSaid: String = ((wm?["between"] as? String) ?? "").trimmingCharacters(in: trim)
             var together: String = ""
             let togetherWords: Set<String> = Continuity.wordSet(playerSaid + " " + reply + " you your " + c.name + " " + c.role)
-            if !playerSaid.isEmpty, betweenSaid.count > 5, !Self.echoesPrompt(betweenSaid), Continuity.grounded(betweenSaid, in: togetherWords, share: 0.6) {
+            if !playerSaid.isEmpty, betweenSaid.count > 5, !Self.echoesPrompt(betweenSaid),
+               !betweenSaid.contains("?"), !betweenSaid.contains("\""), !betweenSaid.contains("“"),
+               Continuity.grounded(betweenSaid, in: togetherWords, share: 0.6) {
                 together = betweenSaid
             }
             let wantsLine: String = c.name + " wants? → " + (wantOK ? wants : "not shown") + (learned.isEmpty ? "" : "; learned: " + learned)
@@ -4953,11 +5008,13 @@ final class StoryEngine {
         }
         prompt += "WITH YOU RIGHT NOW: " + withLine + "\n"
         if !lastReply.isEmpty { prompt += "JUST BEFORE THIS: " + clip(lastReply, 240) + "\n" }
-        prompt += "THE PLAYER JUST SAID: " + clip(input, 300) + "\n"
+        let split = TurnRouter.splitTurn(input: input, parts: partsThisTurn)
+        prompt += "PLAYER ACTION: " + (split.did.isEmpty ? "(none)" : clip(split.did, 220)) + "\n"
+        prompt += "PLAYER SAID: " + (split.said.isEmpty ? "(nothing)" : "\"" + clip(split.said, 220) + "\"") + "\n"
         if let sp = read?.spot, !sp.isEmpty { prompt += "HINT FROM PLAYER'S WORDS: " + clip(sp, 80) + "\n" }
         prompt += "PLACES (pick an exact string from this list): " + places.joined(separator: "; ") + "\n"
         prompt += "FACES (pick an exact string from this list): " + faces.joined(separator: "; ") + "\n\n"
-        prompt += "QUESTION: From THE PLAYER JUST SAID, decide where the player moves or sits right now:\n"
+        prompt += "QUESTION: From PLAYER ACTION and PLAYER SAID, decide where the player moves or sits right now:\n"
         prompt += "- If the player walks, goes, steps, heads, or carries something over to a person (by name OR role like 'the bartender', 'the regular', 'the schoolteacher'), table, corner, window, counter, or seat, set moves=\"yes\" and pick the matching spot from PLACES (use 'beside <Exact Name>' for a person). When sitting down for two (e.g. a cozy corner or window seat), prefer an empty table with free seats.\n"
         prompt += "- posture: \"sitting\" if they sit down / take a seat / settle into a booth or table; \"standing\" if they stand up, get up, OR walk/go over to someone or somewhere without saying they sit down (even if they were sitting before); \"stays\" if their sitting/standing state does not change.\n"
         prompt += "- companion_comes: \"yes\" if the player says \"we\", \"us\", \"let's\", or takes their companion in WITH YOU RIGHT NOW along to sit or walk together; otherwise \"no\" (e.g. walking alone over to someone else).\n"
