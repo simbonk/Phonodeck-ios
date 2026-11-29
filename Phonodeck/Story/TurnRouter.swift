@@ -207,6 +207,21 @@ enum TurnRouter {
         return role.isEmpty ? name : "\(name) (\(Continuity.roleLabel(role)))"
     }
 
+    /// Connected rooms and door destinations outside the current room (e.g. "Engineering Deck; Sensor Bay").
+    private static func exitsLine(in a: Adventure) -> String {
+        var out: [String] = []
+        let cur = a.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, t.caseInsensitiveCompare(cur) != .orderedSame,
+                  !out.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return }
+            out.append(t)
+        }
+        for d in a.room?.doors ?? [] { add(d.leadsTo) }
+        for r in a.rooms { add(r.name) }
+        return out.joined(separator: "; ")
+    }
+
     // MARK: - Individual Question 1: Dedicated Movement Check (~8 output tokens)
 
     static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
@@ -216,28 +231,36 @@ enum TurnRouter {
             return a.spot.isEmpty ? "here" : a.spot
         }()
         let peopleHere = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
+        let exits = exitsLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
 
-        return """
-        Decide ONLY whether the player physically moves, changes posture, or leaves the room.
+        var prompt = """
+        Decide ONLY whether the player stays put, moves inside \(place), or leaves \(place) for another room/outside.
 
         PLACE: \(place)
         YOU NOW: \(youLine)
         PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: "; "))
+        """
+        if !exits.isEmpty {
+            prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): \(exits)"
+        }
+        prompt += """
+
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         Pick ONE value for "move":
-        - "in_room": standing up, sitting down, walking, going, crossing, stepping, moving beside someone, or approaching a person, seat, booth, table, bar, or window inside \(place).
-        - "leave_room": physically exiting \(place) to go outside or to another room/building (or saying "let's go outside / leave here").
-        - "stay": NO physical movement or posture change (only talking, looking, nodding, sipping, biting, eating, or gesturing in place).
+        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
+        - "in_room": standing up, sitting down, walking, or approaching a person, seat, console, table, or bar INSIDE \(place) without leaving \(place).
+        - "stay": NO physical movement or posture change (only talking, looking around, nodding, sipping, biting, or gesturing in place).
 
         Output ONLY one JSON object:
         {"move":"in_room, leave_room, or stay"}
         The form:
         """
+        return prompt
     }
 
     static func parseMove(_ raw: String) -> Decision.Move {
@@ -356,7 +379,7 @@ enum TurnRouter {
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
-        1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, or earlier dialogue; "no" for actions, greetings, introductions, name exchanges, drink orders, or ordinary chat.
+        1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, or earlier dialogue, OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, greetings, introductions, name exchanges, drink orders, or ordinary chat.
         2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
            - "item": picking up, putting down, handing over, asking back, or pulling out/using an object (NOT idioms like "take a sip/seat/walk" or refusing).
            - "cast_event": player narrates a NEW person arriving or an existing NPC leaving/returning without the player.
@@ -415,6 +438,7 @@ enum TurnRouter {
             return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
         }
         let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
+        let exits = exitsLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
@@ -428,6 +452,7 @@ enum TurnRouter {
         PEOPLE HERE:
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
         """
+        if !exits.isEmpty { prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): " + exits }
         if !elsewhereNames.isEmpty { prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ") }
         if !a.carrying.isEmpty { prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ") }
         if !lastReply.isEmpty { prompt += "\nBEFORE THIS: \(Fovea.clip(lastReply, 140))" }
@@ -435,12 +460,12 @@ enum TurnRouter {
         prompt += """
         FIELDS (decide in this exact order):
         1. move:
-           - "in_room": standing up, sitting down, walking/going/crossing/approaching someone or a seat/booth/table/bar/window inside \(place).
-           - "leave_room": physically exiting \(place) to go outside or to another building/room.
-           - "stay": no physical movement or posture change (only talking, nodding, sipping, biting, or gesturing in place).
+           - "leave_room": going to ANY room in EXITS / OTHER ROOMS, stepping through a door/lift, or physically exiting \(place) to go outside or to another building/room.
+           - "in_room": standing up, sitting down, walking/going/crossing/approaching someone or a seat/booth/table/bar/window INSIDE \(place).
+           - "stay": no physical movement or posture change (only talking, looking around, nodding, sipping, biting, or gesturing in place).
         2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both", or "nobody").
         3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
-        4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you have, or earlier dialogue; "no" for actions, greetings, name exchanges, orders, or ordinary chat.
+        4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you have, or earlier dialogue, OR searching/looking around for clues; "no" for walking, greetings, name exchanges, orders, or ordinary chat.
         5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"].
 
         Output ONLY one JSON object:

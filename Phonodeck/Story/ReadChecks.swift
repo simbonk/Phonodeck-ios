@@ -573,6 +573,9 @@ enum ReadChecks {
         if var orbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(orbit.rooms.count == 3, "The Quiet Orbit should have 3 prebuilt rooms, got \(orbit.rooms.count)")
             check(orbit.caseBoard?.clues.count == 4, "The Quiet Orbit should have 4 clues")
+            let mp = TurnRouter.movePrompt(in: orbit, input: "We head down to engineering together.", parts: nil)
+            check(mp.contains("EXITS / OTHER ROOMS") && mp.contains("Engineering Deck") && mp.contains("Sensor Bay"),
+                  "TurnRouter.movePrompt must list connected rooms under EXITS / OTHER ROOMS so going to Engineering Deck returns leave_room")
             // Anti-spoiler: locked radio_channel detail must NOT appear in Emil's briefing before tractor_flare is discovered.
             if let b0 = orbit.caseBoard {
                 let preLines = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
