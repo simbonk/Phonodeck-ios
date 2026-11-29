@@ -3232,6 +3232,7 @@ final class StoryEngine {
             // Guided Multi-Room Adventure CaseBoard: deterministic unlock gates (open, item, and
             // targeted ~0.8s confrontation check ONLY when the partner holds an eligible locked clue).
             // Locked clue details are NEVER passed to the storyteller (anti-spoiler invariant).
+            var executingFinaleThisTurn = false
             if var board = a.caseBoard {
                 var newlyUnlocked: [CaseClue] = []
                 newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
@@ -3241,7 +3242,7 @@ final class StoryEngine {
                 for hand in handedOverThisTurn {
                     newlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
                 }
-                if let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
+                if !board.resolved, let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
                     let q = CaseBoard.confrontationPrompt(clue: candidate, partner: partnerNow, input: input)
                     let q0 = Date()
                     let raw = (try? await llm.complete(
@@ -3258,9 +3259,29 @@ final class StoryEngine {
                 for c in newlyUnlocked {
                     step("Mission lead → " + c.title)
                 }
+                // Once all key leads are gathered, detect when the player gives the final order/action
+                // so the storyteller executes the complete triumphant finale instead of asking for one more confirmation.
+                let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if board.isReadyForFinale, !board.resolved, (!arrivedNow || spokeOnArrival) {
+                    let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore)
+                    let fq0 = Date()
+                    let fraw = (try? await llm.complete(
+                        system: nil,
+                        prompt: fq,
+                        options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
+                    )) ?? ""
+                    noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    if CaseBoard.parseFinaleCommand(fraw) {
+                        executingFinaleThisTurn = true
+                        board.resolved = true
+                        maxOut = max(maxOut, 620)
+                        step("Mission finale → executing resolution")
+                    }
+                }
                 a.caseBoard = board
                 adventure?.caseBoard = board
-                events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked)
+                events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, executingFinale: executingFinaleThisTurn)
             }
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
             // and not on an arrival turn (let the new room be narrated and populated first!).
@@ -3329,8 +3350,9 @@ final class StoryEngine {
             }
             // Keep conversation naturally two-way (~every other turn): if someone is with you and
             // the previous reply didn't ask you a spoken question, nudge them to show real curiosity.
+            // Skip during mission climax so the finale resolves completely instead of stopping to ask a question.
             let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
-            if someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
+            if !executingFinaleThisTurn, someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
                !Self.hasSpokenQuestion(lastReply) {
                 events.append("Keep the conversation two-way: after reacting, let them show genuine curiosity about you and ask one natural, specific question (never a list of options).")
             }
@@ -4018,7 +4040,7 @@ final class StoryEngine {
                 + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
                 + "\"npc_left\":\"exact name ONLY if a character plainly walked out of the room in this reply; otherwise empty\","
                 + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\"}\n"
-                + "moved is [] unless a thing plainly changed hands. facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
+                + "moved is [] unless a thing plainly changed hands to another person or was set down on a surface (clipping/pocketing one's own item at their hip or belt is NOT a transfer—leave moved []). facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
             rebuildStep = "What changed?"
             let t0 = Date()
             let raw = (try? await llm.complete(system: nil, prompt: base + q,
@@ -6811,16 +6833,16 @@ final class StoryEngine {
     /// character speaking it (e.g. `{"1":"Walter Pruitt","2":"Dolores Vega","3":"Walter Pruitt"}`).
     /// Skipped (0 LLM calls) if the reply has no spoken quotes or fewer than two characters are present.
     private func attributeQuoteSpeakers(reply: String, adventure a: Adventure, defaultSpeaker: String) async -> [String] {
-        let quotes = VoiceCast.extractQuotes(reply)
-        guard !quotes.isEmpty else { return [] }
+        let quotesWithCtx = VoiceCast.extractQuotesWithContext(reply)
+        guard !quotesWithCtx.isEmpty else { return [] }
         let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
         let present = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
         let people = present.isEmpty ? a.cast.filter { !$0.isPlayer } : present
         guard people.count >= 2 else {
             let only = people.first?.name ?? defaultSpeaker
-            return Array(repeating: only, count: quotes.count)
+            return Array(repeating: only, count: quotesWithCtx.count)
         }
-        let capped = Array(quotes.prefix(12))
+        let capped = Array(quotesWithCtx.prefix(12))
         // Put the active conversation partner first so pronoun-only replies ("she says softly")
         // never fall back to an unrelated character listed earlier.
         let orderedPeople: [LoreEntry] = {
@@ -6838,7 +6860,11 @@ final class StoryEngine {
         }
         let peopleDesc = orderedPeople.map(descFor).joined(separator: "; ")
         let activeDesc = orderedPeople.first(where: { $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }).map(descFor) ?? ""
-        let quoteLines = capped.enumerated().map { "\($0.offset + 1): \"\(clip($0.element, 120))\"" }.joined(separator: "\n")
+        let quoteLines = capped.enumerated().map { idx, item in
+            let pre = item.before.isEmpty ? "" : " [before: \"\(String(item.before.suffix(90)))\"]"
+            let post = item.after.isEmpty ? "" : " [after: \"\(clip(item.after, 60))\"]"
+            return "\(idx + 1)\(pre): \"\(clip(item.quote, 120))\"\(post)"
+        }.joined(separator: "\n")
         let exampleObj = "{" + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
         let q = """
         STORY MOMENT:
@@ -6849,7 +6875,7 @@ final class StoryEngine {
         QUOTES:
         \(quoteLines)
 
-        QUESTION: Who speaks each numbered quote in STORY MOMENT? Match pronouns (he/she/they) and roles carefully, and pick ONLY exact names from PEOPLE.
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues (especially pronoun switches like "She turns..." vs "Oren calls out") and match he/she/they pronouns to PEOPLE. Pick ONLY exact names from PEOPLE.
         Output ONLY one JSON object, one name per number:
         \(exampleObj)
         The form:
@@ -6868,7 +6894,7 @@ final class StoryEngine {
         noteQ("voice", "Who says each quote?", raw, since: q0)
         let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
         var resolved: [String] = []
-        for i in 0..<quotes.count {
+        for i in 0..<quotesWithCtx.count {
             let key = String(i + 1)
             let rawVal = JSONExtract.text(m[key])
             var matched = Looks.person(rawVal, in: choiceNames)

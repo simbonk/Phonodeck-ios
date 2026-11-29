@@ -203,7 +203,7 @@ struct CaseBoard: Codable, Hashable {
 
     /// Builds concise, strictly anti-spoiler guidance lines for the storyteller prompt.
     /// Locked clue details are NEVER included here—only discovered truth and subtle locked hints.
-    func briefingLines(in a: Adventure, partner: String, room: String, newlyUnlocked: [CaseClue]) -> [String] {
+    func briefingLines(in a: Adventure, partner: String, room: String, newlyUnlocked: [CaseClue], executingFinale: Bool = false) -> [String] {
         var out: [String] = []
         out.append("MISSION OBJECTIVE: \(objective)")
 
@@ -220,7 +220,7 @@ struct CaseBoard: Codable, Hashable {
         }
 
         // Subtle locked hints for the current partner ONLY when in their room (anti-spoiler: NEVER reveal c.detail!).
-        if !partner.isEmpty {
+        if !partner.isEmpty, !executingFinale, !resolved {
             let lockedForPartner = clues.filter {
                 !$0.discovered
                     && $0.sourceKind == .person
@@ -233,7 +233,14 @@ struct CaseBoard: Codable, Hashable {
             }
         }
 
-        if isReadyForFinale, !finalePrompt.isEmpty {
+        if executingFinale {
+            out.append("EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT stop halfway through a countdown or maneuver, and do NOT end with a suspense question. Show the characters executing the plan, the mission succeeding completely, and the warm relief and pride afterward!")
+            if !finalePrompt.isEmpty {
+                out.append("FINALE DETAILS: \(finalePrompt)")
+            }
+        } else if resolved {
+            out.append("MISSION COMPLETE: The objective has already been accomplished! Let the characters share warm relief, reflection, and quiet celebration—do NOT restart the countdown or ask for another 'Engage' or final command. The player can linger and talk as long as they like.")
+        } else if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
             out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(partner.isEmpty ? "the character" : Cards.first(partner)) confirm everything is ready and invite the player's final command or decision plainly.")
         } else {
@@ -256,7 +263,9 @@ struct CaseBoard: Codable, Hashable {
         } else {
             lines.append("Clues/reports gathered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) (\($0.detail))" }.joined(separator: "; "))
         }
-        if isReadyForFinale {
+        if resolved {
+            lines.append("Status: Mission complete! The objective has been accomplished.")
+        } else if isReadyForFinale {
             lines.append("Status: All key reports are gathered — ready for the player's final decision or command.")
         }
         let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
@@ -287,5 +296,31 @@ struct CaseBoard: Codable, Hashable {
         let m = JSONExtract.plainKeys(obj)
         let v = ((m["asked"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
         return v == "yes" || v == "true" || (m["asked"] as? Bool == true)
+    }
+
+    /// Tiny single-question AI prompt (~0.6s) run ONLY while `isReadyForFinale && !resolved` to detect
+    /// when the player gives the final go-ahead/order so the storyteller plays out the complete finale.
+    static func finaleCommandPrompt(objective: String, input: String, lastReply: String) -> String {
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = recent.isEmpty ? "" : "\nPREVIOUS MOMENT: \(Fovea.clip(String(recent.suffix(220)), 220))"
+        return """
+        MISSION: \(Fovea.clip(objective, 200))\(tail)
+        PLAYER NOW: \(Fovea.clip(input, 240))
+
+        All key reports are already gathered. Decide ONLY whether the player is now giving the go-ahead, confirming, ordering, or taking the final action to carry out and finish the mission (e.g. saying "engage", "green light", "do it", "ready", "save them", giving final rescue orders, or administering the cure)—versus still asking questions, chatting, or only walking somewhere without giving the order yet.
+
+        Output ONLY one JSON object:
+        {"execute":"yes or no"}
+        The form:
+        """
+    }
+
+    @MainActor
+    static func parseFinaleCommand(_ raw: String) -> Bool {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let v = ((m["execute"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        return v == "yes" || v == "true" || (m["execute"] as? Bool == true)
     }
 }

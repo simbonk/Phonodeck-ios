@@ -639,7 +639,25 @@ enum ReadChecks {
                       "Once ready for finale, briefingLines must drop HELPFUL SIGNPOST and inject anti-loop PACING")
                 check(CaseBoard.parseConfrontation(#"{"asked":"yes"}"#) && !CaseBoard.parseConfrontation(#"{"asked":"no"}"#),
                       "CaseBoard.parseConfrontation failed")
+                check(CaseBoard.parseFinaleCommand(#"{"execute":"yes"}"#) && !CaseBoard.parseFinaleCommand(#"{"execute":"no"}"#),
+                      "CaseBoard.parseFinaleCommand failed")
+                let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
+                check(execLines.contains("EXECUTE THE FINALE NOW") && !execLines.contains("PACING:"),
+                      "Executing finale briefing must instruct complete resolution without asking for another confirmation")
+                b.resolved = true
+                let doneLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
+                check(doneLines.contains("MISSION COMPLETE") && !doneLines.contains("READY FOR DECISION / FINALE"),
+                      "Resolved CaseBoard briefing must switch to MISSION COMPLETE epilogue")
             }
+            let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
+            check(stayPrompt.contains(#"{"move":"stay, in_room, or leave_room"}"#),
+                  "TurnRouter.movePrompt must put 'stay' first to prevent pure-speech in_room bias")
+        }
+        do {
+            let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""
+            let ctx = VoiceCast.extractQuotesWithContext(sample)
+            check(ctx.count == 3 && ctx[2].before.contains("She turns slightly toward you"),
+                  "VoiceCast.extractQuotesWithContext must capture preceding pronoun switch before quote 3: \(ctx)")
         }
 
         if var cure = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {

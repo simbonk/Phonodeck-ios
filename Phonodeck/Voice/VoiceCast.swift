@@ -391,6 +391,23 @@ struct VoiceCast {
         splitSpans(text).filter(\.isDialogue).map(\.text)
     }
 
+    /// Returns each spoken quote paired with the immediately preceding and following narration
+    /// snippets so the batched LLM speaker pass sees mid-paragraph pronoun switches ("She turns...").
+    static func extractQuotesWithContext(_ text: String) -> [(quote: String, before: String, after: String)] {
+        let spans = splitSpans(text)
+        var out: [(quote: String, before: String, after: String)] = []
+        for idx in spans.indices where spans[idx].isDialogue {
+            let before: String = (idx > 0 && !spans[idx - 1].isDialogue)
+                ? spans[idx - 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            let after: String = (idx + 1 < spans.count && !spans[idx + 1].isDialogue)
+                ? spans[idx + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            out.append((spans[idx].text, before, after))
+        }
+        return out
+    }
+
     /// Segments a complete reply using explicit per-quote speaker names returned by a batched LLM pass.
     /// Falls back cleanly to local speaker matching / `defaultSpeakerName` only if a slot is empty.
     func segmentAttributed(_ text: String, quoteSpeakers: [String]) -> [Segment] {

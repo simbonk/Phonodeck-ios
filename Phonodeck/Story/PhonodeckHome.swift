@@ -162,14 +162,17 @@ struct PhonodeckHome: View {
                     chainLines(a)
                     HStack(alignment: .center, spacing: 6) {
                         if let board = a.caseBoard {
-                            let ready = board.isReadyForFinale && !a.ended
-                            Label(ready ? "Guided · Ready" : "Guided · \(board.discoveredCount)/\(board.clues.count)",
-                                  systemImage: ready ? "checkmark.seal.fill" : "map.fill")
+                            let done = board.resolved
+                            let ready = board.isReadyForFinale && !a.ended && !done
+                            let labelText = done ? "Guided · Complete" : (ready ? "Guided · Ready" : "Guided · \(board.discoveredCount)/\(board.clues.count)")
+                            let iconName = done ? "trophy.fill" : (ready ? "checkmark.seal.fill" : "map.fill")
+                            let tint: Color = (done || ready) ? .green : Theme.accent
+                            Label(labelText, systemImage: iconName)
                                 .font(.caption2.bold())
                                 .lineLimit(1)
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background((ready ? Color.green : Theme.accent).opacity(0.15), in: Capsule())
-                                .foregroundStyle(ready ? .green : Theme.accent)
+                                .background(tint.opacity(0.15), in: Capsule())
+                                .foregroundStyle(tint)
                                 .fixedSize()
                         } else {
                             Label(a.setup.simulator ? "Open Experience" : "Story",

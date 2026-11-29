@@ -252,12 +252,12 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         Pick ONE value for "move":
-        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
+        - "stay": NO physical movement or posture change (pure talking/orders like "Engage", "Ready", looking around, nodding, sipping, or gesturing in place). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, answer "stay".
         - "in_room": standing up, sitting down, walking, or approaching a person, seat, console, table, or bar INSIDE \(place) without leaving \(place).
-        - "stay": NO physical movement or posture change (only talking, looking around, nodding, sipping, biting, or gesturing in place).
+        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
 
         Output ONLY one JSON object:
-        {"move":"in_room, leave_room, or stay"}
+        {"move":"stay, in_room, or leave_room"}
         The form:
         """
         return prompt

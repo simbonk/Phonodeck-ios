@@ -925,6 +925,13 @@ enum JSONGrammar {
         choice("yn", ["yes", "no"]),
         common,
     ].joined(separator: "\n")
+
+    /// Tiny yes/no grammar for CaseBoard finale execution check (only run once `isReadyForFinale && !resolved`).
+    static let finaleCheck: String = [
+        "root ::= \"{\" ws " + key("execute") + " yn ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        common,
+    ].joined(separator: "\n")
 }
 
 

@@ -123,7 +123,15 @@ struct WorldView: View {
             Text(board.objective)
                 .font(.footnote)
                 .foregroundStyle(Theme.fg)
-            if board.isReadyForFinale {
+            if board.resolved {
+                Label("Mission complete! Linger and talk as long as you like.", systemImage: "trophy.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            } else if board.isReadyForFinale {
                 Label("All key leads gathered — ready for your final decision or command whenever you're ready.", systemImage: "checkmark.seal.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.green)
