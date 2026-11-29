@@ -518,6 +518,12 @@ enum Inquiry {
             summaryParts.append("past: " + (query.isEmpty ? "earlier" : query))
         }
 
+        if let board = a.caseBoard,
+           categories.contains(.playerInfo) || categories.contains(.room) || categories.contains(.pastDialogue) {
+            res.sections.append("Mission & clues status (ground truth):\n  - " + board.statusSummary(in: a))
+            summaryParts.append("mission (\(board.discoveredCount)/\(board.clues.count))")
+        }
+
         res.logSummary = summaryParts.isEmpty ? categories.map(\.rawValue).joined(separator: ", ") : summaryParts.joined(separator: " · ")
         return res
     }

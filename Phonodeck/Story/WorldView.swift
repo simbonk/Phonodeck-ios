@@ -94,6 +94,9 @@ struct WorldView: View {
 
     @ViewBuilder
     private func world(_ a: Adventure) -> some View {
+        if let board = a.caseBoard {
+            caseBoardPanel(board, in: a)
+        }
         RoomMapView()
         if !a.frames.isEmpty { turnGuide(a) }
         Button {
@@ -103,6 +106,44 @@ struct WorldView: View {
         }
         .buttonStyle(.bordered)
         .padding(.top, 4)
+    }
+
+    /// Spoiler-free mission tracker for multi-room guided adventures.
+    private func caseBoardPanel(_ board: CaseBoard, in a: Adventure) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Mission Notes", systemImage: "checklist")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.accent)
+                Spacer()
+                Text("\(board.discoveredCount) / \(board.clues.count) leads")
+                    .font(.caption.bold())
+                    .foregroundStyle(board.isReadyForFinale ? .green : Theme.dim)
+            }
+            Text(board.objective)
+                .font(.footnote)
+                .foregroundStyle(Theme.fg)
+            if !board.discoveredClues.isEmpty {
+                Divider()
+                ForEach(board.discoveredClues) { clue in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("✓ " + clue.title).font(.caption.bold()).foregroundStyle(Theme.fg)
+                        Text(clue.detail).font(.caption).foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+            let others = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
+            if !others.isEmpty {
+                Divider()
+                Text("Connected rooms: " + others.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
     }
 
     private func title(_ k: LoreEntry.Kind) -> String {

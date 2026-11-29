@@ -1,0 +1,234 @@
+import Foundation
+
+/// Deterministic truth graph for Guided Multi-Room Adventures.
+///
+/// Swift holds the clues, unlock gates, and mission objective; the on-device 4B storyteller
+/// NEVER sees locked clue details (anti-spoiler invariant), only subtle behavioral hints until
+/// the player discovers the clue via conversation, trust, inspection, or item handoff.
+struct CaseClue: Codable, Hashable, Identifiable {
+    enum SourceKind: String, Codable, Hashable {
+        case person
+        case object
+        case item
+    }
+
+    enum GateKind: String, Codable, Hashable {
+        /// Discoverable immediately when talking to the person or inspecting the object.
+        case open
+        /// Unlocks when the named person warms up (`warms_up == yes`) in conversation.
+        case trust
+        /// Unlocks when confronting/asking the person after discovering `gateTarget` (clue ID).
+        case requiresClue
+        /// Unlocks when the player takes, shows, or hands over an item matching `gateTarget`.
+        case requiresItem
+    }
+
+    var id: String
+    /// Short Case Notes headline shown to the player once discovered.
+    var title: String
+    /// Exact ground truth revealed to the storyteller ONLY once unlocked/discovered.
+    var detail: String
+    /// Subtle behavioral cue shown to the storyteller while still locked (never spoils `detail`).
+    var hint: String
+    var sourceKind: SourceKind
+    /// Exact person name, object name, or item name.
+    var sourceName: String
+    /// Room name where this clue lives.
+    var room: String
+    var gateKind: GateKind
+    /// Person name (for `.trust`), prerequisite clue ID (for `.requiresClue`), or item name (for `.requiresItem`).
+    var gateTarget: String = ""
+    var discovered: Bool = false
+}
+
+struct CaseBoard: Codable, Hashable {
+    var objective: String
+    var clues: [CaseClue]
+    /// Number of discovered clues before the climax / decision prompt activates.
+    var readyThreshold: Int
+    /// Storyteller guidance injected once `discoveredCount >= readyThreshold`.
+    var finalePrompt: String
+    /// Suggested room/person signposting shown so characters naturally guide voice players.
+    var signpost: String = ""
+    var resolved: Bool = false
+
+    var discoveredClues: [CaseClue] { clues.filter(\.discovered) }
+    var discoveredCount: Int { clues.filter(\.discovered).count }
+    var isReadyForFinale: Bool { discoveredCount >= readyThreshold }
+
+    func clue(id: String) -> CaseClue? {
+        clues.first { $0.id == id }
+    }
+
+    /// Clues held by `partner` that are locked behind `.requiresClue` whose prerequisite is ALREADY discovered.
+    func eligibleConfrontations(talkingTo partner: String) -> [CaseClue] {
+        guard !partner.isEmpty else { return [] }
+        return clues.filter { c in
+            !c.discovered
+                && c.sourceKind == .person
+                && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+                && c.gateKind == .requiresClue
+                && (clue(id: c.gateTarget)?.discovered == true)
+        }
+    }
+
+    /// Unlocks `.open` clues when talking directly to their holder or inspecting their object.
+    @discardableResult
+    mutating func unlockOpen(room: String, talkingTo partner: String, inspectedObjects: [String]) -> [CaseClue] {
+        var unlocked: [CaseClue] = []
+        for i in clues.indices where !clues[i].discovered && clues[i].gateKind == .open {
+            let c = clues[i]
+            let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
+            guard inRoom else { continue }
+            switch c.sourceKind {
+            case .person:
+                if !partner.isEmpty, c.sourceName.caseInsensitiveCompare(partner) == .orderedSame {
+                    clues[i].discovered = true
+                    unlocked.append(clues[i])
+                }
+            case .object:
+                let objMatch = inspectedObjects.contains {
+                    $0.localizedCaseInsensitiveContains(c.sourceName) || c.sourceName.localizedCaseInsensitiveContains($0)
+                }
+                if objMatch {
+                    clues[i].discovered = true
+                    unlocked.append(clues[i])
+                }
+            case .item:
+                break
+            }
+        }
+        return unlocked
+    }
+
+    /// Unlocks clues gated by `.trust` when `person` warms up in `rebuild`.
+    @discardableResult
+    mutating func unlockByTrust(person: String) -> [CaseClue] {
+        guard !person.isEmpty else { return [] }
+        var unlocked: [CaseClue] = []
+        for i in clues.indices where !clues[i].discovered && clues[i].gateKind == .trust {
+            let target = clues[i].gateTarget.isEmpty ? clues[i].sourceName : clues[i].gateTarget
+            if target.caseInsensitiveCompare(person) == .orderedSame {
+                clues[i].discovered = true
+                unlocked.append(clues[i])
+            }
+        }
+        return unlocked
+    }
+
+    /// Unlocks clues gated by `.requiresItem` (or `.item` source) when the player takes or hands over `item`.
+    @discardableResult
+    mutating func unlockByItem(_ item: String, recipient: String = "") -> [CaseClue] {
+        let low = item.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !low.isEmpty else { return [] }
+        var unlocked: [CaseClue] = []
+        for i in clues.indices where !clues[i].discovered {
+            let c = clues[i]
+            if c.sourceKind == .item {
+                let target = c.sourceName.lowercased()
+                if low.contains(target) || target.contains(low) {
+                    clues[i].discovered = true
+                    unlocked.append(clues[i])
+                    continue
+                }
+            }
+            if c.gateKind == .requiresItem {
+                let target = c.gateTarget.lowercased()
+                let itemMatch = !target.isEmpty && (low.contains(target) || target.contains(low))
+                let recMatch = recipient.isEmpty || c.sourceKind != .person || c.sourceName.caseInsensitiveCompare(recipient) == .orderedSame
+                if itemMatch && recMatch {
+                    clues[i].discovered = true
+                    unlocked.append(clues[i])
+                }
+            }
+        }
+        return unlocked
+    }
+
+    /// Explicitly marks a clue discovered by ID (e.g. after a confrontation yes/no pass succeeds).
+    @discardableResult
+    mutating func discover(id: String) -> CaseClue? {
+        guard let i = clues.firstIndex(where: { $0.id == id && !$0.discovered }) else { return nil }
+        clues[i].discovered = true
+        return clues[i]
+    }
+
+    /// Builds concise, strictly anti-spoiler guidance lines for the storyteller prompt.
+    /// Locked clue details are NEVER included here—only discovered truth and subtle locked hints.
+    func briefingLines(in a: Adventure, partner: String, room: String, newlyUnlocked: [CaseClue]) -> [String] {
+        var out: [String] = []
+        out.append("MISSION OBJECTIVE: \(objective)")
+
+        if !newlyUnlocked.isEmpty {
+            for c in newlyUnlocked {
+                out.append("REVEAL THIS NOW (\(c.title)): \(c.detail) — weave this truth naturally and plainly into this reply so the player hears it clearly.")
+            }
+        }
+
+        let already = discoveredClues.filter { d in !newlyUnlocked.contains(where: { $0.id == d.id }) }
+        if !already.isEmpty {
+            let lines = already.map { "• \($0.title): \($0.detail)" }.joined(separator: " ")
+            out.append("ALREADY DISCOVERED BY THE PLAYER: \(lines)")
+        }
+
+        // Subtle locked hints for the current partner (anti-spoiler: NEVER reveal c.detail!).
+        if !partner.isEmpty {
+            let lockedForPartner = clues.filter {
+                !$0.discovered && $0.sourceKind == .person && $0.sourceName.caseInsensitiveCompare(partner) == .orderedSame && !$0.hint.isEmpty
+            }
+            for c in lockedForPartner {
+                out.append("BEHAVIOURAL CUE FOR \(partner.uppercased()) (do NOT spoil their hidden secret yet): \(c.hint)")
+            }
+        }
+
+        // Natural signposting toward connected rooms that still have clues or crew to check in with.
+        let unvisitedOrPendingRooms: [String] = Array(Set(clues.filter { !$0.discovered }.map(\.room)))
+            .filter { !$0.isEmpty && $0.caseInsensitiveCompare(room) != .orderedSame }
+            .sorted()
+        if !unvisitedOrPendingRooms.isEmpty {
+            out.append("HELPFUL SIGNPOST (mention naturally if the player asks where to go or pauses): \(unvisitedOrPendingRooms.joined(separator: ", ")) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
+        }
+
+        if isReadyForFinale, !finalePrompt.isEmpty {
+            out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
+        }
+        return out
+    }
+
+    /// Voice-friendly spoiler-free status summary for `Inquiry` (when the player asks what they know / where to go).
+    func statusSummary(in a: Adventure) -> String {
+        var lines: [String] = ["Mission: \(objective)"]
+        if discoveredClues.isEmpty {
+            lines.append("Clues/reports gathered so far: none yet.")
+        } else {
+            lines.append("Clues/reports gathered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) (\($0.detail))" }.joined(separator: "; "))
+        }
+        let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
+        if !connected.isEmpty {
+            lines.append("Other rooms you can go to: \(connected.joined(separator: ", ")).")
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// Tiny single-question AI prompt (~0.8s) run ONLY when talking to an NPC who has an eligible locked clue.
+    static func confrontationPrompt(clue: CaseClue, partner: String, input: String) -> String {
+        """
+        Decide ONLY whether the player is asking about, pressing on, or gently confronting \(partner) regarding: \(clue.title).
+
+        PLAYER: \(Fovea.clip(input, 260))
+
+        Output ONLY one JSON object:
+        {"asked":"yes or no"}
+        The form:
+        """
+    }
+
+    @MainActor
+    static func parseConfrontation(_ raw: String) -> Bool {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let v = ((m["asked"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        return v == "yes" || v == "true" || (m["asked"] as? Bool == true)
+    }
+}

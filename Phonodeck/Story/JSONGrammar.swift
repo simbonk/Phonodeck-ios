@@ -918,6 +918,13 @@ enum JSONGrammar {
         capped("s110", 110),
         common,
     ].joined(separator: "\n")
+
+    /// Tiny yes/no grammar for CaseBoard confrontation / follow-up check.
+    static let confrontationCheck: String = [
+        "root ::= \"{\" ws " + key("asked") + " yn ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        common,
+    ].joined(separator: "\n")
 }
 
 

@@ -401,6 +401,8 @@ struct Adventure: Codable, Identifiable, Hashable {
     /// The world as rooms on a grid of 1 m squares, and the room the player is in.
     var rooms: [Room] = []
     var roomID: UUID?
+    /// Optional guided-adventure clue & objective tracker (nil for open sandbox stories).
+    var caseBoard: CaseBoard? = nil
 
     var playerTurns: Int { transcript.filter { $0.role == .player }.count }
     var isShort: Bool { minutes <= 15 }
@@ -416,7 +418,7 @@ struct Adventure: Codable, Identifiable, Hashable {
              summarisedTurns, goalProgress, mood, transcript, minutes, elapsed, lastSendAt, turnTimes, left, ended, report, lastDirector,
              notes, notesTurn, notesStale, bibleTurn, places, links, sequelOf, link, facts, fixes, nextMove, scene,
              storyTime, timeline, whereabouts, gmWait, clock, carrying, things, placeThings, nameless, checks, frames, placeSeen,
-             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt
+             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard
     }
 
     /// Tolerant: stories saved by an older version (with "cast" instead of "lore") still open.
@@ -453,6 +455,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         wants = v(.wants, [String: String]()); knows = v(.knows, [String: [String]]()); body = v(.body, ""); feels = v(.feels, ""); progress = v(.progress, [String]())
         placeClock = v(.placeClock, [String: Int]()); between = v(.between, [String: [String]]())
         rooms = v(.rooms, [Room]()); roomID = try? c.decodeIfPresent(UUID.self, forKey: .roomID)
+        caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
         talkSummary = v(.talkSummary, [String: String]()); talkSummarised = v(.talkSummarised, [String: Int]())
         opened = v(.opened, [String: Int]()); openedAt = v(.openedAt, [String: Int]())
     }
@@ -480,6 +483,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         try c.encode(wants, forKey: .wants); try c.encode(knows, forKey: .knows); try c.encode(body, forKey: .body); try c.encode(feels, forKey: .feels); try c.encode(progress, forKey: .progress)
         try c.encode(placeClock, forKey: .placeClock); try c.encode(between, forKey: .between)
         try c.encode(rooms, forKey: .rooms); try c.encodeIfPresent(roomID, forKey: .roomID)
+        try c.encodeIfPresent(caseBoard, forKey: .caseBoard)
         try c.encode(talkSummary, forKey: .talkSummary); try c.encode(talkSummarised, forKey: .talkSummarised)
         try c.encode(opened, forKey: .opened); try c.encode(openedAt, forKey: .openedAt)
         try c.encode(places, forKey: .places); try c.encode(links, forKey: .links)
@@ -498,7 +502,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         frames = o.frames; placeSeen = o.placeSeen
         pending = o.pending; feelings = o.feelings; spot = o.spot; ambience = o.ambience
         wants = o.wants; knows = o.knows; body = o.body; feels = o.feels; progress = o.progress; placeClock = o.placeClock; between = o.between
-        rooms = o.rooms; roomID = o.roomID
+        rooms = o.rooms; roomID = o.roomID; caseBoard = o.caseBoard
         talkSummary = o.talkSummary; talkSummarised = o.talkSummarised; opened = o.opened; openedAt = o.openedAt
     }
 

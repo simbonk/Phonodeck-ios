@@ -166,7 +166,7 @@ enum ReadChecks {
         }
 
         // All curated PrebuiltWorlds load with valid maps, casts, doors, clocks, and clean city · year badges.
-        check(CuratedExperiences.all.count == 4, "Expected 4 curated experiences, got \(CuratedExperiences.all.count)")
+        check(CuratedExperiences.all.count == 6, "Expected 6 curated experiences, got \(CuratedExperiences.all.count)")
         for exp in CuratedExperiences.all {
             let built = PrebuiltWorlds.adventure(for: exp, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""))
             check(built != nil, "PrebuiltWorlds missing for \(exp.title)")
@@ -177,8 +177,12 @@ enum ReadChecks {
                 check(!r.doors.isEmpty, "Prebuilt \(exp.title) missing doors")
                 check(a.clock != nil, "Prebuilt \(exp.title) missing clock")
                 let badge = Fovea.settingBadge(a)
-                check(badge.contains(" · ") && !Fovea.year(a).isEmpty && !Fovea.city(a).isEmpty,
-                      "Prebuilt \(exp.title) settingBadge should include city and year (got \"\(badge)\")")
+                if !Fovea.year(a).isEmpty {
+                    check(badge.contains(" · ") && !Fovea.city(a).isEmpty,
+                          "Prebuilt \(exp.title) settingBadge should include city and year (got \"\(badge)\")")
+                } else {
+                    check(!badge.isEmpty, "Prebuilt \(exp.title) settingBadge should be non-empty")
+                }
             }
         }
 
@@ -563,6 +567,47 @@ enum ReadChecks {
         if let park = PrebuiltWorlds.adventure(for: CuratedExperiences.civilWarPark, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(AmbientSoundscape.mood(for: park) == .forest,
                   "Civil War Park room.soundscape should resolve to .forest (got \(AmbientSoundscape.mood(for: park)))")
+        }
+
+        // Guided Multi-Room Adventures: The Quiet Orbit & The Apothecary's Cure
+        if var orbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            check(orbit.rooms.count == 3, "The Quiet Orbit should have 3 prebuilt rooms, got \(orbit.rooms.count)")
+            check(orbit.caseBoard?.clues.count == 4, "The Quiet Orbit should have 4 clues")
+            // Anti-spoiler: locked radio_channel detail must NOT appear in Emil's briefing before tractor_flare is discovered.
+            if let b0 = orbit.caseBoard {
+                let preLines = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
+                check(!preLines.contains("pretending to be a distant island weather tower"),
+                      "CaseBoard leaked locked radio_channel detail before unlock!")
+                check(b0.eligibleConfrontations(talkingTo: "Dr. Emil Sato").isEmpty,
+                      "radio_channel must NOT be eligible before tractor_flare is discovered")
+            }
+            // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval and unlocks tractor_flare.
+            orbit.location = "Engineering Deck"
+            let rejoinedEng = StoryEngine.rejoin(&orbit)
+            check(rejoinedEng.contains("Chief Engineer Nadia Koval"), "Moving to Engineering Deck should rejoin Nadia Koval: \(rejoinedEng)")
+            if var b = orbit.caseBoard {
+                let openedEng = b.unlockOpen(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval", inspectedObjects: [])
+                check(openedEng.contains(where: { $0.id == "tractor_flare" }), "Talking to Nadia in Engineering should unlock tractor_flare")
+                check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato").contains(where: { $0.id == "radio_channel" }),
+                      "radio_channel should become eligible once tractor_flare is discovered")
+                check(CaseBoard.parseConfrontation(#"{"asked":"yes"}"#) && !CaseBoard.parseConfrontation(#"{"asked":"no"}"#),
+                      "CaseBoard.parseConfrontation failed")
+            }
+        }
+
+        if var cure = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            check(cure.rooms.count == 3, "The Apothecary's Cure should have 3 prebuilt rooms, got \(cure.rooms.count)")
+            check(cure.caseBoard?.clues.count == 4, "The Apothecary's Cure should have 4 clues")
+            // Visiting Herbalist's Greenhouse rejoins Old Maren and unlocks moonleaf_gift, making Soren's botched_charm eligible.
+            cure.location = "The Herbalist's Greenhouse"
+            let rejoinedGreen = StoryEngine.rejoin(&cure)
+            check(rejoinedGreen.contains("Old Maren"), "Moving to Herbalist's Greenhouse should rejoin Old Maren: \(rejoinedGreen)")
+            if var b = cure.caseBoard {
+                let openedGreen = b.unlockOpen(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren", inspectedObjects: [])
+                check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Talking to Old Maren should unlock moonleaf_gift")
+                check(b.eligibleConfrontations(talkingTo: "Soren").contains(where: { $0.id == "botched_charm" }),
+                      "Soren's botched_charm should become eligible after moonleaf_gift")
+            }
         }
 
         count = n

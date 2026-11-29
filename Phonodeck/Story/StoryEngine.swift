@@ -1618,7 +1618,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-11-28-individual-questions"
+    static let build = "build 2026-11-29-guided-adventures"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2174,14 +2174,14 @@ final class StoryEngine {
         CURRENT SCENE: \(a.location)
         CURRENTLY TALKING WITH: \(talkingLine)
         IN THE BACKGROUND (ALREADY HERE in \(a.location), just not in your conversation yet): \(backgroundLine)
-        PREVIOUSLY VISITED PLACES (for "return" ONLY): \(visitedLine)\(recentBlock)
+        CONNECTED & VISITED PLACES (pick "return" to go to ANY of these existing rooms): \(visitedLine)\(recentBlock)
 
         THE PLAYER NOW SAYS: \(clip(input, 360))
 
         QUESTION: Where does the next moment take place?
         - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
-        - "return": ONLY when the player explicitly goes BACK to one of PREVIOUSLY VISITED PLACES (e.g. "let's head back inside", "I go back to the bookshop"). NEVER choose "return" when entering a new kind of place (a restaurant, café, shop, bar, bakery, street) that is not on PREVIOUSLY VISITED PLACES.
-        - "new": ONLY when the player explicitly leaves \(a.location) right now for a NEW place not in PREVIOUSLY VISITED PLACES (e.g. stepping out through a door to the street, or entering a corner restaurant, café, bakery, or shop for the first time). Give it a short, natural name (1-4 words, e.g. "The Corner Restaurant", "Rain-slicked street", "Le Caveau"), pick its type from TYPES (use "restaurant" for a restaurant/bistro), and say whether it is indoors ("yes" or "no").
+        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES (e.g. heading down to Engineering Deck, stepping into the Sensor Bay, visiting the Herbalist's Greenhouse, or returning to a previous room). Copy its EXACT name from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
+        - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES. Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
 
         Also decide:
         - "with_you": ONLY the people who actually leave \(a.location) WITH the player right now ([] if going alone or staying). When the player says singular "her"/"him", "take her hand", "we", or "let's go" while talking with someone, that means ONLY the person in CURRENTLY TALKING WITH. Someone IN THE BACKGROUND stays behind in \(a.location) UNLESS the player explicitly invites or names them (e.g. "both of you", "all of us", "come along too", or calling them by name/role).
@@ -2190,7 +2190,7 @@ final class StoryEngine {
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
         Output ONLY one JSON object:
-        {"move":"stay, return, or new","place":"exact name from PREVIOUSLY VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
+        {"move":"stay, return, or new","place":"exact name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
         The form:
         """
         let q0 = Date()
@@ -2885,9 +2885,22 @@ final class StoryEngine {
             arrivedThisTurn = arrived
             if arrived {
                 a.spot = ""
+                let existingRoom = a.rooms.first { $0.name.caseInsensitiveCompare(a.location) == .orderedSame }
                 for idx in a.whereabouts.indices where a.whereabouts[idx].here != false {
-                    a.whereabouts[idx].at = a.location
-                    a.whereabouts[idx].doing = ""
+                    let isLocalStationed = existingRoom?.named(a.whereabouts[idx].name)?.isPerson == true
+                    if !isLocalStationed {
+                        a.whereabouts[idx].at = a.location
+                        a.whereabouts[idx].doing = ""
+                    }
+                }
+                // If entering a connected room alone and a local NPC is stationed here, engage them automatically so they greet you right away.
+                let alreadyEngaged = a.whereabouts.contains { $0.here != false && $0.engaged == true }
+                if !alreadyEngaged, let firstLocal = a.whereabouts.firstIndex(where: { $0.here != false }) {
+                    a.whereabouts[firstLocal].engaged = true
+                    if var r = read, r.to.isEmpty {
+                        r.to = a.whereabouts[firstLocal].name
+                        read = r
+                    }
                 }
                 if arrivedTogetherThisTurn, !facingNow.isEmpty {
                     extra.append("You and " + facingNow.joined(separator: " and ") + " arrive right beside each other, staying close together.")
@@ -3182,6 +3195,39 @@ final class StoryEngine {
                     }
                 }
                 lap("inquiry")
+            }
+            // Guided Multi-Room Adventure CaseBoard: deterministic unlock gates (open, item, and
+            // targeted ~0.8s confrontation check ONLY when the partner holds an eligible locked clue).
+            // Locked clue details are NEVER passed to the storyteller (anti-spoiler invariant).
+            if var board = a.caseBoard {
+                var newlyUnlocked: [CaseClue] = []
+                newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
+                if !pickedThisTurn.isEmpty {
+                    newlyUnlocked += board.unlockByItem(pickedThisTurn)
+                }
+                for hand in handedOverThisTurn {
+                    newlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
+                }
+                if let candidate = board.eligibleConfrontations(talkingTo: partnerNow).first {
+                    let q = CaseBoard.confrontationPrompt(clue: candidate, partner: partnerNow, input: input)
+                    let q0 = Date()
+                    let raw = (try? await llm.complete(
+                        system: nil,
+                        prompt: q,
+                        options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
+                    )) ?? ""
+                    noteQ("turn", "Did you ask about \(candidate.title)?", raw, since: q0)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    if CaseBoard.parseConfrontation(raw), let unlocked = board.discover(id: candidate.id) {
+                        newlyUnlocked.append(unlocked)
+                    }
+                }
+                for c in newlyUnlocked {
+                    step("Mission lead → " + c.title)
+                }
+                a.caseBoard = board
+                adventure?.caseBoard = board
+                events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked)
             }
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
             // and not on an arrival turn (let the new room be narrated and populated first!).
@@ -3853,6 +3899,12 @@ final class StoryEngine {
         func maybeOpenUp(_ c: LoreEntry, warmsUp: Bool) {
             let askedOtherOnly = !inquiryAskedAboutOthers.isEmpty && !inquiryAskedPartnerLife
             guard !askedOtherOnly, warmsUp || inquiryAskedPartnerLife else { return }
+            if warmsUp {
+                commit { now in
+                    let unlocked = now.caseBoard?.unlockByTrust(person: c.name) ?? []
+                    for u in unlocked { filed.append("Mission lead unlocked (\(c.name)): " + u.title) }
+                }
+            }
             let key = c.name.lowercased()
             let already = (adventure ?? start).opened[key] ?? 0
             let cooldown = inquiryAskedPartnerLife ? 1 : 2

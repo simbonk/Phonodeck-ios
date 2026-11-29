@@ -3,7 +3,7 @@ import Foundation
 /// Curated experiences offered in the set-up. Each is an `Experience`, the same format people
 /// can export and share.
 enum CuratedExperiences {
-    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon]
+    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon, quietOrbit, apothecaryCure]
 
     static var speakeasy: Experience {
         var e = Experience()
@@ -78,6 +78,44 @@ enum CuratedExperiences {
         e.goal = "Inspect the curious instruments and charts, share a pot of tea by the fire, and draw out the shopkeeper and the young mapmaker about their discoveries and ambitions"
         e.allies = "Beatrice Pendleton, the curio shopkeeper: sharp-eyed, witty and wonderfully eccentric, inherited her uncle's antiquities trade, knows the provenance of every strange brass gadget on her shelves, and just outbid a museum trustee for an unopened crate of astronomical notebooks from Alexandria; Arthur Finch, the young mapmaker: earnest, endlessly curious junior draughtsman from the Royal Geographical Society, sketches geared instruments over tea, and is secretly building a miniature clockwork star-chart for the Society's winter exhibition"
         e.play = "Lots of dialogue, forgiving"
+        return e
+    }
+
+    static var quietOrbit: Experience {
+        var e = Experience()
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000014")!
+        e.title = "The Quiet Orbit"
+        e.simulator = false
+        e.minutes = 25
+        e.feeling = "Hopeful, thoughtful, high-stakes sci-fi command"
+        e.describe = "Aboard your survey starship Meridian in silent orbit above an uncontacted ocean world, a primitive high-altitude glider from the moon below is losing altitude fast. Walk between the Bridge, Engineering Deck, and Sensor Bay to hear your officers' reports, uncover why the pilot climbed so high, and make the captain's call to rescue them without breaking cover."
+        e.world = "2342, deep-space survey vessel Meridian in silent orbit above Caldera IV"
+        e.vibe = "Thoughtful, hopeful, diplomatic sci-fi command, wholesome"
+        e.who = "The Captain of the interstellar survey ship Meridian, calm under pressure and trusted by your small crew"
+        e.traits = "Decisive, empathetic, and mindful of the non-interference charter"
+        e.place = "The sleek, softly lit Bridge of the survey ship Meridian, with a wide orbital viewscreen over storm-swirled Caldera IV, humming helm consoles, a north lift to Engineering Deck, and a west door to the Sensor Bay"
+        e.goal = "Gather reports from the Bridge, Engineering Deck, and Sensor Bay, uncover why the primitive glider is up there, and command a safe rescue without exposing your ship"
+        e.allies = "Commander Tala Reyes (First Officer, pragmatic and careful with non-interference protocol), Helmsman Oren Pike (warm and alert at the helm), Chief Engineer Nadia Koval (blunt, brilliant problem-solver down on Engineering Deck), Dr. Emil Sato (curious, compassionate science officer in the Sensor Bay)"
+        e.play = "Multi-room guided adventure, dialogue and command decisions"
+        return e
+    }
+
+    static var apothecaryCure: Experience {
+        var e = Experience()
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000015")!
+        e.title = "The Apothecary's Cure"
+        e.simulator = false
+        e.minutes = 25
+        e.feeling = "Warm, whimsical, cozy storybook wonder"
+        e.describe = "On a golden autumn morning in the hilltop village of Brackenhollow, kindly Master Baker Otto has fallen into a peaceful enchanted slumber right before the Harvest Festival. Talk with his apprentice Pip in the Sunlit Bakery, visit Old Maren's Greenhouse and Soren's Clockmaker Workshop, uncover what went into Otto's morning tea, and bring back the cure."
+        e.world = "Brackenhollow, a cozy sunlit storybook hilltop village on Harvest Festival morning"
+        e.vibe = "Whimsical, warm, gentle mystery, wholesome"
+        e.who = "A trusted young village healer and apothecary with a satchel of glass vials and a calm, kind ear"
+        e.traits = "Gentle, observant, and quick to forgive an honest mistake"
+        e.place = "The Sunlit Bakery: warm brick ovens glowing softly, fresh brioche cooling on oak tables, Master Baker Otto peacefully asleep in his armchair, an east door to the Herbalist's Greenhouse, and a west door to the Clockmaker's Workshop"
+        e.goal = "Visit the Herbalist's Greenhouse and the Clockmaker's Workshop, gather the ingredients and truth behind Otto's enchanted sleep, and return to the Sunlit Bakery to wake him"
+        e.allies = "Pip (Otto's flour-dusted teenage apprentice in the Bakery), Old Maren (warm, eccentric village herbalist tending glowing silver-veined moonleaf in the Greenhouse), Soren (shy, fidgety clockmaker nervously guarding an amber counter-tincture in his Workshop)"
+        e.play = "Multi-room guided adventure, gentle clues and cozy dialogue"
         return e
     }
 }
