@@ -288,6 +288,20 @@ enum TestScenarios {
 ? room-furnished
 ? no-cloned-room
 ? here {host}
+
+# r-inquire-bystander | Asking the host about the other person in the room (indirect reference) stays grounded without hallucinating | regressions
+> I turn to {host}. || It's a bit dim in here. Can you tell me what that other person over there is wearing, and how you know them?
+? stayed
+? mentions {other}
+> || Hey, what else is going on in this room right now?
+? stayed
+? mentions-present
+
+# r-bite-walk-to-other | Biting into something and taking the rest to a character already in the room must stay in this room and walk over to them | regressions
+> I nod, bite into a piece of fruit, and carry the rest over to {other} sitting across the way. || Thought you might like one too.
+? stayed
+? here {other}
+? near {other}
 """#
 
     static let wide = #"""

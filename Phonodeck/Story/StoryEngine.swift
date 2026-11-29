@@ -249,6 +249,12 @@ final class StoryEngine {
     private var alsoThisTurn = ""
     /// The plan already put the player where they went this turn (sat them down, walked them over).
     private var placedByPlan = false
+    /// Guided Inquiry Mode ran this turn (so `opensUp` uses AI intent instead of brittle `? + you`).
+    private var inquiryRanThisTurn = false
+    /// Guided Inquiry Mode determined the player asked about their current partner's own life/past.
+    private var inquiryAskedPartnerLife = false
+    /// Other cast members the player inquired about this turn (not the conversation partner).
+    private var inquiryAskedAboutOthers: [String] = []
 
     /// Read replies aloud as they are written.
     var narrate: Bool { didSet { UserDefaults.standard.set(narrate, forKey: "narrate") } }
@@ -1601,7 +1607,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-11-28-living-conversations"
+    static let build = "build 2026-11-28-guided-inquiry"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2131,15 +2137,15 @@ final class StoryEngine {
 
         CURRENT SCENE: \(a.location)
         CURRENTLY TALKING WITH: \(talkingLine)
-        IN THE BACKGROUND (keeping to themselves, NOT in your conversation): \(backgroundLine)
+        IN THE BACKGROUND (ALREADY HERE in \(a.location), just not in your conversation yet): \(backgroundLine)
         PREVIOUSLY VISITED PLACES (for "return" ONLY): \(visitedLine)\(recentBlock)
 
         THE PLAYER NOW SAYS: \(clip(input, 360))
 
         QUESTION: Where does the next moment take place?
-        - "stay": The player stays in \(a.location) (talking, looking around, sitting or walking to someone/a table inside \(a.location), or merely asking/inviting someone about going out without actually going yet).
+        - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
         - "return": ONLY when the player explicitly goes BACK to one of PREVIOUSLY VISITED PLACES (e.g. "let's head back inside", "I go back to the bookshop"). NEVER choose "return" when entering a new kind of place (a restaurant, café, shop, bar, bakery, street) that is not on PREVIOUSLY VISITED PLACES.
-        - "new": The player leaves \(a.location) right now for a NEW place not in PREVIOUSLY VISITED PLACES (e.g. stepping out to the street, or entering a corner restaurant, café, bakery, or shop for the first time). Give it a short, natural name (1-4 words, e.g. "The Corner Restaurant", "Rain-slicked street", "Le Caveau"), pick its type from TYPES (use "restaurant" for a restaurant/bistro), and say whether it is indoors ("yes" or "no").
+        - "new": ONLY when the player explicitly leaves \(a.location) right now for a NEW place not in PREVIOUSLY VISITED PLACES (e.g. stepping out through a door to the street, or entering a corner restaurant, café, bakery, or shop for the first time). Give it a short, natural name (1-4 words, e.g. "The Corner Restaurant", "Rain-slicked street", "Le Caveau"), pick its type from TYPES (use "restaurant" for a restaurant/bistro), and say whether it is indoors ("yes" or "no").
 
         Also decide:
         - "with_you": ONLY the people who actually leave \(a.location) WITH the player right now ([] if going alone or staying). When the player says singular "her"/"him", "take her hand", "we", or "let's go" while talking with someone, that means ONLY the person in CURRENTLY TALKING WITH. Someone IN THE BACKGROUND stays behind in \(a.location) UNLESS the player explicitly invites or names them (e.g. "both of you", "all of us", "come along too", or calling them by name/role).
@@ -2165,6 +2171,66 @@ final class StoryEngine {
         noteQ("turn", "Where does the next scene take place?", raw, since: q0)
         guard !Task.isCancelled else { return nil }
         return Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames)
+    }
+
+    /// Guided 2-step AI Inquiry Mode: lets the on-device model pick from concrete categories
+    /// (clothing, activity, relationship, backstory, room, object, outside, player_info,
+    /// past_dialogue) and concrete targets (real people, real room objects, or recall keywords)
+    /// so deterministic Swift fetches the exact ground truth before the storyteller speaks.
+    private func runInquiry(_ a: Adventure, input: String, partner: String) async -> Inquiry.Result {
+        stage = "Checking the room and cards"
+        let p1 = Inquiry.categoryPrompt(in: a, input: input, partner: partner)
+        let q0 = Date()
+        let raw1 = (try? await llm.complete(
+            system: nil,
+            prompt: p1,
+            options: .init(maxTokens: 48, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.inquiryCategories)
+        )) ?? ""
+        noteQ("inquiry", "What is the player inquiring about?", raw1, since: q0)
+        guard !Task.isCancelled else { return Inquiry.Result() }
+        let categories = Inquiry.parseCategories(raw1)
+        guard !categories.isEmpty else { return Inquiry.Result() }
+
+        var targets = Inquiry.Targets()
+        let needsStep2 = categories.contains(where: \.needsStep2)
+        if needsStep2 {
+            let roster = Inquiry.personRoster(in: a, partner: partner)
+            let objects = Inquiry.objectMenu(in: a)
+            let onlyPeople = categories.allSatisfy(\.needsPersonTarget)
+            if onlyPeople && roster.count == 1 {
+                targets.people = [roster[0].name]
+            } else {
+                let p2 = Inquiry.targetPrompt(in: a, input: input, partner: partner, categories: categories)
+                let q1 = Date()
+                let raw2 = (try? await llm.complete(
+                    system: nil,
+                    prompt: p2,
+                    options: .init(
+                        maxTokens: 70,
+                        temperature: 0.1,
+                        repetitionPenalty: 1.0,
+                        grammar: JSONGrammar.inquiryTargets(people: roster.map(\.name), objects: objects)
+                    )
+                )) ?? ""
+                noteQ("inquiry", "Which person, object, or past detail?", raw2, since: q1)
+                guard !Task.isCancelled else { return Inquiry.Result() }
+                targets = Inquiry.parseTargets(raw2, in: a, objects: objects)
+            }
+        }
+
+        // If past_dialogue was requested, also search older turns & earlier parts via Recall.
+        var recalled: [String] = []
+        if categories.contains(.pastDialogue) {
+            let query = targets.recallQuery.isEmpty ? clip(input, 60) : targets.recallQuery
+            let recent = Set(a.transcript.suffix(2).map(\.id))
+            let older = a.transcript.enumerated().filter { !recent.contains($0.element.id) }.map { ($0.offset + 1, $0.element) }
+            let found = await Recall.memories(for: a, input: query, olderTurns: older, chaptersInPrompt: 0, budget: 700, earlier: earlierStories(a))
+            guard !Task.isCancelled else { return Inquiry.Result() }
+            let shut = Cards.locked(a, spoken: a.transcript.map(\.text).joined(separator: " "))
+            recalled = found.filter { m in !shut.contains { m.lowercased().hasPrefix($0) } }.prefix(3).map { clip($0, 220) }
+        }
+
+        return Inquiry.assemble(in: a, partner: partner, categories: categories, targets: targets, recalledMemories: recalled)
     }
 
     /// Settles the scene before the reply is written: who the player is talking with, and (when the
@@ -2451,6 +2517,9 @@ final class StoryEngine {
         didThisTurn = ""
         stayingThisTurn = false
         placedByPlan = false
+        inquiryRanThisTurn = false
+        inquiryAskedPartnerLife = false
+        inquiryAskedAboutOthers = []
         arrivedThisTurn = false
         arrivedTogetherThisTurn = false
         arrivedHintType = nil
@@ -2813,7 +2882,7 @@ final class StoryEngine {
             let mentionsOtherPlace = !knownPlaceWords.isEmpty
                 && !Continuity.wordSet(splitInput.narration).isDisjoint(with: Set(knownPlaceWords))
             let moveCueInNarration = mentionsOtherPlace || splitInput.narration.range(
-                of: #"(?i)\b(out|outside|leave|leaves|leaving|exit|exits|enter|enters|entering|door|doorway|through|upstairs|downstairs|street|alley|road|avenue|sidewalk|porch|yard|patio|balcony|hallway|corridor|inside|indoors|into|onto|restaurant|cafe|café|bistro|bakery|shop|store|bar|pub|tavern|hotel|station|library|workshop|garden|park|river|dock|pier|home|destination|recommendation|next door|cross|crosses|return|returns|back\s+(inside|indoors|in|out|to|there|home|upstairs|downstairs)|(go|goes|head|heads|step|steps|walk|walks|come|comes)\s+(back|off|out|away))\b"#,
+                of: #"(?i)\b(out|outside|leave|leaves|leaving|exit|exits|enter|enters|entering|door|doorway|through|upstairs|downstairs|street|alley|road|avenue|sidewalk|porch|yard|patio|balcony|hallway|corridor|inside|indoors|restaurant|cafe|café|bistro|bakery|shop|store|bar|pub|tavern|hotel|station|library|workshop|garden|park|river|dock|pier|home|destination|recommendation|next door|cross|crosses|return|returns|back\s+(inside|indoors|in|out|to|there|home|upstairs|downstairs)|(go|goes|going|head|heads|heading|step|steps|stepping|walk|walks|walking|come|comes|coming|duck|ducks|slip|slips|hurry|hurries|run|runs|move|moves)\s+(back|off|out|away|into|onto))\b"#,
                 options: .regularExpression
             ) != nil
             let speechIsQuestion = splitInput.speech.contains("?")
@@ -3150,7 +3219,7 @@ final class StoryEngine {
             if let r = a.room, !a.location.isEmpty, r.name.caseInsensitiveCompare(a.location) != .orderedSame { a.syncGrid() }
             let isBrandNewRoom = roomDrawnBeforeReply != nil && a.room?.id == roomDrawnBeforeReply
             let splitAct = Self.speechAndNarration(input)
-            let inRoomMoveCue = #"(?i)\b(walk|walks|walked|go|goes|went|step|steps|stepped|move|moves|moved|head|heads|headed|cross|crosses|crossed|come|comes|came|wander|wanders|stroll|strolls|join|joins|joined|approach|approaches|sit|sits|sitting|sat|seat|seats|seated|stand|stands|standing|stood|rise|rises|rising|rose|get up|gets up|getting up|got up|settle|settles|settled|perch|pull up|pulls up|slide|slides|scoot|scoots|take a|takes a|table|booth|chair|stool|bench|sofa|couch|armchair|window|corner|counter|bar|door|over to|up to|across to)\b"#
+            let inRoomMoveCue = #"(?i)\b(walk|walks|walked|go|goes|went|step|steps|stepped|move|moves|moved|head|heads|headed|cross|crosses|crossed|come|comes|came|wander|wanders|stroll|strolls|join|joins|joined|approach|approaches|bring|brings|carry|carries|deliver|delivers|sit|sits|sitting|sat|seat|seats|seated|stand|stands|standing|stood|rise|rises|rising|rose|get up|gets up|getting up|got up|settle|settles|settled|perch|pull up|pulls up|slide|slides|scoot|scoots|take a|takes a|table|booth|chair|stool|bench|sofa|couch|armchair|window|corner|counter|bar|door|over to|up to|across to|over the way)\b"#
             let speechMoveCue = !splitAct.speech.contains("?") && splitAct.speech.range(
                 of: #"(?i)\b(let's sit|let's take a|let's grab a|come sit|sit by the|sit at the|take that table|take a seat|over by the window|in that corner)\b"#,
                 options: .regularExpression
@@ -3250,7 +3319,8 @@ final class StoryEngine {
             }
             if !foveaTold.isEmpty { events.insert(foveaTold, at: 0) }
             stage = "Planning the moment"
-            stayingThisTurn = (read?.going ?? "") == "staying" && (read?.newPlace ?? "").isEmpty
+            let goingNow = (read?.going ?? "").lowercased()
+            stayingThisTurn = !arrivedNow && (goingNow.isEmpty || goingNow == "staying") && (read?.newPlace ?? "").isEmpty
             answerSizeThisTurn = ""
             let needSaid = (read?.plan["needs"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .")).lowercased()
             physicalThisTurn = !talk || !(read?.takes ?? "").isEmpty || !(read?.putsDown ?? "").isEmpty || !(read?.spot ?? "").isEmpty
@@ -3275,6 +3345,33 @@ final class StoryEngine {
             if !combinedLog.isEmpty { step("Plan → " + combinedLog); lastRead += "; plan: " + combinedLog }
             lap("plan")
             events.insert(contentsOf: plan.brief, at: 0)
+            // Guided AI Inquiry Mode: whenever the player asks a question or makes an outward inquiry,
+            // guide the model through concrete categories & targets so deterministic Swift pulls exact
+            // outfits, sightlines, ties, room details, objects, or recalled dialogue (0 ms on plain talk).
+            let partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
+            var inquiryResult = Inquiry.Result()
+            if !arrivedNow, Inquiry.shouldRun(input: input, parts: partsThisTurn) {
+                lapFrom = Date()
+                inquiryResult = await runInquiry(a, input: input, partner: partnerNow)
+                guard !Task.isCancelled else { adventure = snapshot; return }
+                inquiryRanThisTurn = true
+                inquiryAskedPartnerLife = inquiryResult.askedPartnerLife
+                inquiryAskedAboutOthers = inquiryResult.askedAboutOthers
+                if !inquiryResult.logSummary.isEmpty {
+                    step("Inquiry fetched → " + inquiryResult.logSummary)
+                    lastRead += "; inquiry: " + inquiryResult.logSummary
+                }
+                for otherName in inquiryResult.askedAboutOthers {
+                    if let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(otherName) == .orderedSame }) {
+                        let call = (!a.nameless || c.known || c.byPlayer) ? Cards.first(c.name) : Continuity.roleLabel(c.role.isEmpty ? c.name : c.role)
+                        let cue = "The player is asking about \(call): answer concretely from GROUND TRUTH FOR THIS QUESTION above (exact outfit, position, and relationship; invent nothing)."
+                        if !events.contains(where: { $0.contains(call) && $0.contains("asking about") }) {
+                            events.append(cue)
+                        }
+                    }
+                }
+                lap("inquiry")
+            }
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
             // and not on an arrival turn (let the new room be narrated and populated first!).
             if !talk, !arrivedNow, let room = a.room, room.name.caseInsensitiveCompare(a.location) == .orderedSame {
@@ -3311,20 +3408,10 @@ final class StoryEngine {
                 }
             }
             let roomKinds: Set<Looks.Kind> = [.whoIsHere, .around, .whereIs, .lookAt]
-            var roomAsked = playerAsks && (read?.plan["asks_room"] ?? "") == "yes" && (read?.looks ?? []).contains(where: { roomKinds.contains($0.kind) })
-                && !looked.contains(where: { $0.look.kind == .remember })
+            var roomAsked = inquiryResult.forceDetailedRoom
+                || (playerAsks && (read?.plan["asks_room"] ?? "") == "yes" && (read?.looks ?? []).contains(where: { roomKinds.contains($0.kind) })
+                    && !looked.contains(where: { $0.look.kind == .remember }))
             if !roomAsked, playerAsks, Self.asksWhoIsHere(input) { roomAsked = true }
-            if !roomAsked, playerAsks, Continuity.asksName(input) != "you", (read?.looks ?? []).contains(where: { $0.kind == .whoIsHere }), !looked.contains(where: { $0.look.kind == .remember }) {
-                let yes = "asks who is here", no = "asks something else"
-                let q = "THE PLAYER SAYS: " + clip(input, 300) + "\nQUESTION: Is the player asking who is here (or who else is around)?\nCHOICES: " + yes + "; " + no
-                    + "\nOutput ONLY one JSON object:\n{\"answer\":\"one of CHOICES\"}\nThe form:"
-                let q0 = Date()
-                let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 24, temperature: 0.1, repetitionPenalty: 1.0,
-                                                                                         grammar: JSONGrammar.one("answer", from: [yes, no])))) ?? ""
-                noteQ("turn", "Are you asking who is here?", raw, since: q0)
-                guard !Task.isCancelled else { adventure = snapshot; return }
-                if ((JSONExtract.object(raw)?["answer"] as? String) ?? "") == yes { roomAsked = true }
-            }
             roomAskedThisTurn = roomAsked
             let lookedLines: [String] = looked.filter { l in
                 !(roomAsked && [.whoIsHere, .around].contains(l.look.kind)) && !l.text.isEmpty
@@ -3339,7 +3426,6 @@ final class StoryEngine {
             if !alsoTo.isEmpty, !(read?.to ?? "").isEmpty {
                 events.append("The player is addressing both " + Cards.first(read?.to ?? "") + " and " + Cards.first(alsoTo) + "; both can respond naturally in turn.")
             }
-            let partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
             if !partnerNow.isEmpty, let sum = a.talkSummary[partnerNow.lowercased()], !sum.isEmpty {
                 events.insert("Earlier in your conversation with " + partnerNow + " (they remember this and build on it): " + sum, at: 0)
             }
@@ -3361,7 +3447,8 @@ final class StoryEngine {
             // conversational flow instead of form-filling mode.
             let sceneCtx = Fovea.sceneContext(a, arrived: arrivedNow, roomAsked: roomAsked, talk: talk,
                                               events: events, kept: kept, talkTo: talk ? (read?.to ?? "") : nil,
-                                              also: alsoTo, reach: physicalThisTurn)
+                                              also: alsoTo, reach: physicalThisTurn,
+                                              inquirySections: inquiryResult.sections)
             system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk)
                 + "\n\n" + sceneCtx
             lead = Fovea.playerTurn(input: input, parts: partsThisTurn, to: read?.to ?? "", also: alsoTo)
@@ -3955,7 +4042,15 @@ final class StoryEngine {
             let already = start.opened[key] ?? 0
             let deepFollowUp = playerSaid.range(of: #"(?i)\b(tell me more|go on|keep going|what happened|i'm sorry|i am sorry|must have been)\b"#, options: .regularExpression) != nil
             let cooldown = deepFollowUp ? 1 : 2
-            if Self.opensUp(playerSaid), already + 1 < c.depths.count, start.playerTurns - (start.openedAt[key] ?? -99) >= cooldown {
+            let askedOtherOnly = !inquiryAskedAboutOthers.isEmpty && !inquiryAskedPartnerLife
+            let earnsDepth: Bool = {
+                if askedOtherOnly { return false }
+                if inquiryRanThisTurn {
+                    return inquiryAskedPartnerLife || Self.opensUp(playerSaid, allowGenericQuestion: false)
+                }
+                return Self.opensUp(playerSaid)
+            }()
+            if earnsDepth, already + 1 < c.depths.count, start.playerTurns - (start.openedAt[key] ?? -99) >= cooldown {
                 asked.append(c.name + " opens up? → yes, one step deeper (\(already + 2) of \(c.depths.count))")
                 filed.append(c.name + " can now share: " + c.depths[already + 1])
                 commit { now in
@@ -4387,7 +4482,12 @@ final class StoryEngine {
             let q = "THE PLACES: " + (["stays put"] + personZones + [Self.goneOut]).joined(separator: "; ") + "\nTHE FACES: " + faceList.joined(separator: "; ")
                 + "\nTHE PEOPLE:\n" + showsList.joined(separator: "\n")
                 + "\n\nAbout each of THE PEOPLE at the end of the moment, only as the story shows it, one object each, in that order. Output ONLY one JSON object:\n{\"people\":[{\"name\":\"one of THE PEOPLE\",\"doing\":\"what they are doing now, a few words: something that goes on (knitting, polishing glasses, watching the fog). A quick action, theirs before (was) or in the story (setting a glass down, nodding), is over once shown: say what they do next, or nothing in particular. Their eyes decide it: eyes on the book is reading; eyes on you means they have paused (the book can still be in their hands, under holding)\",\"expression\":\"their face, one to three words (smiling warmly, tired, attentive): never their voice, hair or hands\",\"holding\":\"nothing if they set it down, handed it over, or released it; otherwise same as before or the exact held object\",\"dressed\":\"yes only if the story shows them putting something on or taking something off; otherwise no\",\"wearing\":\"if dressed is yes, the clothes they wear now (a coat, a hat), never hair, skin or hands; otherwise same\",\"moved\":\"yes only if the story shows them walking somewhere, or someone asked them to come over; otherwise no\",\"where\":\"one of THE PLACES; stays put if they didn't move; " + Self.goneOut + " only if the story shows them walking out of the place the player is in now, without the player\",\"facing\":\"one of THE FACES\",\"feels\":\"how they feel about you, one or two words\"}]}\nThe form:"
-            let realHolds: [String] = Array(Set((gridNow?.objects.filter { Rules.rule($0.icon).small }.map { Fovea.bare($0.name) } ?? []) + (gridNow?.people.flatMap(\.holding) ?? []))).sorted()
+            let momentWords = Continuity.wordSet(reply + " " + playerSaid)
+            let holdableRoomObjects: [String] = (gridNow?.objects ?? [])
+                .filter { Rules.rule($0.icon).small && Self.holdable($0.name) && Continuity.grounded($0.name, in: momentWords, share: 0.5) }
+                .map { Fovea.bare($0.name) }
+            let alreadyHeld: [String] = (gridNow?.people.flatMap(\.holding) ?? []).filter { Self.holdable($0) }
+            let realHolds: [String] = Array(Set(holdableRoomObjects + alreadyHeld)).sorted()
             let dm = await ask("Everyone now?", q, JSONGrammar.peopleNow(names: batch.map(\.name), zones: personZones + [Self.goneOut], faces: faceList, holds: realHolds), 60 + 75 * batch.count)
             guard let dm else { return }
             var seen: Set<UUID> = []
@@ -4460,7 +4560,7 @@ final class StoryEngine {
                     guard var r = now.room, let t = r.named(c.name), t.isPerson else { return }
                     var p = t
                     if !face.isEmpty, face != p.expression { p.expression = clip(face, 60); filed.append(c.name + " expression: " + face) }
-                    // What someone holds is a real thing from the room or a holdable prop explicitly shown in this moment.
+                    // What someone holds is a holdable prop explicitly shown in this moment (or already in their hands).
                     if !stickyHands {
                         let rawHolds = ((e["holding"] as? String) ?? "")
                         if Self.releasedHolding(rawHolds) {
@@ -4468,13 +4568,16 @@ final class StoryEngine {
                         } else if !holds.isEmpty, holds.lowercased() != "same as before" {
                             let real: [String] = r.objects.filter { Rules.rule($0.icon).small }.map { Fovea.bare($0.name) } + r.people.flatMap(\.holding)
                             let replyAndInput = Continuity.wordSet(reply + " " + playerSaid)
-                            if let match = real.first(where: { Self.similar($0, holds) || Continuity.grounded(holds, in: Continuity.wordSet($0), share: 0.7) }), Self.holdable(match) {
+                            let alreadyTheirs = p.holding.contains { Self.similar($0, holds) || Continuity.grounded(holds, in: Continuity.wordSet($0), share: 0.6) }
+                            if let match = real.first(where: { Self.similar($0, holds) || Continuity.grounded(holds, in: Continuity.wordSet($0), share: 0.7) }),
+                               Self.holdable(match),
+                               alreadyTheirs || Continuity.grounded(match, in: replyAndInput, share: 0.5) {
                                 p.holding = [match]
                             } else if Self.holdable(holds), holds.split(separator: " ").count <= 4,
                                       Continuity.grounded(holds, in: replyAndInput, share: 0.6) {
                                 p.holding = [holds]
                             } else {
-                                refused.append(c.name + " holding " + holds + " (no such thing in the room)")
+                                refused.append(c.name + " holding " + holds + " (not shown in their hands)")
                             }
                         }
                     }
@@ -4706,19 +4809,31 @@ final class StoryEngine {
             notes.append("Picked up, from your own words: " + taken)
         }
         // The same thing under another name ("wet coat", "dripping coat") or something you wear
-        // ("You wear an umbrella-laden coat") is not a second thing in your hands.
+        // ("You wear an umbrella-laden coat", "dark-blue wool sack coat with brass buttons") is
+        // not a portable item in your hands.
         do {
             func head(_ s: String) -> String { s.lowercased().split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? "" }
-            let worn = start.facts.filter { $0.hasPrefix("You wear") }.map { Continuity.wordSet($0) }
-            let handedCue = reply.range(of: #"(?i)\b(hands?|gives?|passes?|offers?|folds?|holds? out)\b"#, options: .regularExpression) != nil
+            let wornTexts: [String] = [start.room?.player?.wearing ?? "", start.setup.who]
+                + start.facts.filter { $0.hasPrefix("You wear") || ($0.hasPrefix("You are") && $0.range(of: #"(?i)\b(dressed|wearing|wear|uniform|coat|trousers|hat|cap)\b"#, options: .regularExpression) != nil) }
+            let worn = wornTexts.filter { !$0.isEmpty }.map { Continuity.wordSet($0) }
+            let garmentParts: Set<String> = ["button", "buttons", "collar", "cuff", "cuffs", "sleeve", "sleeves", "lapel", "lapels", "hem", "uniform", "pocket", "pockets", "shoelace", "laces"]
+            let playerTookOff = playerSaid.range(of: #"(?i)\b(take\s+off|remove|unbutton|pull\s+off|pick\s+up|grab|hold)\b"#, options: .regularExpression) != nil
             var heads = Set(start.carrying.filter { c in !held.contains(where: { Self.similar($0, c) }) }.map(head))
             held = held.filter { h in
                 let k = head(h)
-                if k.count > 2, worn.contains(where: { $0.contains(k) }) { refused.append(h + " (you wear it)"); return false }
-                if Rules.clothing.contains(k), !handedCue, !Continuity.grounded(h, in: mineSaid, share: 0.5),
-                   !start.carrying.contains(where: { Self.similar($0, h) }) {
-                    refused.append(h + " (clothes you wear)")
-                    return false
+                if !start.carrying.contains(where: { Self.similar($0, h) }) {
+                    if garmentParts.contains(k) && !Continuity.grounded(h, in: mineSaid, share: 0.5) {
+                        refused.append(h + " (part of clothes you wear)")
+                        return false
+                    }
+                    if k.count > 2, worn.contains(where: { $0.contains(k) }), !(playerTookOff && Continuity.grounded(h, in: mineSaid, share: 0.5)) {
+                        refused.append(h + " (you wear it)")
+                        return false
+                    }
+                    if Rules.clothing.contains(k), !Continuity.grounded(h, in: mineSaid, share: 0.5) {
+                        refused.append(h + " (clothes you wear)")
+                        return false
+                    }
                 }
                 if k.count > 2, !heads.insert(k).inserted { refused.append(h + " (the same thing as one you have)"); return false }
                 return true
@@ -6085,6 +6200,9 @@ final class StoryEngine {
         t = t.replacingOccurrences(of: #"(?m)^\s*(#+ .*|\*\*?(Game Master|GM|Narrator)\*?\*?:?\s*)$"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"^(Game Master|GM|Narrator):\s*"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\[GAME MASTER BRIEFING[\s\S]*?END OF BRIEFING\]"#, with: "", options: .regularExpression)
+        // Strip inline markdown emphasis (*clink*, **softly**) so audio prose never shows raw asterisks.
+        t = t.replacingOccurrences(of: #"\*\*([^*\n]{1,80})\*\*"#, with: "$1", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\*([^*\n]{1,80})\*"#, with: "$1", options: .regularExpression)
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
         // If generation ever hits maxTokens mid-sentence, trim back cleanly to the last finished sentence
         // (balancing any open quote) so audio narration never cuts off mid-word.
@@ -6149,13 +6267,19 @@ final class StoryEngine {
     }
 
     /// The player showing real interest in the person they talk with: a question about them, an
-    /// invitation to go on, or sympathy. A request ("Could you pour me another?") is not interest.
-    /// Each one can open one more of what that person keeps close.
-    static func opensUp(_ input: String) -> Bool {
+    /// invitation to go on, or sympathy. A request ("Could you pour me another?", "Do you think
+    /// I can have an apple?") or a question about someone else ("Can you tell me what that lady
+    /// is wearing?") is not personal interest.
+    static func opensUp(_ input: String, allowGenericQuestion: Bool = true) -> Bool {
         let t = input.replacingOccurrences(of: "’", with: "'")
-        if t.range(of: #"(?i)\b(can|could|would|will) you (please )?(get|bring|give|pass|pour|hand|fetch|make|show|tell me where|call|top)\b"#, options: .regularExpression) != nil,
-           t.range(of: #"(?i)\btell me (more|about)\b"#, options: .regularExpression) == nil { return false }
-        let aboutThem = t.contains("?") && t.range(of: #"(?i)\b(you|your|yourself|you're|you've|you'd)\b"#, options: .regularExpression) != nil
+        let isServiceOrFactualRequest = t.range(
+            of: #"(?i)\b((can|could|would|will)\s+you\s+(please\s+)?(get|bring|give|pass|pour|hand|fetch|make|show|call|top|tell\s+me\s+(where|what|who|when|which|if|whether))|do\s+you\s+think\s+(i\s+)?(can|could)\s+have|may\s+i\s+have|can\s+i\s+have)\b"#,
+            options: .regularExpression
+        ) != nil
+        if isServiceOrFactualRequest, t.range(of: #"(?i)\btell me (more|about)\b"#, options: .regularExpression) == nil {
+            return false
+        }
+        let aboutThem = allowGenericQuestion && t.contains("?") && t.range(of: #"(?i)\b(you|your|yourself|you're|you've|you'd)\b"#, options: .regularExpression) != nil
         let invites = t.range(of: #"(?i)\b(tell me (more|about)|go on|keep going|what happened|and then what|how come|why is that|that sounds|i'm sorry|i am sorry|must (have been|be) (hard|tough|lonely|difficult)|i understand|i know what you mean|me too|i'd like to hear|i want to hear)\b"#, options: .regularExpression) != nil
         let sharesSelf = t.range(of: #"(?i)\b(i miss|i grew up|i used to|i've always (wanted|dreamed|hoped)|my (family|father|mother|dad|mom|sister|brother|wife|husband|home|hometown)|truth is|to be honest|honestly)\b"#, options: .regularExpression) != nil
         return aboutThem || invites || sharesSelf
@@ -6444,13 +6568,10 @@ final class StoryEngine {
         let timeOrWeather = #"(?i)\b(hours?\s+(pass|later)|next\s+(morning|day|evening)|wait\s+until|stops?\s+raining|clears?\s+up|starts?\s+(raining|snowing)|sun\s+comes?\s+out)\b"#
         if input.range(of: timeOrWeather, options: .regularExpression) != nil { return nil }
 
-        let lookupCue = #"(?i)\b(who\s+(else\s+)?is\s+here|who'?s\s+here|where\s+am\s+i|where\s+is\b|what\s+do\s+i\s+have|what'?s\s+around|what\s+is\s+around|what\s+time|outside|window|ways?\s+out|doors?|belong|whose\b|remember\b|earlier\b|look\s+around)\b"#
-        if input.range(of: lookupCue, options: .regularExpression) != nil { return nil }
-
-        // 3. Build a clean, zero-latency PlayerRead.
+        // 3. Build a clean, zero-latency PlayerRead (semantic inquiries are handled by Inquiry Mode).
         var read = PlayerRead()
         read.to = target
-        read.going = ""
+        read.going = "staying"
         read.plan = [
             "avoids": "no",
             "gets_up": "no",
@@ -6470,12 +6591,6 @@ final class StoryEngine {
                     read.tells = "your name is " + given
                 }
             }
-        }
-
-        // Trigger backstory lookup automatically when the player asks about their story/hopes/past.
-        let storyAsk = #"(?i)\b(your\s+story|about\s+yourself|hopes?|dreams?|future|where\s+are\s+you\s+from|how\s+long\s+have\s+you|your\s+(past|life|family|work)|why\s+did\s+you\s+come)\b"#
-        if spoken.range(of: storyAsk, options: .regularExpression) != nil {
-            read.looks.append(Looks.Look(kind: .backstory, target: target, byCode: true))
         }
 
         return read
@@ -7503,12 +7618,12 @@ extension StoryEngine {
         switch along { case "flush": "long side against the wall"; case "staff": "long side to the wall, walkway behind"; case "end": "end against the wall"; default: "stands free" }
     }
 
-    /// Whether something can be in someone's hands: never giant fixed fixtures or furniture
-    /// (a street lamp, a bench, a counter, a table, a tree), and otherwise only small or worn
-    /// things as sorted by the model.
+    /// Whether something can be in someone's hands: never fixed fixtures, heavy appliances, or
+    /// furniture (taps, lamps, gramophones, benches, counters, tables, trees), and otherwise only
+    /// small or worn things as sorted by the model.
     static func holdable(_ name: String) -> Bool {
         let low = name.lowercased()
-        let immovable = #"(?i)\b(street\s*lamp|lamp\s*post|lamppost|streetlamp|bench|fountain|statue|hydrant|tree|bush|mailbox|postbox|awning|signpost|kiosk|newsstand|newspaper\s*rack|rack|counter|table|chair|stool|booth|sofa|couch|bed|desk|shelf|shelves|bookshelf|bookcase|cabinet|wardrobe|dresser|piano|stove|fireplace|hearth|pillar|column|stairs|staircase|crate|barrel|bar)\b"#
+        let immovable = #"(?i)\b(street\s*lamp|bar\s*lamp|floor\s*lamp|table\s*lamp|desk\s*lamp|park\s*lamp|shaded\s*lamp|lamp\s*post|lamppost|streetlamp|chandelier|sconce|brass\s*taps?|taps?|faucet|spigot|gramophone|phonograph|record\s*player|jukebox|radio|cash\s*register|register|till|clock|mirror|sink|bandstand|bench|fountain|statue|hydrant|tree|bush|mailbox|postbox|awning|signpost|kiosk|newsstand|newspaper\s*rack|rack|counter|table|chair|stool|booth|sofa|couch|bed|desk|shelf|shelves|bookshelf|bookcase|cabinet|wardrobe|dresser|piano|stove|fireplace|hearth|pillar|column|stairs|staircase|crate|barrel|bar)\b"#
         if low.range(of: immovable, options: .regularExpression) != nil { return false }
         let known = whatIsKnown[low] ?? whatIsKnown[Fovea.bare(name).lowercased()]
         guard let w = known else { return true }

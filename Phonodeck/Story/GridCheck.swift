@@ -266,7 +266,8 @@ enum GridCheck {
                 lines.append("You have with you: " + a.carrying.prefix(6).joined(separator: ", ") + ".")
             }
 
-            // Others in the room: brief and natural (they're real people in the space, not frozen props).
+            // Others in the room: brief, honest, dual-POV snapshots so the storyteller never invents
+            // clothes, positions, or facing—even when someone is behind you while your partner sees them.
             let focusedIDs = Set(focused.compactMap { r.named($0.name)?.id })
             var others: [String] = []
             for p in r.people where p.id != me.id && !focusedIDs.contains(p.id) {
@@ -276,26 +277,36 @@ enum GridCheck {
                 if let role = c?.role, !role.isEmpty { o += " (" + role + ")" }
                 let pr = Cards.pronoun(c?.name ?? p.name, in: a)
                 if !pr.isEmpty { o += " [" + pr + "]" }
+                let pov = Inquiry.sightlineNote(viewer: me, partner: partnerThing, target: p, in: r)
+                let seatSpot: String = {
+                    if let seat = r.thing(p.on) { return "sitting on " + Fovea.bare(seat.name) }
+                    if let g = Fovea.gridSpot(a, p.name) { return g }
+                    return "in the room"
+                }()
                 switch RoomGrid.seen(r, from: me, to: p) {
-                case .behind:
-                    o += ", behind you (heard, not seen)"
-                case .hidden(let by):
-                    o += ", out of sight behind " + Fovea.bare(by)
+                case .behind, .hidden:
+                    o += ": " + seatSpot + " (" + pov + ")"
                 case .front, .side:
                     if detailed, let g = Fovea.gridSpot(a, p.name) {
-                        o += ", " + g
-                    }
-                    if let doing = w?.doing, !doing.isEmpty {
-                        o += ", " + Fovea.clip(doing, 45)
+                        o += ": " + g
+                    } else {
+                        o += ": " + seatSpot
                     }
                 }
+                let doing = (w?.doing.isEmpty == false ? w!.doing : p.doing)
+                if !doing.isEmpty { o += ", " + Fovea.clip(doing, 50) }
+                let dress = Fovea.outfit(p, c)
+                if !dress.isEmpty { o += "; wearing " + Fovea.clip(dress, 75) }
+                if detailed, let c, !c.looks.isEmpty { o += "; " + Fovea.clip(c.looks, 65) }
                 others.append(o)
+                if others.count >= 4 { break }
             }
             if !others.isEmpty {
                 lines.append("Also in the room (mostly keeping to themselves unless brought in): " + others.joined(separator: "; ") + ".")
             }
 
-            // Full room objects & doors only when looking around, moving, or interacting with space.
+            // Room landmarks & exits: full view when looking around/moving, compact 1-line anchor
+            // during conversation so the room stays physically real without inventing fixtures.
             if detailed {
                 let inView = r.objects.filter { o in
                     guard o.icon != "rug" else { return false }
@@ -316,6 +327,17 @@ enum GridCheck {
                 let exits = r.doors.filter { !$0.leadsTo.isEmpty }.map { "a door to " + $0.leadsTo }
                 if !exits.isEmpty {
                     lines.append("Ways out: " + exits.joined(separator: ", ") + ".")
+                }
+            } else {
+                var seenNames = Set<String>()
+                let landmarks = r.objects.filter { $0.icon != "rug" }.compactMap { o -> String? in
+                    let label = Fovea.bare(o.name)
+                    return seenNames.insert(label.lowercased()).inserted ? label : nil
+                }
+                let exits = r.doors.filter { !$0.leadsTo.isEmpty }.map { "door to " + $0.leadsTo }
+                let roomBits = Array(landmarks.prefix(7)) + Array(exits.prefix(2))
+                if !roomBits.isEmpty {
+                    lines.append("Around the room (real fixtures here—don't re-describe unless asked, and don't invent others): " + roomBits.joined(separator: ", ") + ".")
                 }
             }
         } else {

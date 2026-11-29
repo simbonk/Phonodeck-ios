@@ -391,6 +391,70 @@ enum ReadChecks {
         check(!StoryEngine.releasedHolding("menu"), "releasedHolding should be false for 'menu'")
         check(!StoryEngine.releasedHolding("same as before"), "releasedHolding should be false for 'same as before'")
 
+        // Fixed bar/tabletop fixtures must never be holdable; inline markdown asterisks must be stripped.
+        check(!StoryEngine.holdable("the brass taps and steaming coffee pot"), "brass taps must not be holdable")
+        check(!StoryEngine.holdable("warm green glass bar lamp"), "bar lamp must not be holdable")
+        check(!StoryEngine.holdable("crackling brass-horn gramophone"), "gramophone must not be holdable")
+        check(StoryEngine.tidy("He sets it down with a soft *clink* and sighs **quietly**.") == "He sets it down with a soft clink and sighs quietly.",
+              "tidy should strip inline markdown asterisks")
+
+        // Questions about another person or requests for an apple must NOT trigger opensUp.
+        check(!StoryEngine.opensUp("Can you tell me what that pretty lady over there is wearing??"),
+              "asking about another person's outfit must not trigger opensUp")
+        check(!StoryEngine.opensUp("Do you think can have one of those apples? I forgot to eat."),
+              "asking for an apple must not trigger opensUp")
+
+        // Fovea.items must preserve all character facts, wants, and ties (never wiped by 3-keyword age fact dedup).
+        if let speakeasy = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            let fItems = Fovea.items(speakeasy, input: "Tell me about her", asking: true)
+            let joined = fItems.map(\.text).joined(separator: "\n")
+            check(joined.contains("Bakersfield"), "Fovea.items dropped Walter's Bakersfield fact")
+            check(joined.contains("1923"), "Fovea.items dropped Walter's ties with Dolores")
+            check(joined.contains("What drives Walter Pruitt"), "Fovea.items dropped Walter's wants")
+
+            // GridCheck.grounding includes Dolores's real outfit, dual-POV sightline, and room landmarks even on talk turns.
+            let ground = GridCheck.grounding(in: speakeasy, focused: Fovea.facing(speakeasy), detailed: false, showReach: false).joined(separator: "\n")
+            check(ground.lowercased().contains("mustard wool cardigan"), "GridCheck.grounding missing Dolores's real outfit: \(ground)")
+            check(ground.contains("CAN see them clearly"), "GridCheck.grounding missing dual-POV partner sightline: \(ground)")
+            check(ground.contains("Around the room"), "GridCheck.grounding missing compact room landmarks on talk turn")
+
+            // fastTalkRead sets going = "staying" so quiet 1-call rebuild stays enabled.
+            let fast = StoryEngine.fastTalkRead(in: speakeasy, input: "I say: \"Rough storm tonight.\"", action: "")
+            check(fast?.going == "staying" && fast?.to == "Walter Pruitt", "fastTalkRead should set going='staying' (got \(String(describing: fast?.going)))")
+
+            // Guided AI Inquiry Mode: shouldRun, category/target parsers, and ground-truth assembly.
+            check(Inquiry.shouldRun(input: "I say: \"It’s dark in here. Can you tell me what that pretty lady over there is wearing??\"", parts: nil),
+                  "Inquiry.shouldRun should trigger on outfit question")
+            check(Inquiry.shouldRun(input: "Hey, what's going on in this room right now?", parts: nil),
+                  "Inquiry.shouldRun should trigger on room question")
+            check(!Inquiry.shouldRun(input: "Yes sir, just back from Vicksburg. We lost some good men down there.", parts: nil),
+                  "Inquiry.shouldRun should skip plain conversational statement")
+            let cats = Inquiry.parseCategories(#"{"needs":["clothing","relationship"]}"#)
+            check(cats == [.clothing, .relationship], "Inquiry.parseCategories failed: \(cats)")
+            let synCats = Inquiry.parseCategories(#"{"needs":["outfit","ties","recall"]}"#)
+            check(synCats == [.clothing, .relationship, .pastDialogue], "Inquiry.parseCategories synonym mapping failed: \(synCats)")
+            let objs = Inquiry.objectMenu(in: speakeasy)
+            let targs = Inquiry.parseTargets(#"{"people":["Dolores Vega"],"objects":["crackling brass-horn gramophone"],"recall_query":"studio rent"}"#, in: speakeasy, objects: objs)
+            check(targs.people == ["Dolores Vega"] && targs.objects == ["crackling brass-horn gramophone"] && targs.recallQuery == "studio rent",
+                  "Inquiry.parseTargets failed: \(targs)")
+            let assembled = Inquiry.assemble(in: speakeasy, partner: "Walter Pruitt", categories: [.clothing, .relationship], targets: targs)
+            let secText = assembled.sections.joined(separator: "\n")
+            check(secText.lowercased().contains("mustard wool cardigan") && secText.contains("1923") && secText.contains("CAN see them clearly"),
+                  "Inquiry.assemble missing outfit/ties/dual-POV: \(secText)")
+            check(assembled.askedAboutOthers == ["Dolores Vega"] && !assembled.askedPartnerLife,
+                  "Inquiry.assemble should mark askedAboutOthers=[Dolores Vega] and askedPartnerLife=false")
+            let roomInq = Inquiry.assemble(in: speakeasy, partner: "Walter Pruitt", categories: [.room], targets: Inquiry.Targets())
+            check(roomInq.forceDetailedRoom && roomInq.sections.joined(separator: "\n").contains("gramophone"),
+                  "Inquiry.assemble(.room) should set forceDetailedRoom and list room objects")
+
+            // Looks.belongings must not match "has lived" / "has been" facts.
+            var movedAdv = speakeasy
+            movedAdv.roomID = UUID() // simulate being in another room where Walter isn't on the map
+            let belong = Looks.answer(Looks.Look(kind: .belongings, target: "Walter Pruitt"), in: movedAdv).text
+            check(!belong.contains("has lived") && belong.lowercased().contains("white shirt"),
+                  "Looks.belongings should return card outfit and never 'has lived': \(belong)")
+        }
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

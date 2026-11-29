@@ -221,16 +221,24 @@ enum Fovea {
     /// Every card item that could matter to this moment, for the gate to mark.
     static func items(_ a: Adventure, input: String, asking: Bool) -> [Item] {
         var out: [Item] = []
+        let castWords: Set<String> = Set(a.cast.flatMap { Continuity.wordSet($0.name) })
+        let dedupKinds: Set<String> = ["around", "have", "sound", "fact"]
         func add(_ kind: String, _ text: String) {
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard t.count > 2, !out.contains(where: { $0.text == t }) else { return }
-            // Near-copies ("a crackling jazz record", "a cracking jazz record"; "You have: wet boots"
-            // and "You are wearing wet boots") are offered once.
-            let words = Cards.keywords(t)
-            if kind != "private", words.count >= 2, out.contains(where: { o in
-                let w = Cards.keywords(o.text)
-                return Double(words.intersection(w).count) >= Double(min(words.count, w.count)) * 0.6
-            }) { return }
+            // Near-copies among environmental/inventory lines ("a crackling jazz record" vs
+            // "a cracking jazz record") are offered once. Character cards (facts, wants, ties,
+            // feelings, knows, between, private) are NEVER dropped just because they share the
+            // character's name (e.g. "Walter Pruitt is 34 years old." sharing 2/3 keywords with
+            // every other Walter Pruitt line).
+            if dedupKinds.contains(kind) {
+                let words = Cards.keywords(t).subtracting(castWords)
+                if words.count >= 2, out.contains(where: { o in
+                    guard dedupKinds.contains(o.kind) else { return false }
+                    let w = Cards.keywords(o.text).subtracting(castWords)
+                    return w.count >= 2 && Double(words.intersection(w).count) >= Double(min(words.count, w.count)) * 0.7
+                }) { return }
+            }
             // What someone keeps close can hold three sentences; everything else is one short line.
             out.append(Item(kind: kind, text: clip(t, kind == "private" ? 600 : 170)))
         }
@@ -379,7 +387,8 @@ enum Fovea {
         Keep the rhythm brisk and conversational for audio: get to their reaction and spoken words quickly instead of pausing for long narrator preamble, and let ordinary back-and-forth land around 70–140 words (longer only when they're truly telling a story).
 
         Keep it grounded:
-        - Stay true to the setting and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked.
+        - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
+        - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
         - Leave natural room for the player to answer—never a list of options.
         """ : """
@@ -388,7 +397,8 @@ enum Fovea {
         Make the place and the people feel unmistakably real—ordinary, solid humans with their own rhythms, small habits, and distinct voices. Paint the place richly when the player arrives or looks around; otherwise focus on what changes and how the people react in their own words.
 
         Keep it grounded:
-        - Keep to the physical layout and people below so nothing teleports or appears from nowhere.
+        - Keep to the physical layout, outfits, objects, and people below so nothing teleports or appears from nowhere, and never invent clothes or fixtures that contradict the room.
+        - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
         - Leave natural room for the player to respond—never a list of options.
@@ -425,7 +435,8 @@ enum Fovea {
     /// as a real dialogue while still staying anchored to the room grid and character cards.
     static func sceneContext(_ a: Adventure, arrived: Bool, roomAsked: Bool, talk: Bool,
                              events: [String], kept: [Item], talkTo: String? = nil,
-                             also: String = "", reach showReach: Bool = false) -> String {
+                             also: String = "", reach showReach: Bool = false,
+                             inquirySections: [String] = []) -> String {
         var sections: [String] = []
 
         // 1. Who the player is with right now.
@@ -482,6 +493,10 @@ enum Fovea {
                         let bits = [c.voice.isEmpty ? "" : "Voice: " + clip(c.voice, 140), c.habit.isEmpty ? "" : "Habit: " + clip(c.habit, 120)].filter { !$0.isEmpty }
                         if !bits.isEmpty { line += " " + bits.joined(separator: ". ") + "." }
                     }
+                    let dress = a.room?.named(name).map { outfit($0, c) } ?? c.wears
+                    if !dress.isEmpty {
+                        line += " Wearing: " + clip(dress, 90) + "."
+                    }
                 }
                 who.append(line)
             }
@@ -495,7 +510,13 @@ enum Fovea {
             sections.append("## RELEVANT DETAILS\n" + kept.map { "- " + $0.text }.joined(separator: "\n"))
         }
 
-        // 5. Real events or lookups for this moment (only when non-empty).
+        // 5. Guided Inquiry Mode ground truth (exact outfits, sightlines, ties, object cards, or recalled dialogue).
+        let cleanInquiry = inquirySections.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !cleanInquiry.isEmpty {
+            sections.append("## GROUND TRUTH FOR THIS QUESTION\n" + cleanInquiry.joined(separator: "\n\n"))
+        }
+
+        // 6. Real events or lookups for this moment (only when non-empty).
         let cleanEvents = events.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if !cleanEvents.isEmpty {
             sections.append("## THIS MOMENT\n" + cleanEvents.map { "- " + $0 }.joined(separator: "\n"))

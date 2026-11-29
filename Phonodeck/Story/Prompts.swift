@@ -175,7 +175,7 @@ enum Prompts {
         "What is " + who + " doing at the end of the moment, in a few words? {\"doing\":\"a few words\"}"
     }
     static let rebuildCarrying = """
-    What objects does the player hold or carry in their hands or pockets at the end of the moment? Leave out who the player is, parts of their body, clothes they are already wearing, and anything they gave away, paid, ate, drank or put down; ordering something is not having it. {"has":["2-5 words each"]}
+    What portable items does the player hold or carry in their hands or pockets at the end of the moment? Leave out who the player is, parts of their body, clothes or parts of clothes they are wearing (coats, jackets, uniforms, trousers, hats, buttons), and anything they gave away, paid, ate, drank or put down; ordering something is not having it. [] if none. {"has":["2-5 words each"]}
     """
     static let rebuildThings = """
     What notable things did the story show in the place the player is in? {"things":["2-6 words each, e.g. 'a cast-iron stove'"]}
@@ -203,7 +203,7 @@ enum Prompts {
     QUESTION: Does the new message bring in, or have the player meet, a person who is not in PEOPLE? {"new":"yes or no","name":"their name only if the message gives one, e.g. 'Mr. Elias' or 'her boss'; empty if it gives none (never make one up)","role":"what they are, in the message's own words, two to four words, e.g. 'police inspector' or 'girl selling newspapers'; empty if no"}
     """
     static let rebuildBody = """
-    How is the player, physically, at the end of the moment (wet or dry, warm or cold, tired, hurt, how much they have drunk)? Only what the story shows. {"body":"a few words, e.g. 'soaked and cold, one drink in'"}
+    How is the player, physically, at the end of the moment (wet or dry, warm or cold, tired, hungry, hurt)? Mention only what this moment actually shows—never invent drinks or injuries; leave empty if nothing changed. {"body":"a few plain words from this moment, or empty"}
     """
     static let rebuildGoal = """
     Did this moment reach a real part of THE GOAL that is not already in REACHED SO FAR (for example, someone actually shared what the goal asks to hear)? Being served, greeted, seated or kept company is not progress. {"closer":"yes or no","how":"if yes: one short sentence saying what was reached; otherwise empty"}

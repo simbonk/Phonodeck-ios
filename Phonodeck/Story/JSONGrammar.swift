@@ -749,5 +749,42 @@ enum JSONGrammar {
             common,
         ].joined(separator: "\n")
     }
+
+    /// Guided Inquiry Mode Step 1: pick up to 3 world-property categories, or [].
+    static let inquiryCategories: String = {
+        let cats = Inquiry.Category.allCases.map(\.rawValue)
+        return [
+            "root ::= \"{\" ws " + key("needs") + " needs ws \"}\"",
+            #"needs ::= "[" ws ( cat ( "," ws cat ){0,2} )? ws "]""#,
+            choice("cat", cats),
+            common,
+        ].joined(separator: "\n")
+    }()
+
+    /// Guided Inquiry Mode Step 2: pick concrete people, objects, and/or a recall search phrase.
+    static func inquiryTargets(people: [String], objects: [String]) -> String {
+        let p = safe(people, max: 50)
+        let o = safe(objects, max: 55)
+        let peopleRule = p.isEmpty
+            ? #"people ::= "[" ws "]""#
+            : #"people ::= "[" ws ( pn ( "," ws pn ){0,2} )? ws "]""#
+        let objRule = o.isEmpty
+            ? #"objs ::= "[" ws "]""#
+            : #"objs ::= "[" ws ( ob ( "," ws ob ){0,2} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + [
+                key("people") + " people",
+                key("objects") + " objs",
+                key("recall_query") + " s60",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            peopleRule,
+            objRule,
+            p.isEmpty ? "" : choice("pn", p),
+            o.isEmpty ? "" : choice("ob", o),
+            capped("s60", 60),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
 }
+
 
