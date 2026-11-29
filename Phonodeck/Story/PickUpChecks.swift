@@ -41,6 +41,9 @@ enum PickUpChecks {
 
             let askBack = TurnRouter.parseItemAction(#"{"action":"ask_back","item":"oilskin bag","recipient":""}"#, in: speakeasy)
             check(askBack.kind == .askBack && askBack.item == "oilskin bag", "parseItemAction(ask_back) failed: \(askBack)")
+
+            let needCheck = TurnRouter.parseItemAction(#"{"action":"need_check","item":"","recipient":""}"#, in: speakeasy)
+            check(needCheck.kind == .needCheck, "parseItemAction(need_check) failed: \(needCheck)")
         }
 
         failures = bad

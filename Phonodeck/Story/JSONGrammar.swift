@@ -799,43 +799,29 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    /// Unified AI Turn Router grammar (to, also_to, about, move, items, inquiry, cast_event, cast_who, asks_name, player_name, skips_hours, weather).
+    /// Lean 5-field move-first AI Turn Router grammar (`move`, `to`, `about`, `inquiry`, `extra`).
     static func turnRouter(people: [String], allPeople: [String]) -> String {
-        let here = safe(["nobody"] + people, max: 50)
-        let hereNone = safe(["none"] + people, max: 50)
-        let allNone = safe(["none"] + allPeople, max: 50)
+        let toOpts = safe(["nobody", "both"] + people, max: 50)
+        let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("to") + " pn",
-                key("also_to") + " pnone",
-                key("about") + " anone",
                 key("move") + " mv",
-                key("items") + " it",
+                key("to") + " pn",
+                key("about") + " anone",
                 key("inquiry") + " yn",
-                key("cast_event") + " ce",
-                key("cast_who") + " s45",
-                key("asks_name") + " na",
-                key("player_name") + " s40",
-                key("skips_hours") + " num",
-                key("weather") + " s50",
+                key("extra") + " ex",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
-            choice("pn", here.isEmpty ? ["nobody"] : here),
-            choice("pnone", hereNone.isEmpty ? ["none"] : hereNone),
-            choice("anone", allNone.isEmpty ? ["none"] : allNone),
             choice("mv", ["stay", "in_room", "leave_room"]),
-            choice("it", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
+            choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
+            choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
             choice("yn", ["yes", "no"]),
-            choice("ce", ["none", "arrival", "departure", "return"]),
-            choice("na", ["none", "partner", "other", "self_intro"]),
-            #"num ::= [0-9]{1,2}"#,
-            capped("s40", 40),
-            capped("s45", 45),
-            capped("s50", 50),
+            #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
+            choice("tag", ["item", "cast_event", "name", "time_weather"]),
             common,
         ].joined(separator: "\n")
     }
 
-    /// AI Item Action resolver grammar (action, item, recipient).
+    /// AI Item Action resolver grammar (`action`, `item`, `recipient`).
     static func itemAction(people: [String]) -> String {
         let rec = safe([""] + people, max: 50)
         return [
@@ -844,12 +830,45 @@ enum JSONGrammar {
                 key("item") + " s50",
                 key("recipient") + " rec",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
-            choice("act", ["none", "take", "put_down", "hand_over", "ask_back"]),
+            choice("act", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
             choice("rec", rec.isEmpty ? [""] : rec),
             capped("s50", 50),
             common,
         ].joined(separator: "\n")
     }
+
+    /// Tiny cast-event specialist grammar (`event`, `who`).
+    static let castEvent: String = [
+        "root ::= \"{\" ws " + [
+            key("event") + " ev",
+            key("who") + " s45",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("ev", ["none", "arrival", "departure", "return"]),
+        capped("s45", 45),
+        common,
+    ].joined(separator: "\n")
+
+    /// Tiny name/intro specialist grammar (`asks_name`, `player_name`).
+    static let nameEvent: String = [
+        "root ::= \"{\" ws " + [
+            key("asks_name") + " na",
+            key("player_name") + " s40",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("na", ["none", "partner", "other", "self_intro"]),
+        capped("s40", 40),
+        common,
+    ].joined(separator: "\n")
+
+    /// Tiny time/weather specialist grammar (`skips_hours`, `weather`).
+    static let timeWeather: String = [
+        "root ::= \"{\" ws " + [
+            key("skips_hours") + " num",
+            key("weather") + " s50",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        #"num ::= [0-9]{1,2}"#,
+        capped("s50", 50),
+        common,
+    ].joined(separator: "\n")
 
     /// Rebuild wants + learned + between + warms_up grammar.
     static let wants: String = [

@@ -390,7 +390,7 @@ enum ReadChecks {
             check(AmbientSoundscape.mood(for: speakeasy) == .rainIndoors,
                   "Speakeasy room.soundscape should resolve to .rainIndoors (got \(AmbientSoundscape.mood(for: speakeasy)))")
 
-            // Unified AI TurnRouter: cast resolution, talk vs. about, in_room vs. leave_room, cast events, self-intro.
+            // Lean 5-field AI TurnRouter + specialist parsers.
             check(TurnRouter.resolvePerson("the bartender", in: speakeasy) == "Walter Pruitt",
                   "TurnRouter.resolvePerson('the bartender') should resolve Walter Pruitt")
             check(TurnRouter.resolvePerson("Dolores Vega (the friendly regular)", in: speakeasy) == "Dolores Vega",
@@ -399,31 +399,43 @@ enum ReadChecks {
                   "TurnRouter.resolvePerson('nobody') should be nil")
 
             let routeAbout = TurnRouter.parseDecision(
-                #"{"to":"Walter Pruitt","also_to":"none","about":"the friendly regular","move":"stay","items":"none","inquiry":"yes","cast_event":"none","cast_who":"","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
+                #"{"move":"stay","to":"Walter Pruitt","about":"the friendly regular","inquiry":"yes","extra":[]}"#,
                 in: speakeasy
             )
             check(routeAbout?.to == "Walter Pruitt" && routeAbout?.about == "Dolores Vega" && routeAbout?.move == .stay && routeAbout?.inquiry == true,
                   "TurnRouter.parseDecision(asking Walter about Dolores) failed: \(String(describing: routeAbout))")
 
             let routeApproach = TurnRouter.parseDecision(
-                #"{"to":"the bartender","also_to":"none","about":"none","move":"in_room","items":"none","inquiry":"no","cast_event":"none","cast_who":"","asks_name":"self_intro","player_name":"Sam","skips_hours":0,"weather":""}"#,
+                #"{"move":"in_room","to":"the regular","about":"none","inquiry":"no","extra":["name"]}"#,
                 in: speakeasy
             )
-            check(routeApproach?.to == "Walter Pruitt" && routeApproach?.move == .inRoom && routeApproach?.asksName == .selfIntro && routeApproach?.playerName == "Sam",
-                  "TurnRouter.parseDecision(approach bartender + self_intro) failed: \(String(describing: routeApproach))")
+            check(routeApproach?.move == .inRoom && routeApproach?.to == "Dolores Vega" && routeApproach?.about.isEmpty == true && routeApproach?.inquiry == false && routeApproach?.extras == [.name],
+                  "TurnRouter.parseDecision(approach regular + intro) failed: \(String(describing: routeApproach))")
+
+            let routeBoth = TurnRouter.parseDecision(
+                #"{"move":"stay","to":"both","about":"none","inquiry":"no","extra":[]}"#,
+                in: speakeasy
+            )
+            check(routeBoth?.to == "Walter Pruitt" && routeBoth?.alsoTo == "Dolores Vega",
+                  "TurnRouter.parseDecision(both) should populate to and alsoTo: \(String(describing: routeBoth))")
 
             let routeLeave = TurnRouter.parseDecision(
-                #"{"to":"Walter Pruitt","also_to":"none","about":"none","move":"leave_room","items":"none","inquiry":"no","cast_event":"none","cast_who":"","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
+                #"{"move":"leave_room","to":"Walter Pruitt","about":"none","inquiry":"no","extra":[]}"#,
                 in: speakeasy
             )
             check(routeLeave?.move == .leaveRoom, "TurnRouter.parseDecision(leave_room) failed: \(String(describing: routeLeave))")
 
-            let routeNpcDeparts = TurnRouter.parseDecision(
-                #"{"to":"Walter Pruitt","also_to":"none","about":"none","move":"leave_room","items":"none","inquiry":"no","cast_event":"departure","cast_who":"Dolores","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
-                in: speakeasy
-            )
-            check(routeNpcDeparts?.castEvent == .departure && routeNpcDeparts?.castWho == "Dolores Vega" && routeNpcDeparts?.move == .stay,
-                  "TurnRouter.parseDecision(NPC departure) must keep player staying: \(String(describing: routeNpcDeparts))")
+            let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
+            check(castDep.kind == .departure && castDep.who == "Dolores Vega",
+                  "TurnRouter.parseCastAction(departure) failed: \(castDep)")
+
+            let nameIntro = TurnRouter.parseNameAction(#"{"asks_name":"self_intro","player_name":"Bob Cratchit"}"#)
+            check(nameIntro.kind == .selfIntro && nameIntro.playerName == "Bob Cratchit",
+                  "TurnRouter.parseNameAction(self_intro) failed: \(nameIntro)")
+
+            let twSkip = TurnRouter.parseTimeWeather(#"{"skips_hours":3,"weather":"the rain stops"}"#)
+            check(twSkip.skipsHours == 3 && twSkip.weather == "the rain stops",
+                  "TurnRouter.parseTimeWeather failed: \(twSkip)")
 
             // Locomotion & map-driven perspective redraw:
             // 1. Walking beside someone behind a bar resolves strictly to the guest side (y == 2), never behind the bar (y == 0).

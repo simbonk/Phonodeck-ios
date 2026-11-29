@@ -259,6 +259,10 @@ final class StoryEngine {
     private var inquiryAskedPlayerInfo = false
     /// Unified AI Turn Router decision for this turn.
     private var routedThisTurn: TurnRouter.Decision? = nil
+    /// Name / introduction specialist output for this turn.
+    private var nameAskThisTurn: TurnRouter.NameAction.Kind = .none
+    /// Cast event specialist output for this turn.
+    private var castActionThisTurn = TurnRouter.CastAction()
     /// Item picked up this turn by the AI item resolver (kept so rebuild knows it wasn't just dropped).
     private var pickedThisTurn = ""
 
@@ -1972,8 +1976,7 @@ final class StoryEngine {
         return low.range(of: cue, options: .regularExpression) != nil
     }
 
-    /// Unified AI Turn Router: one compact, unbiased JSON call (~45–60 tokens) that reads the
-    /// player's turn against the room's actual cast, roles, positions, and inventory.
+    /// Lean 5-field AI Turn Router: one compact, move-first JSON pass (~28 output tokens).
     private func routeTurn(_ a: Adventure, input: String, lastReply: String) async -> TurnRouter.Decision? {
         let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
         let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
@@ -1983,7 +1986,7 @@ final class StoryEngine {
             system: nil,
             prompt: prompt,
             options: .init(
-                maxTokens: 140,
+                maxTokens: 70,
                 temperature: 0.1,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.turnRouter(people: herePeople, allPeople: allPeople)
@@ -1994,8 +1997,7 @@ final class StoryEngine {
         return TurnRouter.parseDecision(raw, in: a)
     }
 
-    /// Gated AI Item Action Resolver: runs ONLY when `TurnRouter` signals an object interaction
-    /// (`take`, `put_down`, `hand_over`, `ask_back`). 0 ms on all other turns.
+    /// Gated AI Item Action Resolver: runs ONLY when `TurnRouter` tags `"item"` (0 ms otherwise).
     private func resolveItemAction(_ a: Adventure, input: String, lastReply: String) async -> TurnRouter.ItemAction {
         let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
         let prompt = TurnRouter.itemPrompt(in: a, input: input, lastReply: lastReply)
@@ -2013,6 +2015,48 @@ final class StoryEngine {
         noteQ("turn", "What object changes hands?", raw, since: q0)
         guard !Task.isCancelled else { return TurnRouter.ItemAction() }
         return TurnRouter.parseItemAction(raw, in: a)
+    }
+
+    /// Gated AI Cast Event Resolver: runs ONLY when `TurnRouter` tags `"cast_event"` (0 ms otherwise).
+    private func resolveCastAction(_ a: Adventure, input: String) async -> TurnRouter.CastAction {
+        let prompt = TurnRouter.castPrompt(in: a, input: input)
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: prompt,
+            options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.castEvent)
+        )) ?? ""
+        noteQ("turn", "Did someone arrive, leave, or return?", raw, since: q0)
+        guard !Task.isCancelled else { return TurnRouter.CastAction() }
+        return TurnRouter.parseCastAction(raw, in: a)
+    }
+
+    /// Gated AI Name / Introduction Resolver: runs ONLY when `TurnRouter` tags `"name"` (0 ms otherwise).
+    private func resolveNameAction(input: String) async -> TurnRouter.NameAction {
+        let prompt = TurnRouter.namePrompt(input: input)
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: prompt,
+            options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.nameEvent)
+        )) ?? ""
+        noteQ("turn", "Are names asked or given?", raw, since: q0)
+        guard !Task.isCancelled else { return TurnRouter.NameAction() }
+        return TurnRouter.parseNameAction(raw)
+    }
+
+    /// Gated AI Time / Weather Resolver: runs ONLY when `TurnRouter` tags `"time_weather"` (0 ms otherwise).
+    private func resolveTimeWeather(input: String) async -> TurnRouter.TimeWeatherAction {
+        let prompt = TurnRouter.timeWeatherPrompt(input: input)
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: prompt,
+            options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.timeWeather)
+        )) ?? ""
+        noteQ("turn", "Did time or weather change?", raw, since: q0)
+        guard !Task.isCancelled else { return TurnRouter.TimeWeatherAction() }
+        return TurnRouter.parseTimeWeather(raw)
     }
 
     /// Step 2 of Scene Transitions (runs ONLY after `isLeavingPlace` confirms the player is leaving):
@@ -2442,6 +2486,8 @@ final class StoryEngine {
         inquiryAskedAboutOthers = []
         inquiryAskedPlayerInfo = false
         routedThisTurn = nil
+        nameAskThisTurn = .none
+        castActionThisTurn = TurnRouter.CastAction()
         pickedThisTurn = ""
         arrivedThisTurn = false
         arrivedTogetherThisTurn = false
@@ -2489,101 +2535,95 @@ final class StoryEngine {
         if hidden { traceBlock("OPENING", "(no player words: the app asks for the opening scene)") } else { traceBlock("YOU SAID", input) }
         if !hidden { step("You said → " + clip(input.replacingOccurrences(of: "\n", with: " "), 140)) }
 
-        // 1. Unified AI Turn Router: one compact JSON pass replaces fastTalkRead, heavy LOOK,
-        //    isLeavingPlace, and brittle item/cast/target/name regexes.
+        // 1. Lean 5-field AI Turn Router (`move`, `to`, `about`, `inquiry`, `extra`).
+        //    Specialists run ONLY when tagged in `extra` (0 ms on ordinary turns).
         var read: PlayerRead? = nil
         var extra: [String] = []
         let context = readContext(a, input: input)
         if !hidden, !playerNarrates {
             stage = "Reading your turn"
             lapFrom = Date()
-            let decision = await routeTurn(a, input: input, lastReply: lastGMBefore)
+            var decision = await routeTurn(a, input: input, lastReply: lastGMBefore)
             guard !Task.isCancelled else { adventure = snapshot; return }
             lap("route")
-            routedThisTurn = decision
 
             var r = PlayerRead()
-            if let d = decision {
+            // Skip redundant 6 s `planMoment` LLM call on routed turns (0 ms grid rotation still runs!).
+            r.plan = ["avoids": "no", "gets_up": "no", "needs": ""]
+            if var d = decision {
                 r.to = d.to
                 r.alsoTo = d.alsoTo
                 r.going = d.move == .leaveRoom ? "somewhere new" : ""
-                // Self-introduction / player name from AI router.
-                if d.asksName == .selfIntro { introduced = true }
-                if !d.playerName.isEmpty, a.playerName.isEmpty {
-                    a.playerName = d.playerName
-                    if let i = a.lore.firstIndex(where: \.isPlayer) { a.lore[i].name = d.playerName }
-                    namesThisTurn.append(d.playerName + " (you)")
-                    introduced = true
-                }
-                // Explicit time skip & weather change from AI router.
-                if let c = a.clock, Continuity.laterBy(input, clock: c) == nil, Continuity.statedTime(input, near: c) == nil,
-                   d.skipsHours > 0, d.skipsHours <= 72 {
-                    a.clock = c + d.skipsHours * 60
-                    a.storyTime = Continuity.storyTime(clock: c + d.skipsHours * 60, old: a.storyTime)
-                    adventure?.clock = a.clock
-                    adventure?.storyTime = a.storyTime
-                    skippedThisTurn = true
-                    step("Time skipped → " + Self.span(d.skipsHours * 60) + ", now " + Continuity.clockText(c + d.skipsHours * 60))
-                }
-                if !d.weather.isEmpty, Continuity.grounded(d.weather, in: Continuity.wordSet(input), share: 0.45), var rm = a.room {
-                    rm.outside = clip(d.weather, 100)
-                    a.room = rm
-                    adventure?.room = rm
-                    step("The weather now → " + d.weather)
-                }
-                // Cast events: returning or departing NPCs narrated by the player.
-                if d.castEvent == .returning, !d.castWho.isEmpty {
-                    returnerThisTurn = d.castWho
-                    bringBack(&a, d.castWho)
-                    adventure?.whereabouts = a.whereabouts
-                    adventure?.room = a.room
-                    step("Who is back? → " + d.castWho + " (comes back in; you stay)")
-                } else if d.castEvent == .departure, !d.castWho.isEmpty {
-                    leaverThisTurn = d.castWho
-                    r.going = ""
-                    r.newPlace = ""
-                    step("Who is leaving? → " + d.castWho + " (not you: you stay)")
-                }
                 let routeTags = [
-                    "to=" + (d.to.isEmpty ? "nobody" : d.to),
-                    d.about.isEmpty ? "" : "about=" + d.about,
                     "move=" + d.move.rawValue,
-                    d.items == .none ? "" : "items=" + d.items.rawValue,
+                    "to=" + (d.to.isEmpty ? "nobody" : d.to),
+                    d.alsoTo.isEmpty ? "" : "also=" + d.alsoTo,
+                    d.about.isEmpty ? "" : "about=" + d.about,
                     d.inquiry ? "inquiry=yes" : "",
-                    d.castEvent == .none ? "" : "cast=" + d.castEvent.rawValue + (d.castWho.isEmpty ? "" : "(\(d.castWho))"),
+                    d.extras.isEmpty ? "" : "extra=" + d.extras.map(\.rawValue).sorted().joined(separator: "+"),
                 ].filter { !$0.isEmpty }.joined(separator: ", ")
                 step("Route → " + routeTags)
-            } else {
-                // Fallback if router failed to parse: stay with current engaged partner.
-                let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
-                if engaged.count == 1 { r.to = engaged[0].name }
-            }
-            read = r
 
-            // 1b. Gated AI Item Action Resolver (0 ms when items == .none).
-            if let d = decision, d.items != .none {
-                if d.items == .needCheck {
-                    stage = "Could you do that?"
-                    lapFrom = Date()
-                    let have: String = a.carrying.isEmpty ? "nothing in particular" : a.carrying.joined(separator: "; ")
-                    let props: String = Cards.props(a).prefix(8).joined(separator: "; ")
-                    let q: String = context + "\n\nTHE PLAYER HAS: " + have + "\nAROUND THEM: " + (props.isEmpty ? "nothing notable" : props) + "\n\n" + Prompts.canDo + "\nThe form:"
-                    let q0 = Date()
-                    let raw = (try? await llm.complete(system: nil, prompt: q,
-                                                       options: .init(maxTokens: 50, temperature: 0.2, repetitionPenalty: 1.1, grammar: JSONGrammar.yesNo("can", then: "missing", chars: 60)))) ?? ""
-                    noteQ("turn", "Could you do that?", raw, since: q0)
+                // 1a. Name / Introduction specialist (0 ms unless tagged).
+                if d.extras.contains(.name) {
+                    let na = await resolveNameAction(input: input)
                     guard !Task.isCancelled else { adventure = snapshot; return }
-                    lap("could you do that")
-                    let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
-                    let can: String = (m["can"] as? String) ?? "yes"
-                    let missing: String = ((m["missing"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
-                    if can == "no", missing.count > 2, !Self.echoesPrompt(missing) {
-                        extra.append("THE PLAYER CANNOT DO THAT AS SAID: they have no " + missing + ". Show it not working, plainly and kindly; nothing appears from nowhere.")
-                        step("Could you do that? → no, missing: " + missing)
-                    } else {
-                        step("Could you do that? → yes")
+                    nameAskThisTurn = na.kind
+                    if na.kind == .selfIntro { introduced = true }
+                    if !na.playerName.isEmpty, a.playerName.isEmpty {
+                        a.playerName = na.playerName
+                        if let i = a.lore.firstIndex(where: \.isPlayer) { a.lore[i].name = na.playerName }
+                        namesThisTurn.append(na.playerName + " (you)")
+                        introduced = true
                     }
-                } else {
+                }
+
+                // 1b. Time / Weather specialist (0 ms unless tagged).
+                if d.extras.contains(.timeWeather) {
+                    let tw = await resolveTimeWeather(input: input)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    if let c = a.clock, Continuity.laterBy(input, clock: c) == nil, Continuity.statedTime(input, near: c) == nil,
+                       tw.skipsHours > 0, tw.skipsHours <= 72 {
+                        a.clock = c + tw.skipsHours * 60
+                        a.storyTime = Continuity.storyTime(clock: c + tw.skipsHours * 60, old: a.storyTime)
+                        adventure?.clock = a.clock
+                        adventure?.storyTime = a.storyTime
+                        skippedThisTurn = true
+                        step("Time skipped → " + Self.span(tw.skipsHours * 60) + ", now " + Continuity.clockText(c + tw.skipsHours * 60))
+                    }
+                    if !tw.weather.isEmpty, Continuity.grounded(tw.weather, in: Continuity.wordSet(input), share: 0.45), var rm = a.room {
+                        rm.outside = clip(tw.weather, 100)
+                        a.room = rm
+                        adventure?.room = rm
+                        step("The weather now → " + tw.weather)
+                    }
+                }
+
+                // 1c. Cast event specialist (0 ms unless tagged).
+                if d.extras.contains(.castEvent) {
+                    let ca = await resolveCastAction(a, input: input)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    castActionThisTurn = ca
+                    if ca.kind == .returning, !ca.who.isEmpty {
+                        returnerThisTurn = ca.who
+                        d.move = .stay
+                        r.going = ""
+                        r.newPlace = ""
+                        bringBack(&a, ca.who)
+                        adventure?.whereabouts = a.whereabouts
+                        adventure?.room = a.room
+                        step("Who is back? → " + ca.who + " (comes back in; you stay)")
+                    } else if ca.kind == .departure, !ca.who.isEmpty {
+                        leaverThisTurn = ca.who
+                        d.move = .stay
+                        r.going = ""
+                        r.newPlace = ""
+                        step("Who is leaving? → " + ca.who + " (not you: you stay)")
+                    }
+                }
+
+                // 1d. Item action specialist (0 ms unless tagged).
+                if d.extras.contains(.item) {
                     stage = "Checking items"
                     lapFrom = Date()
                     let itemAct = await resolveItemAction(a, input: input, lastReply: lastGMBefore)
@@ -2592,6 +2632,27 @@ final class StoryEngine {
                     switch itemAct.kind {
                     case .none:
                         break
+                    case .needCheck:
+                        stage = "Could you do that?"
+                        lapFrom = Date()
+                        let have: String = a.carrying.isEmpty ? "nothing in particular" : a.carrying.joined(separator: "; ")
+                        let props: String = Cards.props(a).prefix(8).joined(separator: "; ")
+                        let q: String = context + "\n\nTHE PLAYER HAS: " + have + "\nAROUND THEM: " + (props.isEmpty ? "nothing notable" : props) + "\n\n" + Prompts.canDo + "\nThe form:"
+                        let q0 = Date()
+                        let raw = (try? await llm.complete(system: nil, prompt: q,
+                                                           options: .init(maxTokens: 50, temperature: 0.2, repetitionPenalty: 1.1, grammar: JSONGrammar.yesNo("can", then: "missing", chars: 60)))) ?? ""
+                        noteQ("turn", "Could you do that?", raw, since: q0)
+                        guard !Task.isCancelled else { adventure = snapshot; return }
+                        lap("could you do that")
+                        let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
+                        let can: String = (m["can"] as? String) ?? "yes"
+                        let missing: String = ((m["missing"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                        if can == "no", missing.count > 2, !Self.echoesPrompt(missing) {
+                            extra.append("THE PLAYER CANNOT DO THAT AS SAID: they have no " + missing + ". Show it not working, plainly and kindly; nothing appears from nowhere.")
+                            step("Could you do that? → no, missing: " + missing)
+                        } else {
+                            step("Could you do that? → yes")
+                        }
                     case .take:
                         if take(itemAct.item), let got = pickedNow {
                             adventure?.carrying = a.carrying
@@ -2604,7 +2665,7 @@ final class StoryEngine {
                             a.carrying.removeAll { $0 == held }
                             putDownThisTurn.append(held)
                             if itemAct.kind == .handOver {
-                                let rec = !itemAct.recipient.isEmpty ? itemAct.recipient : (read?.to ?? "")
+                                let rec = !itemAct.recipient.isEmpty ? itemAct.recipient : r.to
                                 if var rm = a.room, !rec.isEmpty, let idx = rm.things.firstIndex(where: { $0.isPerson && $0.name.caseInsensitiveCompare(rec) == .orderedSame }) {
                                     if !rm.things[idx].holding.contains(where: { Self.similar($0, held) }) {
                                         rm.things[idx].holding.append(clip(held, 50))
@@ -2642,7 +2703,13 @@ final class StoryEngine {
                         }
                     }
                 }
+                decision = d
+            } else {
+                let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
+                if engaged.count == 1 { r.to = engaged[0].name }
             }
+            routedThisTurn = decision
+            read = r
         }
 
         // 2. Settle scene transitions & cast arrivals (gated directly by AI TurnRouter).
@@ -2750,8 +2817,8 @@ final class StoryEngine {
                     step("What changed while you were away? → " + changes.joined(separator: " "))
                 }
             }
-            // Newcomer arrival narrated by the player (gated by AI TurnRouter `cast_event == arrival`).
-            if routedThisTurn?.castEvent == .arrival, !arrivedThisTurn {
+            // Newcomer arrival narrated by the player (gated by AI cast_event specialist).
+            if castActionThisTurn.kind == .arrival, !arrivedThisTurn {
                 stage = "Is someone new coming in?"
                 lapFrom = Date()
                 let q0 = Date()
@@ -2771,8 +2838,8 @@ final class StoryEngine {
                         came = addNewcomer(&a, name: byRole, role: role, about: input + " " + recent, engaged: true)
                     }
                 }
-                if came == nil, let hint = routedThisTurn?.castWho, !hint.isEmpty, let byHint = Self.roleName(hint) {
-                    came = addNewcomer(&a, name: byHint, role: hint, about: input + " " + recent, engaged: true)
+                if came == nil, !castActionThisTurn.who.isEmpty, let byHint = Self.roleName(castActionThisTurn.who) {
+                    came = addNewcomer(&a, name: byHint, role: castActionThisTurn.who, about: input + " " + recent, engaged: true)
                 }
                 if let came {
                     let others: String = a.cast.filter { $0.name != came }.map(\.name).joined(separator: " or ")
@@ -2786,10 +2853,10 @@ final class StoryEngine {
             }
         }
         if fov {
-            foveaTold = revealName(&a, input: input, to: read?.to ?? "", introduced: introduced, routed: routedThisTurn)
+            foveaTold = revealName(&a, input: input, to: read?.to ?? "", introduced: introduced, nameAsk: nameAskThisTurn, about: routedThisTurn?.about ?? "")
             adventure = a
         } else if playerNarrates {
-            let told = revealName(&a, input: input, to: "", introduced: introduced, routed: nil)
+            let told = revealName(&a, input: input, to: "", introduced: introduced)
             if !told.isEmpty { extra.append("NAME: " + told + " Say it in this reply.") }
             adventure = a
         }
@@ -2976,7 +3043,7 @@ final class StoryEngine {
             // truth from room grid, outfits, sightlines, ties, objects, or earlier dialogue.
             let partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
             var inquiryResult = Inquiry.Result()
-            let shouldInquire = routedThisTurn.map { $0.inquiry || !$0.about.isEmpty } ?? Inquiry.shouldRun(input: input, parts: partsThisTurn)
+            let shouldInquire = routedThisTurn.map { $0.inquiry } ?? Inquiry.shouldRun(input: input, parts: partsThisTurn)
             if !arrivedNow, shouldInquire {
                 lapFrom = Date()
                 inquiryResult = await runInquiry(a, input: input, partner: partnerNow)
@@ -3253,7 +3320,7 @@ final class StoryEngine {
         // A name the storyteller made up for the person the player is with is put right in code.
         var nameFix = ""
         if !hidden, !opening {
-            let namey = (routedThisTurn?.asksName ?? .none) != .none || introduced
+            let namey = nameAskThisTurn != .none || introduced
             if let fixed = Self.fixMadeUpName(&a, reply: reply, namey: namey, playerSaid: input) {
                 reply = fixed.reply
                 nameFix = fixed.note
@@ -3300,12 +3367,13 @@ final class StoryEngine {
         if let gr = gridReport { before.append("GRID CHECK: " + gr.summary) }
         if !hidden {
             if let d = routedThisTurn {
-                var parts = ["to \(d.to.isEmpty ? "nobody" : d.to)", "move: \(d.move.rawValue)"]
+                var parts = ["move: \(d.move.rawValue)", "to: \(d.to.isEmpty ? "nobody" : d.to)"]
+                if !d.alsoTo.isEmpty { parts.append("also_to: \(d.alsoTo)") }
                 if !d.about.isEmpty { parts.append("about: \(d.about)") }
-                if d.items != .none { parts.append("items: \(d.items.rawValue)") }
                 if d.inquiry { parts.append("inquiry: yes") }
-                if d.castEvent != .none { parts.append("cast: \(d.castEvent.rawValue)" + (d.castWho.isEmpty ? "" : " (\(d.castWho))")) }
-                if d.asksName != .none { parts.append("asks_name: \(d.asksName.rawValue)") }
+                if !d.extras.isEmpty { parts.append("extra: " + d.extras.map(\.rawValue).sorted().joined(separator: ", ")) }
+                if castActionThisTurn.kind != .none { parts.append("cast: \(castActionThisTurn.kind.rawValue)" + (castActionThisTurn.who.isEmpty ? "" : " (\(castActionThisTurn.who))")) }
+                if nameAskThisTurn != .none { parts.append("asks_name: \(nameAskThisTurn.rawValue)") }
                 before.append("ROUTE: " + parts.joined(separator: " · "))
             } else if read == nil, !playerNarrates {
                 before.append("READ: nothing usable came back; code settled the scene alone")
@@ -3737,13 +3805,13 @@ final class StoryEngine {
                 + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
                 + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
                 + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), one short line starting 'You'; otherwise empty\","
-                + "\"facts\":[\"a concrete fact " + focus + " stated outright that stays true tomorrow (hometown, age, work, family, years here), as one plain sentence with their name; never from a question anyone asked, never small talk or a compliment\"],"
+                + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
                 + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
                 + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
                 + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
                 + "\"npc_left\":\"exact name ONLY if a character plainly walked out of the room in this reply; otherwise empty\","
                 + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\"}\n"
-                + "moved is [] unless a thing plainly changed hands. facts is [] unless something lasting was said aloud.\nThe form:"
+                + "moved is [] unless a thing plainly changed hands. facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
             rebuildStep = "What changed?"
             let t0 = Date()
             let raw = (try? await llm.complete(system: nil, prompt: base + q,
@@ -5769,10 +5837,10 @@ final class StoryEngine {
     /// A name said in the story becomes known: when the player asks someone their name, asks
     /// about someone else's, or introduces themselves (resolved by AI `TurnRouter`). Returns what
     /// the storyteller must say, or "".
-    private func revealName(_ a: inout Adventure, input: String, to: String, introduced: Bool, routed: TurnRouter.Decision? = nil) -> String {
+    private func revealName(_ a: inout Adventure, input: String, to: String, introduced: Bool, nameAsk: TurnRouter.NameAction.Kind = .none, about: String = "") -> String {
         guard a.nameless else { return "" }
-        let askKind: TurnRouter.Decision.NameAsk = {
-            if let r = routed, r.asksName != .none { return r.asksName }
+        let askKind: TurnRouter.NameAction.Kind = {
+            if nameAsk != .none { return nameAsk }
             if introduced { return .selfIntro }
             if let fallback = Continuity.asksName(input) { return fallback == "other" ? .other : .partner }
             return .none
@@ -5795,7 +5863,7 @@ final class StoryEngine {
         } else if askKind == .other {
             revealingOther = true
             let others = hidden.filter { lead(a.lore[$0].name) != lead(addressee) }
-            if let about = routed?.about, !about.isEmpty {
+            if !about.isEmpty {
                 target = others.first { a.lore[$0].name.caseInsensitiveCompare(about) == .orderedSame }
             }
             if target == nil, others.count == 1 {
@@ -5980,7 +6048,7 @@ final class StoryEngine {
         // The person the player asked about (resolved by AI TurnRouter / Inquiry).
         let aboutName = !(routedThisTurn?.about ?? "").isEmpty ? (routedThisTurn?.about ?? "") : (inquiryAskedAboutOthers.first ?? "")
         if !aboutName.isEmpty, let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(aboutName) == .orderedSame }), !Cards.mentions(c, in: reply) {
-            if routedThisTurn?.asksName == .other, knownName(c) {
+            if nameAskThisTurn == .other, knownName(c) {
                 out.append(says("That's " + Cards.first(c.name)))
             } else if !roomAskedThisTurn {
                 let who = Zone.the(label(c))
