@@ -3299,24 +3299,25 @@ final class StoryEngine {
         if !nameFix.isEmpty { before.append("NAME CHECK: " + nameFix) }
         if let gr = gridReport { before.append("GRID CHECK: " + gr.summary) }
         if !hidden {
-            if read == nil, !playerNarrates {
+            if let d = routedThisTurn {
+                var parts = ["to \(d.to.isEmpty ? "nobody" : d.to)", "move: \(d.move.rawValue)"]
+                if !d.about.isEmpty { parts.append("about: \(d.about)") }
+                if d.items != .none { parts.append("items: \(d.items.rawValue)") }
+                if d.inquiry { parts.append("inquiry: yes") }
+                if d.castEvent != .none { parts.append("cast: \(d.castEvent.rawValue)" + (d.castWho.isEmpty ? "" : " (\(d.castWho))")) }
+                if d.asksName != .none { parts.append("asks_name: \(d.asksName.rawValue)") }
+                before.append("ROUTE: " + parts.joined(separator: " · "))
+            } else if read == nil, !playerNarrates {
                 before.append("READ: nothing usable came back; code settled the scene alone")
             } else if let r = read {
                 let to: String = r.to.isEmpty ? "nobody" : r.to
                 let motion: String = r.going.isEmpty ? "staying" : "going: " + r.going
-                let asked: String = r.looks.isEmpty ? "nothing" : r.looks.map(\.text).joined(separator: ", ")
-                var l = "LOOK: to \(to) · \(motion) · asked to look up: \(asked)"
-                for (k, v) in [("takes", r.takes), ("puts down", r.putsDown), ("moves to", r.spot), ("tells", r.tells), ("body", r.body), ("feels", r.feels), ("toward the goal", r.goalStep)] where !v.isEmpty { l += " · " + k + ": " + v }
-                if !r.does.isEmpty { l += "\nPLAN:\n  does: " + r.does }
-                if !r.answer.isEmpty { l += "\n  answer: " + r.answer }
-                if !r.beat.isEmpty { l += "\n  next: " + r.beat }
-                before.append(l)
+                before.append("LOOK: to \(to) · \(motion)")
             } else {
                 before.append("READ: skipped (the player is narrating; their words are canon)")
             }
             if !lastRead.isEmpty { before.append("SETTLED IN CODE: " + lastRead) }
             if let pickedNow { before.append("IN YOUR HANDS NOW: " + pickedNow) }
-            if !actsNow.isEmpty { before.append("FILED AS YOU SENT IT:\n" + actsNow.map { "  - " + $0 }.joined(separator: "\n")) }
         }
         if !looked.isEmpty {
             let lines: [String] = looked.map { ans in
