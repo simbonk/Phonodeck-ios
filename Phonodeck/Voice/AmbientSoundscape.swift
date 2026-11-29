@@ -90,38 +90,27 @@ final class AmbientSoundscape {
         return nil
     }
 
-    /// Infers the best real-world ambient loop for the current room, or `.none` if nothing fits cleanly.
+    /// Returns the room's AI-chosen ambient loop (`room.soundscape`), with a minimal
+    /// room-type fallback only for legacy saved adventures that predate `room.soundscape`.
     static func mood(for a: Adventure) -> Mood {
+        if let raw = a.room?.soundscape?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !raw.isEmpty, let chosen = Mood(rawValue: raw) {
+            return chosen
+        }
+        // Minimal structural fallback for older saved rooms with no AI soundscape key yet.
         let room = a.room
         let outdoor = room.map { RoomBuilder.outdoor.contains($0.type) } ?? false
-        let locLow = a.location.lowercased()
-        let looksOutdoor = outdoor || locLow.range(of: #"\b(street|alley|alleyway|outside|garden|park|dock|pier|beach|shore|road|lane|courtyard|porch|yard|forest|woods|field|deck|coast)\b"#, options: .regularExpression) != nil
-        let text = [room?.outside ?? "", room?.inside ?? "", a.ambience[locLow] ?? "", a.location, a.setup.place, a.bible]
-            .joined(separator: " ")
-            .lowercased()
-
-        if text.range(of: #"\b(rain|raining|storm|stormy|downpour|drizzle|thunder|raindrop|pouring|rain-lashed|rain-slicked)\b"#, options: .regularExpression) != nil {
-            return looksOutdoor ? .rainOutdoors : .rainIndoors
+        let outside = (room?.outside ?? "").lowercased()
+        if outside.contains("rain") || outside.contains("storm") {
+            return outdoor ? .rainOutdoors : .rainIndoors
         }
-        if text.range(of: #"\b(ocean|sea|waves|surf|coast|lighthouse|beach|shore|harbor|harbour|pier|dock|ship)\b"#, options: .regularExpression) != nil {
-            return .ocean
+        switch room?.type ?? "" {
+        case "bar", "café", "cafe", "restaurant", "dining room": return .cafe
+        case "park", "garden", "forest", "trail": return .forest
+        case "street", "alley", "plaza", "station": return .city
+        case "beach", "dock", "pier", "shore": return .ocean
+        default: return .none
         }
-        if text.range(of: #"\b(fireplace|hearth|crackling fire|campfire|woodstove|wood stove|cabin|lodge)\b"#, options: .regularExpression) != nil {
-            return .hearth
-        }
-        if !looksOutdoor, text.range(of: #"\b(bar|speakeasy|cafe|café|coffee|diner|tavern|pub|bistro|restaurant|inn)\b"#, options: .regularExpression) != nil {
-            return .cafe
-        }
-        if looksOutdoor, text.range(of: #"\b(forest|woods|trees|trail|meadow|garden|park|pine)\b"#, options: .regularExpression) != nil {
-            return .forest
-        }
-        if looksOutdoor, text.range(of: #"\b(city|street|alley|station|downtown|avenue|traffic|train)\b"#, options: .regularExpression) != nil {
-            return .city
-        }
-        if looksOutdoor, text.range(of: #"\b(night|evening|dusk|porch|moon|stars|crickets)\b"#, options: .regularExpression) != nil {
-            return .night
-        }
-        return .none
     }
 
     /// Sets the scene's ambient mood (only plays when a real bundled file exists AND `storyActive` is true).

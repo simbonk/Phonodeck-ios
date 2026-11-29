@@ -274,7 +274,8 @@ enum PrebuiltWorlds {
                 "place: velvet corner booth & gramophone → south-west corner",
                 "enter: Walter Pruitt behind the bar; Dolores Vega in the corner booth; you on a bar stool"
             ],
-            built: true
+            built: true,
+            soundscape: "rain_indoors"
         )
         room.built = true
 
@@ -390,7 +391,8 @@ enum PrebuiltWorlds {
                 "place: bookshop counter & iron stove → north side; velvet armchair beside stove",
                 "enter: Margot Fairley behind the counter; Théo Lambert in the armchair; you by the counter"
             ],
-            built: true
+            built: true,
+            soundscape: "hearth"
         )
 
         let facts = [
@@ -510,7 +512,8 @@ enum PrebuiltWorlds {
                 "place: golden elm, crimson maple & stone table with russet apples → shaded corners",
                 "enter: Gideon Ames on the cedar bench; Clara Prescott on the whitewashed bench; you in your blue Union uniform on the elm bench"
             ],
-            built: true
+            built: true,
+            soundscape: "forest"
         )
 
         let facts = [
@@ -628,7 +631,8 @@ enum PrebuiltWorlds {
                 "place: mahogany curio counter, brass orrery & coal grate → north side; tea table & leather armchair to the east",
                 "enter: Beatrice Pendleton behind the counter; Arthur Finch in the leather armchair; you by the counter"
             ],
-            built: true
+            built: true,
+            soundscape: "hearth"
         )
 
         let facts = [

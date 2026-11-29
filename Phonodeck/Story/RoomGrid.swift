@@ -131,6 +131,8 @@ struct Room: Codable, Hashable, Identifiable {
     var log: [String] = []
     /// Laid out by the room builder's questions (false: drawn from its template only, so far).
     var built = false
+    /// AI-chosen ambient soundscape key matching `AmbientSoundscape.Mood.rawValue` (e.g. "rain_indoors", "cafe", "none").
+    var soundscape: String? = nil
 
     var people: [Thing] { things.filter(\.isPerson) }
     var objects: [Thing] { things.filter { !$0.isPerson } }

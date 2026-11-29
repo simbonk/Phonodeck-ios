@@ -87,32 +87,6 @@ enum ReadChecks {
                                            ["name": "Mary Crane", "where": "upstairs", "with_player": 0]])
         check(two.count == 2 && two.allSatisfy { $0.here == false }, "whereabouts with false and 0 should be two people, not here")
 
-        // "Who is here?" asked every which way, and questions that aren't it.
-        for q in ["Who is here with us now?", "Who's around tonight?", "So who all is in here with us?", "Who else is in the room?",
-                  "Is anyone else here?", "Is there anybody else around?", "Who are all these people?"] {
-            check(StoryEngine.asksWhoIsHere(q), "asksWhoIsHere(\"\(q)\") should be true")
-        }
-        for q in ["Who is she?", "What's your name?", "Where is the door?", "Who was in the war with you?", "Who here has a light?"] {
-            check(!StoryEngine.asksWhoIsHere(q), "asksWhoIsHere(\"\(q)\") should be false")
-        }
-
-        // Real interest in the person you talk with opens one more of what they keep close.
-        for q in ["How long have you lived here?", "Tell me more about that.", "Go on.", "That sounds hard.", "I'm sorry, that must have been lonely.",
-                  "What happened after that?", "Do you miss your brother?", "Could you tell me more about the war?"] {
-            check(StoryEngine.opensUp(q), "opensUp(\"\(q)\") should be true")
-        }
-        for q in ["Could you pour me another?", "Can you pass the salt?", "I sit down by the fire.", "Nice weather.", "Where is the door?"] {
-            check(!StoryEngine.opensUp(q), "opensUp(\"\(q)\") should be false")
-        }
-
-        // Who the player speaks to, and who they only ask about (Nov 27: a question about the old
-        // barber, put to his nephew, moved the talk to the barber).
-        let earl = LoreEntry(name: "Earl Hollis", kind: .person, role: "the old barber")
-        let hannah = LoreEntry(name: "Hannah Crane", kind: .person, role: "the grown daughter")
-        check(!StoryEngine.addresses(earl, in: "I say: \"How long have you known the old barber?\""), "a question about the old barber isn't speaking to him")
-        check(StoryEngine.addresses(earl, in: "I turn to the old barber. Then I say: \"How's business?\""), "turning to the old barber is speaking to him")
-        check(StoryEngine.addresses(earl, in: "I say: \"Earl, how's business?\""), "\"Earl, ...\" is speaking to Earl")
-        check(!StoryEngine.addresses(hannah, in: "I turn to the old keeper. Then I say: \"Is the grown daughter all right?\""), "asking after the daughter isn't speaking to her")
 
         // He and she after a name said inside someone's speech belong to the speaker (Nov 27).
         let walter = Continuity.pronounCounts(in: "\"Walter's right there behind you,\" she says softly. \"And the costumer? She's got her sketchbook open.\"", for: "Walter Pruitt", others: ["Walter", "Dolores"])
@@ -398,12 +372,6 @@ enum ReadChecks {
         check(StoryEngine.tidy("He sets it down with a soft *clink* and sighs **quietly**.") == "He sets it down with a soft clink and sighs quietly.",
               "tidy should strip inline markdown asterisks")
 
-        // Questions about another person or requests for an apple must NOT trigger opensUp.
-        check(!StoryEngine.opensUp("Can you tell me what that pretty lady over there is wearing??"),
-              "asking about another person's outfit must not trigger opensUp")
-        check(!StoryEngine.opensUp("Do you think can have one of those apples? I forgot to eat."),
-              "asking for an apple must not trigger opensUp")
-
         // Fovea.items must preserve all character facts, wants, and ties (never wiped by 3-keyword age fact dedup).
         if let speakeasy = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             let fItems = Fovea.items(speakeasy, input: "Tell me about her", asking: true)
@@ -418,15 +386,44 @@ enum ReadChecks {
             check(ground.contains("CAN see them clearly"), "GridCheck.grounding missing dual-POV partner sightline: \(ground)")
             check(ground.contains("Around the room"), "GridCheck.grounding missing compact room landmarks on talk turn")
 
-            // fastTalkRead keeps going == "" when staying (matching lookPlayer/momentText convention).
-            let fast = StoryEngine.fastTalkRead(in: speakeasy, input: "I say: \"Rough storm tonight.\"", action: "")
-            check(fast?.going == "" && fast?.to == "Walter Pruitt", "fastTalkRead should set going='' (got \(String(describing: fast?.going)))")
-            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I approach the bartender", action: "") == nil,
-                  "fastTalkRead must bail out on 'I approach the bartender'")
-            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I wander over to Dolores", action: "") == nil,
-                  "fastTalkRead must bail out on 'I wander over to Dolores'")
-            check(StoryEngine.fastTalkRead(in: speakeasy, input: "I go up to the bartender and say: \"Evening.\"", action: "") == nil,
-                  "fastTalkRead must check rawNarration and bail out on movement before quoted speech")
+            // AI-chosen room soundscape (no keyword regexes).
+            check(AmbientSoundscape.mood(for: speakeasy) == .rainIndoors,
+                  "Speakeasy room.soundscape should resolve to .rainIndoors (got \(AmbientSoundscape.mood(for: speakeasy)))")
+
+            // Unified AI TurnRouter: cast resolution, talk vs. about, in_room vs. leave_room, cast events, self-intro.
+            check(TurnRouter.resolvePerson("the bartender", in: speakeasy) == "Walter Pruitt",
+                  "TurnRouter.resolvePerson('the bartender') should resolve Walter Pruitt")
+            check(TurnRouter.resolvePerson("Dolores Vega (the friendly regular)", in: speakeasy) == "Dolores Vega",
+                  "TurnRouter.resolvePerson with role parenthetical should resolve Dolores Vega")
+            check(TurnRouter.resolvePerson("nobody", in: speakeasy) == nil,
+                  "TurnRouter.resolvePerson('nobody') should be nil")
+
+            let routeAbout = TurnRouter.parseDecision(
+                #"{"to":"Walter Pruitt","also_to":"none","about":"the friendly regular","move":"stay","items":"none","inquiry":"yes","cast_event":"none","cast_who":"","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
+                in: speakeasy
+            )
+            check(routeAbout?.to == "Walter Pruitt" && routeAbout?.about == "Dolores Vega" && routeAbout?.move == .stay && routeAbout?.inquiry == true,
+                  "TurnRouter.parseDecision(asking Walter about Dolores) failed: \(String(describing: routeAbout))")
+
+            let routeApproach = TurnRouter.parseDecision(
+                #"{"to":"the bartender","also_to":"none","about":"none","move":"in_room","items":"none","inquiry":"no","cast_event":"none","cast_who":"","asks_name":"self_intro","player_name":"Sam","skips_hours":0,"weather":""}"#,
+                in: speakeasy
+            )
+            check(routeApproach?.to == "Walter Pruitt" && routeApproach?.move == .inRoom && routeApproach?.asksName == .selfIntro && routeApproach?.playerName == "Sam",
+                  "TurnRouter.parseDecision(approach bartender + self_intro) failed: \(String(describing: routeApproach))")
+
+            let routeLeave = TurnRouter.parseDecision(
+                #"{"to":"Walter Pruitt","also_to":"none","about":"none","move":"leave_room","items":"none","inquiry":"no","cast_event":"none","cast_who":"","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
+                in: speakeasy
+            )
+            check(routeLeave?.move == .leaveRoom, "TurnRouter.parseDecision(leave_room) failed: \(String(describing: routeLeave))")
+
+            let routeNpcDeparts = TurnRouter.parseDecision(
+                #"{"to":"Walter Pruitt","also_to":"none","about":"none","move":"leave_room","items":"none","inquiry":"no","cast_event":"departure","cast_who":"Dolores","asks_name":"none","player_name":"","skips_hours":0,"weather":""}"#,
+                in: speakeasy
+            )
+            check(routeNpcDeparts?.castEvent == .departure && routeNpcDeparts?.castWho == "Dolores Vega" && routeNpcDeparts?.move == .stay,
+                  "TurnRouter.parseDecision(NPC departure) must keep player staying: \(String(describing: routeNpcDeparts))")
 
             // Locomotion & map-driven perspective redraw:
             // 1. Walking beside someone behind a bar resolves strictly to the guest side (y == 2), never behind the bar (y == 0).
@@ -500,11 +497,10 @@ enum ReadChecks {
                   "Looks.belongings should return card outfit and never 'has lived': \(belong)")
         }
 
-        // Step-1 AI stay/leave gate parser.
-        check(!StoryEngine.parseLeavingCheck(#"{"action":"stay"}"#), "parseLeavingCheck('stay') should be false")
-        check(StoryEngine.parseLeavingCheck(#"{"action":"leave"}"#), "parseLeavingCheck('leave') should be true")
-        check(!StoryEngine.parseLeavingCheck(#"{"answer":"stay"}"#), "parseLeavingCheck fallback key 'stay' should be false")
-        check(StoryEngine.parseLeavingCheck(#"{"action":"leaving"}"#), "parseLeavingCheck('leaving') should be true")
+        if let park = PrebuiltWorlds.adventure(for: CuratedExperiences.civilWarPark, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            check(AmbientSoundscape.mood(for: park) == .forest,
+                  "Civil War Park room.soundscape should resolve to .forest (got \(AmbientSoundscape.mood(for: park)))")
+        }
 
         count = n
         failures = bad

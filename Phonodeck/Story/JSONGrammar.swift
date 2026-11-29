@@ -263,9 +263,11 @@ enum JSONGrammar {
                 key("windows") + " wins",
                 key("inside") + " s120",
                 key("outside") + " s120",
+                key("soundscape") + " sc",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("io", ["indoors", "in the open air"]),
             choice("ty", types),
+            choice("sc", ["rain_indoors", "rain_outdoors", "hearth", "cafe", "ocean", "forest", "night", "city", "none"]),
             #"num ::= [1-9] [0-9]?"#,
             choice("wall", ["north", "south", "east", "west"]),
             #"doors ::= "[" ws door ( "," ws door ){0,2} ws "]""#,
@@ -428,8 +430,19 @@ enum JSONGrammar {
     /// the player's question was answered. Hands are picked from `holders`.
     static func stateDiff(steps: [String], holders: [String]) -> String {
         [
-            "root ::= \"{\" ws " + [key("passed") + " st", key("moved") + " moves", key("doing") + " s80", key("mood") + " md",
-                                    key("between") + " s100", key("facts") + " facts", key("answered") + " yn"].joined(separator: " \",\" ws ") + " ws \"}\"",
+            "root ::= \"{\" ws " + [
+                key("passed") + " st",
+                key("moved") + " moves",
+                key("doing") + " s80",
+                key("mood") + " md",
+                key("between") + " s100",
+                key("facts") + " facts",
+                key("answered") + " yn",
+                key("warms_up") + " yn",
+                key("player_shared") + " s100",
+                key("npc_left") + " s40",
+                key("gave_name") + " s40",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"moves ::= "[" ws ( mv ( "," ws mv )? )? ws "]""#,
             "mv ::= \"{\" ws " + [key("item") + " s40", key("from") + " hd", key("to") + " hd"].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"facts ::= "[" ws ( s160 ( "," ws s160 )? )? ws "]""#,
@@ -785,6 +798,72 @@ enum JSONGrammar {
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
+
+    /// Unified AI Turn Router grammar (to, also_to, about, move, items, inquiry, cast_event, cast_who, asks_name, player_name, skips_hours, weather).
+    static func turnRouter(people: [String], allPeople: [String]) -> String {
+        let here = safe(["nobody"] + people, max: 50)
+        let hereNone = safe(["none"] + people, max: 50)
+        let allNone = safe(["none"] + allPeople, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("to") + " pn",
+                key("also_to") + " pnone",
+                key("about") + " anone",
+                key("move") + " mv",
+                key("items") + " it",
+                key("inquiry") + " yn",
+                key("cast_event") + " ce",
+                key("cast_who") + " s45",
+                key("asks_name") + " na",
+                key("player_name") + " s40",
+                key("skips_hours") + " num",
+                key("weather") + " s50",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("pn", here.isEmpty ? ["nobody"] : here),
+            choice("pnone", hereNone.isEmpty ? ["none"] : hereNone),
+            choice("anone", allNone.isEmpty ? ["none"] : allNone),
+            choice("mv", ["stay", "in_room", "leave_room"]),
+            choice("it", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
+            choice("yn", ["yes", "no"]),
+            choice("ce", ["none", "arrival", "departure", "return"]),
+            choice("na", ["none", "partner", "other", "self_intro"]),
+            #"num ::= [0-9]{1,2}"#,
+            capped("s40", 40),
+            capped("s45", 45),
+            capped("s50", 50),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// AI Item Action resolver grammar (action, item, recipient).
+    static func itemAction(people: [String]) -> String {
+        let rec = safe([""] + people, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("action") + " act",
+                key("item") + " s50",
+                key("recipient") + " rec",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("act", ["none", "take", "put_down", "hand_over", "ask_back"]),
+            choice("rec", rec.isEmpty ? [""] : rec),
+            capped("s50", 50),
+            common,
+        ].joined(separator: "\n")
+    }
+
+    /// Rebuild wants + learned + between + warms_up grammar.
+    static let wants: String = [
+        "root ::= \"{\" ws " + [
+            key("wants") + " s110",
+            key("learned") + " s100",
+            key("between") + " s100",
+            key("warms_up") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        capped("s100", 100),
+        capped("s110", 110),
+        common,
+    ].joined(separator: "\n")
 }
 
 
