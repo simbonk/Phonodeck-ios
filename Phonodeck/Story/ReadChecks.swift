@@ -455,6 +455,12 @@ enum ReadChecks {
                   "Looks.belongings should return card outfit and never 'has lived': \(belong)")
         }
 
+        // Step-1 AI stay/leave gate parser.
+        check(!StoryEngine.parseLeavingCheck(#"{"action":"stay"}"#), "parseLeavingCheck('stay') should be false")
+        check(StoryEngine.parseLeavingCheck(#"{"action":"leave"}"#), "parseLeavingCheck('leave') should be true")
+        check(!StoryEngine.parseLeavingCheck(#"{"answer":"stay"}"#), "parseLeavingCheck fallback key 'stay' should be false")
+        check(StoryEngine.parseLeavingCheck(#"{"action":"leaving"}"#), "parseLeavingCheck('leaving') should be true")
+
         count = n
         failures = bad
         for b in bad { print("ReadChecks failed: " + b) }

@@ -2094,10 +2094,72 @@ final class StoryEngine {
         return low.range(of: cue, options: .regularExpression) != nil
     }
 
-    /// One authoritative, unbiased AI question that decides the next scene whenever the player's
-    /// turn could plausibly change locations: stay here, return to a previously visited place,
-    /// or move into a brand-new place (naming it, picking its room type, indoors/outdoors, who
-    /// comes along, and whether you move together hand-in-hand / arm-in-arm).
+    /// Parses the Step-1 unbiased stay/leave gate (`{"action":"stay"|"leave"}`).
+    static func parseLeavingCheck(_ raw: String) -> Bool {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        guard let got = JSONExtract.object(plain) ?? Optional(Self.salvageJSON(plain)), !got.isEmpty else { return false }
+        let m = JSONExtract.plainKeys(got)
+        let val = JSONExtract.text(m["action"] ?? m["answer"] ?? m["move"]).lowercased().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        return val == "leave" || val == "leaves" || val == "leaving" || val == "yes"
+    }
+
+    /// Step 1 of Scene Transitions: one tiny, unbiased AI stay-or-leave decision (~12 tokens).
+    /// Deliberately omits the 24-venue TYPES menu and destination fields so a small model is
+    /// never primed to invent a building (e.g. "The Schoolhouse") when walking over to someone
+    /// already sitting in the current room. Only when this returns `true` does Step 2
+    /// (`decideSceneTransition`) run to pick destination, room type, and companions.
+    private func isLeavingPlace(_ a: Adventure, input: String) async -> Bool {
+        let me = Cards.first(a.playerName).lowercased()
+        let presentLines: [String] = a.whereabouts.compactMap { w in
+            let f = Cards.first(w.name).lowercased()
+            guard w.here != false, !f.isEmpty, f != me, f != "you" else { return nil }
+            let c = Cards.card(for: w, in: a)
+            let name = c?.name ?? w.name
+            let role = (c?.role ?? "").isEmpty ? "" : " (\(Continuity.roleLabel(c!.role)))"
+            let spot = Fovea.gridSpot(a, name).map { " — " + Fovea.clip($0, 65) } ?? " — right here in \(a.location)"
+            return "- " + name + role + spot
+        }
+        let peopleBlock = presentLines.isEmpty ? "- (nobody else)" : presentLines.joined(separator: "\n")
+        let exits = (a.room?.doors ?? []).map(\.leadsTo).filter { !$0.isEmpty }
+        let exitsLine = exits.isEmpty ? "(none listed)" : exits.joined(separator: "; ")
+
+        let prompt = """
+        You decide whether the player stays in the current place or physically leaves for a different place.
+
+        CURRENT PLACE: \(a.location)
+        PEOPLE RIGHT HERE IN \(a.location):
+        \(peopleBlock)
+        EXITS FROM HERE: \(exitsLine)
+
+        THE PLAYER'S MESSAGE: \(clip(input, 360))
+
+        QUESTION: Does the player ACTUALLY LEAVE \(a.location) right now to go to another place or building, or do they STAY in \(a.location)?
+        - "stay": walking over to, sitting near, eating with, handing something to, or talking to ANYONE listed in PEOPLE RIGHT HERE (even if their role mentions a building, like "the town schoolteacher" or "the bartender"); looking around; or merely asking/inviting someone about going somewhere later without leaving yet.
+        - "leave": the player physically exits \(a.location) right now (going out a door, stepping onto the street, heading back to a previous place, or entering another building).
+
+        Output ONLY one JSON object:
+        {"action":"stay or leave"}
+        The form:
+        """
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: prompt,
+            options: .init(
+                maxTokens: 20,
+                temperature: 0.1,
+                repetitionPenalty: 1.0,
+                grammar: JSONGrammar.one("action", from: ["stay", "leave"])
+            )
+        )) ?? ""
+        noteQ("turn", "Are you leaving \(a.location)?", raw, since: q0)
+        guard !Task.isCancelled else { return false }
+        return Self.parseLeavingCheck(raw)
+    }
+
+    /// Step 2 of Scene Transitions (runs ONLY after `isLeavingPlace` confirms the player is leaving):
+    /// decides whether they are returning to a visited place or entering a new place, its room
+    /// type, indoors/outdoors, who comes along, and whether you move together.
     private func decideSceneTransition(_ a: Adventure, read: PlayerRead?, input: String) async -> SceneTransition? {
         let me = Cards.first(a.playerName).lowercased()
         let presentCards: [LoreEntry] = a.whereabouts.filter { w in
@@ -2670,12 +2732,14 @@ final class StoryEngine {
         // 1. Look. Fast-path pure conversation turns in 0 ms when target and intent are unambiguous;
         // otherwise run the full LOOK call for physical actions, movement, items, or room lookups.
         var read: PlayerRead? = nil
+        var usedFastTalk = false
         let context = readContext(a, input: input)
         if !hidden, !playerNarrates {
             let fastAction = partsThisTurn?.did ?? Self.speechAndNarration(input).narration
             if pickedNow == nil, returnerThisTurn.isEmpty,
                let fast = Self.fastTalkRead(in: a, input: input, action: fastAction) {
                 read = fast
+                usedFastTalk = true
                 explicitTurn = true
                 step("Fast talk path → " + fast.to + " (0s LOOK)")
                 lap("look")
@@ -2860,10 +2924,13 @@ final class StoryEngine {
         var looked: [Looks.Answer] = []
         if !hidden, !playerNarrates {
             let wasWith: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
-            // One authoritative AI scene-transition question whenever the turn could plausibly
-            // change scenes (either LOOK signaled a move / unmapped destination in `spot`, or the
-            // player's words mention leaving, entering, returning, or heading somewhere else).
-            // Pure conversation and in-room actions skip this in 0 ms.
+            // Two-step AI-first scene-transition director (zero word-matching regexes deciding room changes):
+            //   - Pure fast-talk turns skip in 0 ms.
+            //   - Any physical action or non-fast-talk turn asks one tiny, unbiased AI stay/leave
+            //     question (`isLeavingPlace`, ~12 tokens) that sees everyone's exact position in this
+            //     room and has zero venue-type priming.
+            //   - ONLY if Step 1 explicitly says "leave" does Step 2 (`decideSceneTransition`) run to
+            //     choose destination, room type, and companions.
             let splitInput = Self.speechAndNarration(input)
             let aboutSomeoneElse = splitInput.narration
                 .range(of: #"(?i)\b(i|i'm|i've|i'll|i'd|me|my|myself|we|we're|let's|us|our)\b"#, options: .regularExpression) == nil
@@ -2872,66 +2939,62 @@ final class StoryEngine {
                 guard let r = read else { return false }
                 if !r.newPlace.isEmpty { return true }
                 if !r.going.isEmpty && r.going.lowercased() != "staying" { return true }
-                if !r.spot.isEmpty, let room = a.room, Adventure.zone(from: r.spot, in: room) == nil { return true }
                 return false
             }()
-            let knownPlaceWords: [String] = (a.rooms.map(\.name) + (a.room?.doors.map(\.leadsTo) ?? []))
-                .filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
-                .flatMap { Continuity.wordSet($0) }
-                .filter { $0.count >= 4 && !["door", "room", "back", "side", "front", "main"].contains($0) }
-            let mentionsOtherPlace = !knownPlaceWords.isEmpty
-                && !Continuity.wordSet(splitInput.narration).isDisjoint(with: Set(knownPlaceWords))
-            let moveCueInNarration = mentionsOtherPlace || splitInput.narration.range(
-                of: #"(?i)\b(out|outside|leave|leaves|leaving|exit|exits|enter|enters|entering|door|doorway|through|upstairs|downstairs|street|alley|road|avenue|sidewalk|porch|yard|patio|balcony|hallway|corridor|inside|indoors|restaurant|cafe|café|bistro|bakery|shop|store|bar|pub|tavern|hotel|station|library|workshop|garden|park|river|dock|pier|home|destination|recommendation|next door|cross|crosses|return|returns|back\s+(inside|indoors|in|out|to|there|home|upstairs|downstairs)|(go|goes|going|head|heads|heading|step|steps|stepping|walk|walks|walking|come|comes|coming|duck|ducks|slip|slips|hurry|hurries|run|runs|move|moves)\s+(back|off|out|away|into|onto))\b"#,
-                options: .regularExpression
-            ) != nil
-            let speechIsQuestion = splitInput.speech.contains("?")
-                || splitInput.speech.range(of: #"(?i)\b(do you|would you|want to|wanna|care to|feel like|should we|shall we|can we|could we|what brings|all alone)\b"#, options: .regularExpression) != nil
-            let departureInSpeech = !speechIsQuestion && splitInput.speech.range(
-                of: #"(?i)\b(i'm going|i'm heading|i'm stepping|i'm leaving|we're going|we're heading|we're leaving|let's go|let's head|let's step|let's leave|let's walk|let's enter|going outside|heading outside|stepping outside|walk outside|go outside|lead the way|after you|back inside)\b"#,
-                options: .regularExpression
-            ) != nil
 
             var transition: SceneTransition? = nil
             if leaverThisTurn.isEmpty, !aboutSomeoneElse, !a.location.isEmpty,
-               (lookSignalsMove || moveCueInNarration || departureInSpeech) {
-                stage = "Deciding the next scene"
-                transition = await decideSceneTransition(a, read: read, input: input)
+               (!usedFastTalk || lookSignalsMove) {
+                stage = "Checking if you're leaving"
+                let leavingNow = await isLeavingPlace(a, input: input)
                 guard !Task.isCancelled else { adventure = snapshot; return }
-                if let tr = transition {
-                    switch tr.mode {
-                    case .stay:
-                        if var r = read {
-                            r.going = ""
-                            r.newPlace = ""
-                            read = r
-                        }
-                        step("Where does the next scene take place? → staying in " + a.location)
-                    case .returning:
-                        if var r = read {
-                            r.going = tr.place
-                            r.newPlace = ""
-                            if !r.alsoTo.isEmpty, !tr.companions.contains(where: { $0.caseInsensitiveCompare(r.alsoTo) == .orderedSame }) { r.alsoTo = "" }
-                            if !r.spot.isEmpty, let room = a.room, Adventure.zone(from: r.spot, in: room) == nil { r.spot = "" }
-                            read = r
-                        }
-                        let withNote = tr.companions.isEmpty ? "" : " (with " + tr.companions.joined(separator: ", ") + (tr.together ? ", together" : "") + ")"
-                        step("Where does the next scene take place? → returning to " + tr.place + withNote)
-                    case .newPlace:
-                        if var r = read {
-                            r.going = "somewhere new"
-                            r.newPlace = tr.place
-                            r.spot = ""
-                            if !r.alsoTo.isEmpty, !tr.companions.contains(where: { $0.caseInsensitiveCompare(r.alsoTo) == .orderedSame }) { r.alsoTo = "" }
-                            read = r
-                        }
-                        arrivedHintType = tr.roomType.isEmpty ? nil : tr.roomType
-                        arrivedHintIndoors = tr.indoors
-                        let kindTag = tr.roomType.isEmpty ? "" : " [" + tr.roomType + (tr.indoors == true ? ", indoors" : tr.indoors == false ? ", outdoors" : "") + "]"
-                        let withNote = tr.companions.isEmpty ? "" : " (with " + tr.companions.joined(separator: ", ") + (tr.together ? ", together" : "") + ")"
-                        step("Where does the next scene take place? → new scene: " + tr.place + kindTag + withNote)
+                if !leavingNow {
+                    if var r = read {
+                        r.going = "staying"
+                        r.newPlace = ""
+                        read = r
                     }
-                    arrivedTogetherThisTurn = tr.mode != .stay && tr.together
+                    transition = SceneTransition(mode: .stay, place: "", roomType: "", indoors: nil, companions: [], together: false)
+                    step("Are you leaving \(a.location)? → staying")
+                } else {
+                    stage = "Deciding the next scene"
+                    transition = await decideSceneTransition(a, read: read, input: input)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    if let tr = transition {
+                        switch tr.mode {
+                        case .stay:
+                            if var r = read {
+                                r.going = "staying"
+                                r.newPlace = ""
+                                read = r
+                            }
+                            step("Where does the next scene take place? → staying in " + a.location)
+                        case .returning:
+                            if var r = read {
+                                r.going = tr.place
+                                r.newPlace = ""
+                                if !r.alsoTo.isEmpty, !tr.companions.contains(where: { $0.caseInsensitiveCompare(r.alsoTo) == .orderedSame }) { r.alsoTo = "" }
+                                if !r.spot.isEmpty, let room = a.room, Adventure.zone(from: r.spot, in: room) == nil { r.spot = "" }
+                                read = r
+                            }
+                            let withNote = tr.companions.isEmpty ? "" : " (with " + tr.companions.joined(separator: ", ") + (tr.together ? ", together" : "") + ")"
+                            step("Where does the next scene take place? → returning to " + tr.place + withNote)
+                        case .newPlace:
+                            if var r = read {
+                                r.going = "somewhere new"
+                                r.newPlace = tr.place
+                                r.spot = ""
+                                if !r.alsoTo.isEmpty, !tr.companions.contains(where: { $0.caseInsensitiveCompare(r.alsoTo) == .orderedSame }) { r.alsoTo = "" }
+                                read = r
+                            }
+                            arrivedHintType = tr.roomType.isEmpty ? nil : tr.roomType
+                            arrivedHintIndoors = tr.indoors
+                            let kindTag = tr.roomType.isEmpty ? "" : " [" + tr.roomType + (tr.indoors == true ? ", indoors" : tr.indoors == false ? ", outdoors" : "") + "]"
+                            let withNote = tr.companions.isEmpty ? "" : " (with " + tr.companions.joined(separator: ", ") + (tr.together ? ", together" : "") + ")"
+                            step("Where does the next scene take place? → new scene: " + tr.place + kindTag + withNote)
+                        }
+                        arrivedTogetherThisTurn = tr.mode != .stay && tr.together
+                    }
                 }
             }
             settle(&a, read: read ?? PlayerRead(), input: input, transition: transition)
@@ -6556,7 +6619,7 @@ final class StoryEngine {
         let arrivalOrLeave = #"(?i)\b(arrives?|enters?|walks?\s+in|comes?\s+in|knocks?|stranger|visitor|newcomer|someone|somebody|leaves?\s+the)\b"#
         if !actionToCheck.isEmpty, actionToCheck.range(of: arrivalOrLeave, options: .regularExpression) != nil { return nil }
 
-        let leaveSpeech = #"(?i)\b(let'?s\s+(go|leave|head|walk)|i'?m\s+(leaving|heading\s+out)|walk\s+(you\s+|her\s+|him\s+)?home|step\s+outside|go\s+outside|come\s+with\s+me)\b"#
+        let leaveSpeech = #"(?i)\b(let'?s\s+(go|leave|head|walk|step|enter|get\s+out|grab\s+a\s+bite)|i'?m\s+(leaving|heading\s+out|going\s+outside|stepping\s+out)|we'?re\s+(leaving|heading|going)|walk\s+(you\s+|her\s+|him\s+)?home|step\s+out(side)?|go\s+outside|come\s+with\s+me|get\s+out\s+of\s+here|head\s+(over\s+)?to\s+the|go\s+(over\s+)?to\s+the|take\s+a\s+walk|go\s+for\s+a\s+walk|back\s+inside|lead\s+the\s+way|after\s+you)\b"#
         if spoken.range(of: leaveSpeech, options: .regularExpression) != nil { return nil }
 
         let orderOrServe = #"(?i)\b(menu|order|pour\s+me|get\s+me|give\s+me|bring\s+me|pass\s+me|hand\s+me|i'?ll\s+(take|have)|can\s+i\s+have|what\s+do\s+you\s+(serve|have|got)|what'?s\s+(on\s+the\s+menu|served)|buy\s+a|pay\s+for|refill|another\s+round|whiskey|beer|gin|scotch|coffee|tea|water|drink)\b"#
