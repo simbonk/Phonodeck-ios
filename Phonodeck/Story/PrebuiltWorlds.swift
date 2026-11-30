@@ -889,7 +889,8 @@ enum PrebuiltWorlds {
             ],
             readyThreshold: 3,
             finalePrompt: "All key reports are in and the Meridian's systems are ready—no extra data packets or calibration steps are needed! Tell the captain plainly that the crew is ready for their final rescue call (here over comms or back on The Bridge): (1) how to stabilize the glider (masked ion-flare beam vs. direct pull vs. remote guidance), (2) whether to speak on their weather radio or stay silent, and (3) guiding them safely toward the island clinic without breaking cover. The moment the captain gives clear final orders, play out a vivid, triumphant rescue sequence with the crew executing their exact plan!",
-            signpost: "Check Engineering Deck (north lift) for Chief Nadia Koval's rescue mechanics, and the Sensor Bay (west door) for Dr. Emil Sato's bio-scans."
+            signpost: "Check Engineering Deck (north lift) for Chief Nadia Koval's rescue mechanics, and the Sensor Bay (west door) for Dr. Emil Sato's bio-scans.",
+            reachBy: "over the ship's comms"
         )
 
         let facts = [
@@ -1098,7 +1099,8 @@ enum PrebuiltWorlds {
             ],
             readyThreshold: 3,
             finalePrompt: "You now have the truth and the waking remedy! Once you return to The Sunlit Bakery (or brew the moonleaf and amber counter-tincture for Otto), play out a joyful, heartwarming Storybook finale as Master Baker Otto yawns awake to the smell of brioche and laughs kindly at Soren's well-meaning mix-up just as the Harvest Festival bells begin to chime!",
-            signpost: "Visit Old Maren in The Herbalist's Greenhouse (east door) and Soren in The Clockmaker's Workshop (west door), then bring the cure back to The Sunlit Bakery."
+            signpost: "Visit Old Maren in The Herbalist's Greenhouse (east door) and Soren in The Clockmaker's Workshop (west door), then bring the cure back to The Sunlit Bakery.",
+            reachBy: "through a breathless note carried by a village child"
         )
 
         let facts = [

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("multiVoiceCast") private var multiVoiceCast = true
     @AppStorage("ambientSoundscape") private var ambientSoundscape = true
     @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage("leanStoryteller") private var leanStoryteller = false
     @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.individual.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
     @State private var editingCode = false
@@ -97,6 +98,14 @@ struct SettingsView: View {
                     Text("Hands-free")
                 } footer: {
                     Text("Sound cues: a chirp when the microphone opens, another when it hears \"\(Dictation.sendPhrase)\", and a soft hum while the Phonodeck thinks.\n\nDo, then say: in a story, each turn is two parts, typed or spoken. Typing, write what you do and press return, then what you say and press return; an empty step is skipped. Hands-free, after the first chirp, say what you do (\"I walk over to the bar\"), then \"\(Dictation.sendPhrase)\". After the two-note chirp, say your words (\"What's your name?\"), then \"\(Dictation.sendPhrase)\". Say \"nothing\" to skip either part.")
+                }
+
+                Section {
+                    Toggle("Lean storyteller (experiment)", isOn: $leanStoryteller)
+                } header: {
+                    Text("Story experiment")
+                } footer: {
+                    Text("Off: the full storyteller brief. On: a short brief that tells the model what happens next instead of listing what not to do, and in guided adventures acts on your order even before every lead is found. Play the same story both ways and compare. The story log's header says which one was on.")
                 }
 
                 Section {

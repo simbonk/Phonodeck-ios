@@ -97,6 +97,9 @@ struct CaseBoard: Codable, Hashable {
     var finalePrompt: String
     /// Suggested room/person signposting shown so characters naturally guide voice players.
     var signpost: String = ""
+    /// How someone in another room reaches the player when they act before every lead is in
+    /// (e.g. "over the ship's comms"). Story text on the card, not engine logic.
+    var reachBy: String? = nil
     var resolved: Bool = false
 
     var discoveredClues: [CaseClue] { clues.filter(\.discovered) }
@@ -252,6 +255,54 @@ struct CaseBoard: Codable, Hashable {
                 out.append("HELPFUL SIGNPOST (mention naturally if the player asks where to go or pauses): \(unvisitedOrPendingRooms.joined(separator: ", ")) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
             }
         }
+        return out
+    }
+
+    /// The lead that comes to the player when they act before the key leads are in: the first
+    /// undiscovered clue that has no gate, so the story can move on instead of stalling.
+    func leadThatReachesYou() -> CaseClue? {
+        clues.first { !$0.discovered && $0.gateKind == .open && $0.sourceKind == .person }
+    }
+
+    /// Lean-storyteller version of `briefingLines`: the objective, what the player knows, and ONE
+    /// next beat, instead of a stack of rules. `reached` is a lead that just came to the player
+    /// from someone elsewhere because they gave the order early.
+    func leanBriefing(partner: String, room: String, newlyUnlocked: [CaseClue], reached: CaseClue?, executingFinale: Bool) -> [String] {
+        var out: [String] = ["MISSION: \(objective)"]
+        let known = discoveredClues.filter { d in !newlyUnlocked.contains { $0.id == d.id } && d.id != reached?.id }
+        if !known.isEmpty {
+            out.append("THE PLAYER ALREADY KNOWS: " + known.map { "\($0.title): \(Fovea.clip($0.detail, 160))" }.joined(separator: " | "))
+        }
+        let who = partner.isEmpty ? "the person with you" : Cards.first(partner)
+        if !partner.isEmpty, !executingFinale, !resolved {
+            for c in clues where !c.discovered && c.sourceKind == .person && !c.hint.isEmpty
+                && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+                && (c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame) {
+                out.append("WHAT \(Cards.first(partner).uppercased()) KEEPS BACK FOR NOW: \(c.hint)")
+            }
+        }
+        let beat: String
+        if executingFinale {
+            beat = "The player's order is carried out now. Play it through to the end in this reply: the crew or people act, it works, and the relief afterward. "
+                + finalePrompt + (discoveredCount < clues.count ? " Some leads were never found; the ending reflects only what the player knew." : "")
+        } else if let r = reached {
+            let via = (reachBy ?? "").isEmpty ? "with an urgent message" : (reachBy ?? "")
+            let here = r.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+            beat = (here ? "Before the order is carried out, \(Cards.first(r.sourceName)) stops you" : "Before the order is carried out, \(r.sourceName) reaches you \(via)")
+                + " and tells you plainly: \(r.detail) Then \(who) asks once for your final order."
+        } else if let c = newlyUnlocked.first {
+            let speaker = c.sourceKind == .person ? Cards.first(c.sourceName) : who
+            beat = "\(speaker) tells you plainly: \(c.detail)"
+        } else if resolved {
+            beat = "The mission is done. The people here share relief and talk freely; nothing needs doing."
+        } else if isReadyForFinale {
+            beat = "Everything is ready. \(who) asks once, plainly, for your final order."
+        } else if let next = clues.first(where: { !$0.discovered && !$0.room.isEmpty && $0.room.caseInsensitiveCompare(room) != .orderedSame }) {
+            beat = "\(who) responds to you; if you seem unsure what to do, they point you to \(next.room), where \(next.sourceKind == .person ? next.sourceName : "something") may help."
+        } else {
+            beat = "\(who) responds to what you just did or said."
+        }
+        out.append("NEXT BEAT: " + beat)
         return out
     }
 

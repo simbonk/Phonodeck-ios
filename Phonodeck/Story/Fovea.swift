@@ -399,8 +399,23 @@ enum Fovea {
 
     /// The storyteller's craft guidelines: short, warm, and positive so a small on-device model
     /// stays in natural conversational flow rather than freezing under dozens of prohibitions.
+    /// Experiment (Settings → Story → Lean storyteller): a short storyteller brief that gives the
+    /// model direction (act on what the player does, follow the NEXT BEAT) instead of a list of
+    /// prohibitions. Compared against the full brief by playing the same story both ways.
+    static var lean: Bool { UserDefaults.standard.object(forKey: "leanStoryteller") as? Bool ?? false }
+
+    static let leanBrief = """
+    You tell a live audio story in second person, present tense: "you" is the player. Plain spoken prose that sounds good read aloud, no markdown.
+
+    The people here are real, each with their own voice, wants and rhythm. They respond to what the player just did or said, in quoted lines of their own.
+
+    When the player does something or gives an order, show it happening and what it leads to, in this reply. When a NEXT BEAT is given below, that is what happens now; play it fully.
+
+    Keep to the room, the people and the things described below. The player speaks and chooses only for themselves. Most replies run 60 to 140 words; a big moment can run longer.
+    """
+
     static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false) -> String {
-        var s = talk ? """
+        var s = lean ? leanBrief : talk ? """
         You are telling an intimate, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         This is a real conversation between real people, not a script. Let the person the player is talking with feel genuinely alive—warm, specific, opinionated, funny, tired, or guarded in their own distinct voice. They listen closely to what the player actually said, react naturally (a small gesture or look if it fits, then their real spoken words), and follow the human thread of the talk. They share stories, memories, opinions, small details from their life, tease, disagree, or ask something back whenever it genuinely fits the moment.

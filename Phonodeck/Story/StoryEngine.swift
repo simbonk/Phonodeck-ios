@@ -1481,7 +1481,7 @@ final class StoryEngine {
         if !a.setup.goal.isEmpty { out.append("Goal: " + a.setup.goal) }
         out.append("Foveated story (read, yes/no pass, paint, lean rebuild) · " + Self.build)
         let modelLabel = (llm.loadedID ?? UserDefaults.standard.string(forKey: "selectedModel") ?? "none").components(separatedBy: "/").last ?? "none"
-        out.append("Model: \(modelLabel) · Voice: \(narrator.voiceSummary) · Character voices: \(VoiceCast.enabled ? "on" : "off")")
+        out.append("Model: \(modelLabel) · Voice: \(narrator.voiceSummary) · Character voices: \(VoiceCast.enabled ? "on" : "off") · Storyteller: \(Fovea.lean ? "lean (experiment)" : "full")")
         let qs: [String] = questionLogFor == a.id ? questionLog : []
         if !qs.isEmpty {
             var perTurn: [String: Int] = [:]
@@ -1642,7 +1642,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-11-29-guided-adventures"
+    static let build = "build 2026-11-30-lean-storyteller"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3262,7 +3262,11 @@ final class StoryEngine {
                 // Once all key leads are gathered, detect when the player gives the final order/action
                 // so the storyteller executes the complete triumphant finale instead of asking for one more confirmation.
                 let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if board.isReadyForFinale, !board.resolved, (!arrivedNow || spokeOnArrival) {
+                // Lean storyteller: the order is checked whenever it is given, not only once every
+                // lead is in, so a player who acts early moves the story on instead of stalling.
+                let lean = Fovea.lean
+                var reachedThisTurn: CaseClue? = nil
+                if (board.isReadyForFinale || lean), !board.resolved, (!arrivedNow || spokeOnArrival) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -3273,15 +3277,25 @@ final class StoryEngine {
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     if CaseBoard.parseFinaleCommand(fraw) {
-                        executingFinaleThisTurn = true
-                        board.resolved = true
-                        maxOut = max(maxOut, 620)
-                        step("Mission finale → executing resolution")
+                        if !board.isReadyForFinale, let lead = board.leadThatReachesYou(), let found = board.discover(id: lead.id) {
+                            // Acting early: the missing lead comes to the player before the order runs.
+                            reachedThisTurn = found
+                            step("Mission lead reaches you → " + found.title)
+                        } else {
+                            executingFinaleThisTurn = true
+                            board.resolved = true
+                            maxOut = max(maxOut, 620)
+                            step("Mission finale → executing resolution")
+                        }
                     }
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
-                events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, executingFinale: executingFinaleThisTurn)
+                if lean {
+                    events += board.leanBriefing(partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, reached: reachedThisTurn, executingFinale: executingFinaleThisTurn)
+                } else {
+                    events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, executingFinale: executingFinaleThisTurn)
+                }
             }
             // Room background chores: only generate when not in an intimate 1-on-1 talk turn
             // and not on an arrival turn (let the new room be narrated and populated first!).
@@ -3352,7 +3366,7 @@ final class StoryEngine {
             // the previous reply didn't ask you a spoken question, nudge them to show real curiosity.
             // Skip during mission climax so the finale resolves completely instead of stopping to ask a question.
             let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
-            if !executingFinaleThisTurn, someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
+            if !Fovea.lean, !executingFinaleThisTurn, someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
                !Self.hasSpokenQuestion(lastReply) {
                 events.append("Keep the conversation two-way: after reacting, let them show genuine curiosity about you and ask one natural, specific question (never a list of options).")
             }
