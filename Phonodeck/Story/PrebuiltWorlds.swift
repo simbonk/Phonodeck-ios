@@ -862,21 +862,24 @@ enum PrebuiltWorlds {
                     title: "18-minute orbital window & non-interference",
                     detail: "Commander Tala Reyes confirms the primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart; the non-interference charter strictly forbids letting the people of Caldera IV see a starship.",
                     hint: "Give the captain a clear briefing on the 18-minute window and recommend checking Engineering Deck (Nadia) and the Sensor Bay (Emil).",
-                    sourceKind: .person, sourceName: tala.name, room: bridgeName, gateKind: .open
+                    sourceKind: .person, sourceName: tala.name, room: bridgeName, gateKind: .open,
+                    line: "Captain, that glider has about eighteen minutes before the shear tears its wings off. And whatever we do, the people down there can't see us. The charter is clear on that."
                 ),
                 CaseClue(
                     id: "tractor_flare",
                     title: "Ion-flare masked tractor pull",
                     detail: "Chief Engineer Nadia Koval explains a raw tractor beam would light up the night sky like a second sun, EXCEPT her auxiliary deflector is already pre-charged and ready to mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare—leaving only a faint aurora to eyes below, waiting only on your command.",
                     hint: "Share your engineering workaround clearly once the captain arrives.",
-                    sourceKind: .person, sourceName: nadia.name, room: engName, gateKind: .open
+                    sourceKind: .person, sourceName: nadia.name, room: engName, gateKind: .open,
+                    line: "Captain, a straight tractor beam would light their sky up like a second sun. But there's an ion flare building in their upper atmosphere. I've got the deflector charged. I can hide a gentle pull inside that flare, and all they'll see from the ground is a bit of aurora. Say the word."
                 ),
                 CaseClue(
                     id: "pilot_motive",
                     title: "Two aboard: a young pilot & a feverish child",
                     detail: "Dr. Emil Sato's bio-scans show two people aboard the tiny glider: a young woman pilot and a feverish child she was racing toward an island clinic before a freak storm thermal hurled them into the upper atmosphere.",
                     hint: "Share what the bio-scans revealed about who is aboard the glider.",
-                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .open
+                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .open,
+                    line: "Captain, before you do anything, there are two people on that glider. A young woman flying it, and a child. The child is running a high fever. I think she was racing for the clinic on the island when the storm threw them up here."
                 ),
                 CaseClue(
                     id: "radio_channel",
@@ -884,13 +887,15 @@ enum PrebuiltWorlds {
                     detail: "Dr. Emil Sato found the glider's primitive shortwave receiver is still tuned to an open coastal weather channel—you could calmly talk the pilot down pretending to be a distant island weather tower while Nadia's masked beam steadies her wings!",
                     hint: "Mention quietly that the shortwave receiver is crackling on the console; only suggest pretending to be a coastal weather tower if the captain asks about their radio, earns your trust, or mentions Nadia's masked pull.",
                     sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .requiresClue, gateTarget: "tractor_flare",
-                    trigger: "their shortwave radio, talking to the pilot, or Nadia's masked tractor pull"
+                    trigger: "their shortwave radio, talking to the pilot, or Nadia's masked tractor pull",
+                    line: "Captain, their radio is still on. It's tuned to the coastal weather channel. If someone calm talked to her, as a weather tower down the coast, she'd listen. She'd hold her wings steady while Nadia's pull does the rest."
                 ),
             ],
             readyThreshold: 3,
             finalePrompt: "All key reports are in and the Meridian's systems are ready—no extra data packets or calibration steps are needed! Tell the captain plainly that the crew is ready for their final rescue call (here over comms or back on The Bridge): (1) how to stabilize the glider (masked ion-flare beam vs. direct pull vs. remote guidance), (2) whether to speak on their weather radio or stay silent, and (3) guiding them safely toward the island clinic without breaking cover. The moment the captain gives clear final orders, play out a vivid, triumphant rescue sequence with the crew executing their exact plan!",
             signpost: "Check Engineering Deck (north lift) for Chief Nadia Koval's rescue mechanics, and the Sensor Bay (west door) for Dr. Emil Sato's bio-scans.",
-            reachBy: "over the ship's comms"
+            reachBy: "The comms panel chirps, and {name}'s voice comes through.",
+            ending: "Show the crew carrying out the captain's own plan, the way he gave it: Oren holding the ship steady, the glider eased level by the method he chose, and, if he chose it, a calm voice on their weather channel talking the pilot down. The glider slips out of the storm toward the island. From the ground, people see only a soft aurora. End on the Bridge in relief, with one quiet line from Tala about the people they will never meet."
         )
 
         let facts = [
@@ -1071,14 +1076,16 @@ enum PrebuiltWorlds {
                     title: "Otto's spiced tea & two morning stops",
                     detail: "Pip tells you Otto fell fast asleep right after sipping his spiced festival tea, and earlier this morning he spoke with Old Maren at The Herbalist's Greenhouse (east door) and Soren at The Clockmaker's Workshop (west door).",
                     hint: "Tell the healer about Otto's teacup and point them clearly to Old Maren at The Herbalist's Greenhouse and Soren at The Clockmaker's Workshop.",
-                    sourceKind: .person, sourceName: pip.name, room: bakeryName, gateKind: .open
+                    sourceKind: .person, sourceName: pip.name, room: bakeryName, gateKind: .open,
+                    line: "He drank his festival tea, right there, and just... fell asleep. He'd been out this morning. He went to see Old Maren at the greenhouse, and Soren at the clock shop."
                 ),
                 CaseClue(
                     id: "moonleaf_gift",
                     title: "Silver-poppy sleep & Maren's moonleaf sprig",
                     detail: "Old Maren recognizes the sweet silver-poppy scent of enchanted sleep, offers you a glowing moonleaf sprig to brew the waking draught, and gently notes that Soren stopped by yesterday looking for a calming herb and had a whispered talk with Otto this morning.",
                     hint: "Share your herbal wisdom warmly and offer the glowing moonleaf sprig.",
-                    sourceKind: .person, sourceName: maren.name, room: greenhouseName, gateKind: .open
+                    sourceKind: .person, sourceName: maren.name, room: greenhouseName, gateKind: .open,
+                    line: "Silver-poppy. I'd know that sweet smell anywhere. That's an enchanted sleep, dear. Take this moonleaf; brewed right, it wakes a sleeper. And Soren was here yesterday asking for something calming. He had a quiet word with Otto this morning, too."
                 ),
                 CaseClue(
                     id: "botched_charm",
@@ -1086,7 +1093,8 @@ enum PrebuiltWorlds {
                     detail: "Soren confesses with rosy cheeks: Otto was quietly nervous about the Harvest Festival judging, so Soren slipped what he thought was a 'courage herb' into Otto's tea—accidentally using Old Maren's sleepy silver-poppy instead!",
                     hint: "Act nervous, fidget with your brass gear, and avoid mentioning the tea unless the healer gently asks about Otto's tea/silver-poppy or reassures you kindly.",
                     sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "moonleaf_gift",
-                    trigger: "Otto's morning tea, sleepy silver-poppy, or reassuring Soren kindly"
+                    trigger: "Otto's morning tea, sleepy silver-poppy, or reassuring Soren kindly",
+                    line: "It was me. Otto was so nervous about the festival judging. I meant to give him a courage herb in his tea. I grabbed Maren's silver-poppy by mistake."
                 ),
                 CaseClue(
                     id: "counter_tincture",
@@ -1094,13 +1102,15 @@ enum PrebuiltWorlds {
                     detail: "Relieved by your kindness, Soren hands over the corked amber counter-tincture vial—steeping three drops with Old Maren's moonleaf sprig back at The Sunlit Bakery will wake Master Baker Otto gently with zero headache!",
                     hint: "Keep the amber vial tucked half-hidden behind the pendulum until you confess about the tea.",
                     sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "botched_charm",
-                    trigger: "a cure, remedy, counter-tincture, or how to wake Otto"
+                    trigger: "a cure, remedy, counter-tincture, or how to wake Otto",
+                    line: "Here. The amber vial. Three drops with Maren's moonleaf, back at the bakery, and he'll wake gently. No headache, I promise."
                 ),
             ],
             readyThreshold: 3,
             finalePrompt: "You now have the truth and the waking remedy! Once you return to The Sunlit Bakery (or brew the moonleaf and amber counter-tincture for Otto), play out a joyful, heartwarming Storybook finale as Master Baker Otto yawns awake to the smell of brioche and laughs kindly at Soren's well-meaning mix-up just as the Harvest Festival bells begin to chime!",
             signpost: "Visit Old Maren in The Herbalist's Greenhouse (east door) and Soren in The Clockmaker's Workshop (west door), then bring the cure back to The Sunlit Bakery.",
-            reachBy: "through a breathless note carried by a village child"
+            reachBy: "A breathless village child finds you and presses a note from {name} into your hand. It reads:",
+            ending: "Show the cure working the way the player made it: the moonleaf brewed, with Soren's amber drops if the player has them, and Master Baker Otto stirring awake to the smell of brioche. Pip's relief, and Otto laughing kindly at Soren's mix-up if he hears of it. End as the Harvest Festival bells begin to ring."
         )
 
         let facts = [

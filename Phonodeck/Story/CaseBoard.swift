@@ -40,6 +40,10 @@ struct CaseClue: Codable, Hashable, Identifiable {
     var gateTarget: String = ""
     /// Natural-language topics/triggers for `.requiresClue` checks (falls back to `title` if empty).
     var trigger: String = ""
+    /// The words the holder says when this lead is revealed, written on the card. Spoken in code
+    /// in the holder's own voice when the lead reaches the player from elsewhere, so the moment
+    /// lands even when the small model would paraphrase it. Empty = the model tells it.
+    var line: String = ""
     var discovered: Bool = false
 
     init(
@@ -53,6 +57,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateKind: GateKind,
         gateTarget: String = "",
         trigger: String = "",
+        line: String = "",
         discovered: Bool = false
     ) {
         self.id = id
@@ -65,11 +70,12 @@ struct CaseClue: Codable, Hashable, Identifiable {
         self.gateKind = gateKind
         self.gateTarget = gateTarget
         self.trigger = trigger
+        self.line = line
         self.discovered = discovered
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, discovered
+        case id, title, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, line, discovered
     }
 
     init(from decoder: Decoder) throws {
@@ -84,6 +90,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateKind = try c.decode(GateKind.self, forKey: .gateKind)
         gateTarget = try c.decodeIfPresent(String.self, forKey: .gateTarget) ?? ""
         trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
+        line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
         discovered = try c.decodeIfPresent(Bool.self, forKey: .discovered) ?? false
     }
 }
@@ -97,9 +104,24 @@ struct CaseBoard: Codable, Hashable {
     var finalePrompt: String
     /// Suggested room/person signposting shown so characters naturally guide voice players.
     var signpost: String = ""
-    /// How someone in another room reaches the player when they act before every lead is in
-    /// (e.g. "over the ship's comms"). Story text on the card, not engine logic.
+    /// How someone in another room reaches the player when they act before every lead is in,
+    /// as a sentence with {name} for the holder (e.g. "The comms panel chirps, and {name}'s voice
+    /// comes through."). Story text on the card, not engine logic.
     var reachBy: String? = nil
+    /// What the ending shows once the order is carried out, written on the card. Optional so
+    /// saved stories from before still load.
+    var ending: String? = nil
+
+    /// The words spoken in code, before the model's reply, when `clue` reaches the player from
+    /// someone who isn't here: the card's arrival sentence and the holder's own line. Empty when
+    /// the clue has no written line (the model tells it instead).
+    func reachScript(_ clue: CaseClue) -> String {
+        let words = clue.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return "" }
+        let template = (reachBy ?? "").isEmpty ? "A message comes through from {name}." : (reachBy ?? "")
+        let intro = template.replacingOccurrences(of: "{name}", with: clue.sourceName)
+        return intro + " \"" + words + "\""
+    }
     var resolved: Bool = false
 
     var discoveredClues: [CaseClue] { clues.filter(\.discovered) }
@@ -283,16 +305,21 @@ struct CaseBoard: Codable, Hashable {
         }
         let beat: String
         if executingFinale {
-            beat = "The player's order is carried out now. Play it through to the end in this reply: the crew or people act, it works, and the relief afterward. "
-                + finalePrompt + (discoveredCount < clues.count ? " Some leads were never found; the ending reflects only what the player knew." : "")
+            beat = "The player's order is carried out now. Play it through to the end in this reply, with no more questions: the people act, it works, and the relief afterward. "
+                + (ending ?? "") + (discoveredCount < clues.count ? " Some leads were never found; the ending reflects only what the player knew." : "")
         } else if let r = reached {
-            let via = (reachBy ?? "").isEmpty ? "with an urgent message" : (reachBy ?? "")
-            let here = r.sourceName.caseInsensitiveCompare(partner) == .orderedSame
-            beat = (here ? "Before the order is carried out, \(Cards.first(r.sourceName)) stops you" : "Before the order is carried out, \(r.sourceName) reaches you \(via)")
-                + " and tells you plainly: \(r.detail) Then \(who) asks once for your final order."
+            let script = reachScript(r)
+            if !script.isEmpty {
+                beat = "This has just been heard, before your order could be carried out (already told; do not repeat it): " + script
+                    + " Now \(who) reacts to this news in their own words, and asks you once what the order is now."
+            } else {
+                beat = "Before the order is carried out, word comes from \(r.sourceName): \(r.detail) Then \(who) asks you once for your final order."
+            }
         } else if let c = newlyUnlocked.first {
             let speaker = c.sourceKind == .person ? Cards.first(c.sourceName) : who
-            beat = "\(speaker) tells you plainly: \(c.detail)"
+            let words = c.line.trimmingCharacters(in: .whitespacesAndNewlines)
+            beat = words.isEmpty ? "\(speaker) tells you plainly: \(c.detail)"
+                : "\(speaker) tells you this, in these words: \"\(words)\""
         } else if resolved {
             beat = "The mission is done. The people here share relief and talk freely; nothing needs doing."
         } else if isReadyForFinale {
@@ -364,6 +391,36 @@ struct CaseBoard: Codable, Hashable {
         {"execute":"yes or no"}
         The form:
         """
+    }
+
+    /// Lean storyteller's order check: sorts the turn into a question, one step of the work, or the
+    /// final go-ahead, so a question is never read as an order.
+    static func orderKindPrompt(objective: String, input: String, lastReply: String) -> String {
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = recent.isEmpty ? "" : "\nWHAT WAS JUST SAID TO THE PLAYER: \(Fovea.clip(String(recent.suffix(220)), 220))"
+        return """
+        MISSION: \(Fovea.clip(objective, 200))\(tail)
+        PLAYER NOW: \(Fovea.clip(input, 240))
+
+        What is the player doing right now? Pick one:
+        - "question": asking something, including what to do next or whether something is safe.
+        - "step": ordering or doing one part of the work, or agreeing to a step, while the mission is still being worked out.
+        - "final": giving the go-ahead to carry out the rescue or finish the mission now.
+        - "other": anything else (talking, walking, looking).
+
+        Output ONLY one JSON object:
+        {"kind":"question, step, final, or other"}
+        The form:
+        """
+    }
+
+    @MainActor
+    static func parseOrderKind(_ raw: String) -> String {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let v = ((m["kind"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        return ["question", "step", "final"].contains(v) ? v : "other"
     }
 
     @MainActor

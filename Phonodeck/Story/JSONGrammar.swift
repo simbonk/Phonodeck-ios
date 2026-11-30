@@ -932,6 +932,13 @@ enum JSONGrammar {
         choice("yn", ["yes", "no"]),
         common,
     ].joined(separator: "\n")
+
+    /// What the player's turn is, for the CaseBoard order check: a question, one step, or the final go-ahead.
+    static let orderKind: String = [
+        "root ::= \"{\" ws " + key("kind") + " kd ws \"}\"",
+        choice("kd", ["question", "step", "final", "other"]),
+        common,
+    ].joined(separator: "\n")
 }
 
 

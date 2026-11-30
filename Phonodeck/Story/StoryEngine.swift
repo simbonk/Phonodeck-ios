@@ -2555,6 +2555,10 @@ final class StoryEngine {
         }
         let opening = hidden && a.transcript.isEmpty
         var maxOut = opening ? 520 : 300
+        // Words written on a card and spoken in code before the model's reply this turn (a lead
+        // reaching you from someone elsewhere), so the moment lands as written.
+        var scriptedLead = ""
+        var scriptedSpeaker = ""
         let playerNarrates = !hidden && Self.narrates(input)
         let playerAsks = !hidden && !playerNarrates && Self.asks(input)
         // Foveated: no lookups and no plan; one yes/no pass over the cards picks what the reply sees.
@@ -3266,7 +3270,36 @@ final class StoryEngine {
                 // lead is in, so a player who acts early moves the story on instead of stalling.
                 let lean = Fovea.lean
                 var reachedThisTurn: CaseClue? = nil
-                if (board.isReadyForFinale || lean), !board.resolved, (!arrivedNow || spokeOnArrival) {
+                if lean, !board.resolved, (!arrivedNow || spokeOnArrival) {
+                    let oq = CaseBoard.orderKindPrompt(objective: board.objective, input: input, lastReply: lastGMBefore)
+                    let oq0 = Date()
+                    let oraw = (try? await llm.complete(
+                        system: nil,
+                        prompt: oq,
+                        options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.orderKind)
+                    )) ?? ""
+                    noteQ("turn", "Question, step, or the final go-ahead?", oraw, since: oq0)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    let kind = CaseBoard.parseOrderKind(oraw)
+                    // A step or the go-ahead before every lead is in: the next lead comes to you, so the
+                    // work moves on. The go-ahead with nothing left to come: the finale plays.
+                    if kind == "step" || kind == "final", !board.isReadyForFinale,
+                       let lead = board.leadThatReachesYou(), let found = board.discover(id: lead.id) {
+                        reachedThisTurn = found
+                        step("Mission lead reaches you → " + found.title)
+                        let away = found.sourceName.caseInsensitiveCompare(partnerNow) != .orderedSame
+                            && !a.whereabouts.contains { $0.here != false && $0.name.caseInsensitiveCompare(found.sourceName) == .orderedSame }
+                        if away {
+                            scriptedLead = board.reachScript(found)
+                            scriptedSpeaker = found.sourceName
+                        }
+                    } else if kind == "final" {
+                        executingFinaleThisTurn = true
+                        board.resolved = true
+                        maxOut = max(maxOut, 620)
+                        step("Mission finale → executing resolution")
+                    }
+                } else if board.isReadyForFinale, !board.resolved, (!arrivedNow || spokeOnArrival) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -3277,21 +3310,20 @@ final class StoryEngine {
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     if CaseBoard.parseFinaleCommand(fraw) {
-                        if !board.isReadyForFinale, let lead = board.leadThatReachesYou(), let found = board.discover(id: lead.id) {
-                            // Acting early: the missing lead comes to the player before the order runs.
-                            reachedThisTurn = found
-                            step("Mission lead reaches you → " + found.title)
-                        } else {
-                            executingFinaleThisTurn = true
-                            board.resolved = true
-                            maxOut = max(maxOut, 620)
-                            step("Mission finale → executing resolution")
-                        }
+                        executingFinaleThisTurn = true
+                        board.resolved = true
+                        maxOut = max(maxOut, 620)
+                        step("Mission finale → executing resolution")
                     }
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
                 if lean {
+                    // The next beat is the direction for this turn: it replaces the answer-the-question
+                    // note instead of competing with it.
+                    if reachedThisTurn != nil || executingFinaleThisTurn || !newlyUnlocked.isEmpty {
+                        events.removeAll { $0.hasPrefix("THE PLAYER ASKED A QUESTION") }
+                    }
                     events += board.leanBriefing(partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, reached: reachedThisTurn, executingFinale: executingFinaleThisTurn)
                 } else {
                     events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, executingFinale: executingFinaleThisTurn)
@@ -3445,6 +3477,11 @@ final class StoryEngine {
         var interrupted = false
         var presence: PresenceFilter? = nil
         var redrawn = false
+        let scriptShown = scriptedLead.isEmpty ? "" : scriptedLead + "\n\n"
+        if !scriptShown.isEmpty {
+            streaming = scriptShown
+            if narrate, !useBatchedVoicePass { narrator.feed(scriptShown) }
+        }
         if !opening, !hidden {
             let f = PresenceFilter(absent: absentPeople(a, input: input, plan: moment),
                                    earlier: a.transcript.filter { $0.role == .gm }.suffix(3).map(\.text), player: input,
@@ -3464,7 +3501,7 @@ final class StoryEngine {
                     reply = presence!.accepted
                     // Show only sentences that passed the filter (never unjudged pending text that
                     // might get slapped away and erased from the chat bubble mid-stream).
-                    streaming = reply
+                    streaming = scriptShown + reply
                     if !reply.isEmpty, stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !narrate { ComputerSounds.shared.stopHum() }
@@ -3476,14 +3513,14 @@ final class StoryEngine {
                         if !narrate { ComputerSounds.shared.stopHum() }
                     }
                     reply += piece
-                    streaming = reply
+                    streaming = scriptShown + reply
                     if narrate, !useBatchedVoicePass { narrator.feed(piece) }
                 }
             }
             if presence != nil {
                 let ok = presence!.finish(restore: false)
                 reply = presence!.accepted
-                streaming = reply
+                streaming = scriptShown + reply
                 if !reply.isEmpty, stage != "" {
                     stage = ""; thinkingSince = nil; forge?.close()
                     if !narrate { ComputerSounds.shared.stopHum() }
@@ -3509,7 +3546,7 @@ final class StoryEngine {
                                                   options: .init(maxTokens: maxOut, temperature: 0.82, topP: 0.92, repetitionPenalty: 1.12)) {
                     let ok = f.feed(piece)
                     reply = f.accepted
-                    streaming = reply
+                    streaming = scriptShown + reply
                     if !reply.isEmpty, stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !narrate { ComputerSounds.shared.stopHum() }
@@ -3518,7 +3555,7 @@ final class StoryEngine {
                 }
                 let ok = f.finish(restore: false)
                 reply = f.accepted
-                streaming = reply
+                streaming = scriptShown + reply
                 if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
             } catch LLMError.interrupted {
                 interrupted = true
@@ -3552,6 +3589,7 @@ final class StoryEngine {
             adventure = snapshot
             return
         }
+        if !scriptShown.isEmpty { reply = scriptShown + reply }
         if let now = adventure, now.id == a.id { a.takeMemory(from: now) }
         if opening { checkPronouns(&a, texts: [a.bible, reply]) }
         // A name the storyteller made up for the person the player is with is put right in code.
@@ -3567,7 +3605,12 @@ final class StoryEngine {
         // Batched LLM voice attribution: one tiny call maps every numbered quote to its speaker
         // before Kokoro speaks, avoiding brittle English-grammar regexes on multi-character scenes.
         if useBatchedVoicePass {
-            let speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
+            var speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
+            // The written line's quotes belong to the person who sent it, whoever the model guessed.
+            if !scriptShown.isEmpty, !scriptedSpeaker.isEmpty {
+                let n = min(VoiceCast.extractQuotesWithContext(scriptShown).count, speakers.count)
+                for i in 0..<n { speakers[i] = scriptedSpeaker }
+            }
             guard !Task.isCancelled else {
                 streaming = ""
                 adventure = snapshot
