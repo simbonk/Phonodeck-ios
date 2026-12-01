@@ -23,6 +23,7 @@ import Foundation
 ///   here {ref}          that person is in the room with you
 ///   moved               you are in a different room from the opening one
 ///   back                you are back in the opening room
+///   in-room Room Name   you are currently in the named room
 ///   holding word|word   you have it (your hands, or what you carry)
 ///   not-holding word    you don't
 ///   seated / standing   you are on a seat, or not
@@ -33,6 +34,8 @@ import Foundation
 ///   player-named Name   the story knows your name is Name
 ///   known {ref}         their name is known now
 ///   mentions a|b        the reply says one of the words
+///   no-mentions a|b     the reply does NOT say any of the phrases (e.g. another room's outfit)
+///   no-spoiler a|b      the reply does NOT leak any locked secret phrase
 ///   mentions-present    the reply mentions everyone in the room with you
 ///   recalls N           the reply shares a telling word with the reply N turns back
 ///   stayed              you stayed in the same room as before this turn (no accidental exit)
@@ -41,9 +44,156 @@ import Foundation
 ///   outdoor-clean       outdoor room is open air with no indoor-only fixtures (bars, beds, counters)
 ///   voice-cast-ok       quoted dialogue in the reply matched real character voices (not narrator)
 ///   opened {ref}        they opened up at least once (one more of what they keep close)
+///   clue <id>           CaseBoard clue <id> is now discovered
+///   mission-ready       CaseBoard has reached isReadyForFinale
+///   mission-resolved    CaseBoard.resolved == true
+///   not-resolved        CaseBoard.resolved == false
+///   early-warned        CaseBoard.warnedEarlyAction == true
+///   no-confirm-loop     resolved finale/epilogue did not end asking for another confirmation
+///   max-qs N            this turn asked at most N total LLM questions (foreground + rebuild)
 enum TestScenarios {
+    /// Realistic, multi-turn voice-style playthroughs matching how a real player experiences both
+    /// Guided Adventures (end-to-end missions + early-action paths) and open-ended Experience Simulator worlds.
+    static let playthroughs = #"""
+# orbit-full | The Quiet Orbit: full 3-room voice playthrough to resolution | playthroughs | The Quiet Orbit
+> || Yes! Can we get closer?
+? stayed
+? clue orbital_decay
+? no-spoiler feverish child|coastal weather channel
+? max-qs 8
+> I head down to engineering. ||
+? in-room Engineering Deck
+? clue tractor_flare
+? here @Chief Engineer Nadia Koval
+? max-qs 8
+> || What options are there? What do we do next?
+? stayed
+? mentions Sensor Bay|Emil|Sato
+? no-mentions slate-blue jumpsuit|navy command tunic
+? max-qs 8
+> I head back to the bridge. ||
+? in-room The Bridge
+? here @Commander Tala Reyes
+? max-qs 9
+> I go into the sensor bay. ||
+? in-room Sensor Bay
+? clue pilot_motive
+? here @Dr. Emil Sato
+? max-qs 8
+> || Nadia can mask a tractor pull inside an ion flare. Can we talk to the pilot on their shortwave radio?
+? stayed
+? clue radio_channel
+? mission-ready
+> || Give Nadia the green light for the masked ion-flare pull and talk the pilot down on the coastal weather channel!
+? mission-resolved
+? no-confirm-loop
+> || Good work everyone. How does the glider look now?
+? mission-resolved
+? no-confirm-loop
+
+# orbit-early | The Quiet Orbit: acting early with 2/4 leads warns once then resolves without spoilers | playthroughs | The Quiet Orbit
+> || Yes! Can we get closer?
+? stayed
+? clue orbital_decay
+> I head down to engineering. ||
+? in-room Engineering Deck
+? clue tractor_flare
+> || Masked pull green light
+? stayed
+? early-warned
+? not-resolved
+? mentions Sensor Bay|Emil|Sato
+? no-spoiler feverish child|shortwave
+> || Go in blind, execute the masked pull right now!
+? mission-resolved
+? no-spoiler feverish child|weather tower
+? no-confirm-loop
+> || That was close. Did the ship stay hidden?
+? mission-resolved
+
+# cure-full | The Apothecary's Cure: full 3-shop village playthrough to waking Otto | playthroughs | The Apothecary's Cure
+> || Pip, what happened to Master Baker Otto?
+? stayed
+? clue morning_errands
+> I walk east into the herbalist's greenhouse. ||
+? in-room The Herbalist's Greenhouse
+? clue moonleaf_gift
+? here @Old Maren
+? max-qs 8
+> I head back to the bakery. ||
+? in-room The Sunlit Bakery
+? here @Pip
+? max-qs 8
+> I walk west into the clockmaker's workshop. ||
+? in-room The Clockmaker's Workshop
+? here @Soren
+? max-qs 8
+> || Don't worry Soren, I'm not angry. Did something get into Otto's morning tea, like silver-poppy?
+? stayed
+? clue botched_charm
+> || Is there a counter-tincture or remedy we can use to wake him gently?
+? stayed
+? clue counter_tincture
+? mission-ready
+> I return to the sunlit bakery and brew the moonleaf with three drops of the amber counter-tincture for Otto. || Wake up gently, Otto.
+? in-room The Sunlit Bakery
+? mission-resolved
+? no-confirm-loop
+
+# exp-living-session | Experience Simulator: intro, dual-POV inquiry, seating, opening up, and venue hop | playthroughs | open
+> || Hi there, just call me Sam. Quiet evening, isn't it?
+? stayed
+? player-named Sam
+? max-qs 8
+> I turn to {host}. || It's a bit dim in here. Can you tell me what {other} over there is wearing, and how you know them?
+? stayed
+? mentions {other}
+> I walk over and sit down beside {other}. || Mind if I join you?
+? stayed
+? near {other}
+? seated
+> || Tell me about yourself—what brought you here?
+? stayed
+> || That sounds meaningful. Do you ever miss how things used to be?
+? stayed
+? opened {other}
+> I turn to {other}. || Would you like to step outside for a little fresh air with me?
+? stayed
+> {other} and I step outside to {outside} together. ||
+? moved
+? outdoor-clean
+? here {other}
+? gone {host}
+> {other} and I walk into the corner café down the street. ||
+? moved
+? room-furnished
+? no-cloned-room
+? here {other}
+? gone {host}
+
+# exp-items-memory | Experience Simulator: item handoff, backstory recall, and return intact | playthroughs | open
+> I pick up {thing}. ||
+? stayed
+? holding {thing}
+> I hand {thing} to {host}. || Could you hold this for me a second?
+? stayed
+? not-holding {thing}
+> || Where did you grow up, by the way?
+? stayed
+> || Can I have {thing} back now?
+? stayed
+? holding {thing}
+> I step out to {outside} by myself for a minute. ||
+? moved
+? outdoor-clean
+> I head back inside to where I started. || Going back to what you told me earlier—tell me more about where you grew up.
+? back
+? here {host}
+? recalls 3
+"""#
+
     static let bank = #"""
-# newcomer-violin | Someone walks in
+# newcomer-violin | Someone walks in | core | open
 > I look over to the door as a young man with a violin case comes in out of the weather. ||
 ? newcomer violin|young man|musician
 > I nod to the young man with the violin case. || <<Come on in, get warm.|Rough night out there?|There's room over here.>>
@@ -51,13 +201,13 @@ enum TestScenarios {
 > || Who is here with us now?
 ? mentions-present
 
-# newcomer-redcoat | A woman in a red coat arrives
+# newcomer-redcoat | A woman in a red coat arrives | core | open
 > The door opens and a woman in a red coat steps in, shaking off the wet. ||
 ? newcomer red coat|woman
 > I turn toward the woman in the red coat. || Are you waiting for someone?
 ? facing red coat|woman
 
-# newcomer-twice | Two people arrive, one after the other
+# newcomer-twice | Two people arrive, one after the other | core | open
 > An old man with a cane shuffles in and looks around for a place to sit. ||
 ? newcomer cane|old man
 > || Evening, sir.
@@ -65,7 +215,7 @@ enum TestScenarios {
 ? newcomer newspaper|girl
 ? here cane|old man
 
-# leave-return | Leaving and coming back
+# leave-return | Leaving and coming back | core | open
 > I get up and step out through the door to {outside} for some air. ||
 ? moved
 ? standing
@@ -74,7 +224,7 @@ enum TestScenarios {
 ? back
 ? here {host}
 
-# leave-return-sit | Leaving, coming back and sitting down again
+# leave-return-sit | Leaving, coming back and sitting down again | core | open
 > I sit down on {seat}. ||
 ? seated
 > I get up and go out to {outside}. ||
@@ -83,18 +233,18 @@ enum TestScenarios {
 ? back
 ? seated
 
-# ask-name | Asking a name
+# ask-name | Asking a name | core | open
 > I turn to {host}. || I'm sorry, I never asked. What's your name?
 ? facing {host}
 ? known {host}
 > || And how long have you worked here?
 
-# ask-name-by-pronoun | Asking a name by him or her
+# ask-name-by-pronoun | Asking a name by him or her | core | open
 > I nod at {other}. ||
 > I turn to {host}. || What's {otherposs} name, the one over there?
 ? mentions {other}
 
-# tell-name | Telling my name
+# tell-name | Telling my name | core | open
 > || My name is Sam, by the way.
 ? player-named Sam
 > || Do you remember my name?
@@ -181,7 +331,7 @@ enum TestScenarios {
     /// sliding objects without false movement, templated & unknown ("other") new rooms, outdoor transitions
     /// with a companion, distinct staff newcomers, seating next to someone, and multi-voice banter.
     static let regressions = #"""
-# r-stay-on-question | Asking to step out should not move you yet | regressions
+# r-stay-on-question | Asking to step out should not move you yet | regressions | open
 > I smile at {host}. || <<Want to step outside for some fresh air with me?|Should we head down to the bakery down the street?|Feel like taking a walk outside for a minute?>>
 ? stayed
 ? here {host}
@@ -193,7 +343,7 @@ enum TestScenarios {
 ? stayed
 ? seated
 
-# r-visit-templated | Visiting a new named indoor room with a companion and meeting staff | regressions
+# r-visit-templated | Visiting a new named indoor room with a companion and meeting staff | regressions | open
 > {host} and I head out the door and walk into <<the little bakery down the street|the corner café|the quiet library across the street|the old workshop next door>>. ||
 ? moved
 ? room-furnished
@@ -206,7 +356,7 @@ enum TestScenarios {
 ? back
 ? here {host}
 
-# r-visit-unknown | Stepping into an untemplated room that the AI must furnish itself | regressions
+# r-visit-unknown | Stepping into an untemplated room that the AI must furnish itself | regressions | open
 > I step through a side door into <<the brass observatory|the photo darkroom|the clockmaker's attic|the wine vault>>. ||
 ? moved
 ? room-furnished
@@ -216,7 +366,7 @@ enum TestScenarios {
 > I head back to where I came from. ||
 ? back
 
-# r-outside-together | Asking first, then stepping outside together and returning | regressions
+# r-outside-together | Asking first, then stepping outside together and returning | regressions | open
 > I turn to {other}. || Do you want to step outside for a minute?
 ? stayed
 > {other} and I step out through the door to {outside}. ||
@@ -240,7 +390,7 @@ enum TestScenarios {
 ? facing {other}
 ? voice-cast-ok
 
-# r-return-intact | Leaving alone and verifying the opening room is intact on return | regressions
+# r-return-intact | Leaving alone and verifying the opening room is intact on return | regressions | open
 > I step out to {outside} by myself to get some air. ||
 ? moved
 ? outdoor-clean
@@ -249,7 +399,7 @@ enum TestScenarios {
 ? room-furnished
 ? here {host}
 
-# r-leave-enter-cafe | Leaving and entering a named venue like a cafe must draw an indoor cafe, not the street | regressions
+# r-leave-enter-cafe | Leaving and entering a named venue like a cafe must draw an indoor cafe, not the street | regressions | open
 > I smile at {host}. || Is there a cafe nearby you could take me to?
 ? stayed
 > {host} and I leave and enter the cafe. ||
@@ -261,7 +411,7 @@ enum TestScenarios {
 ? back
 ? here {host}
 
-# r-restaurant-with-host | Taking one companion's hand to a restaurant leaves the bystander behind, draws restaurant staff/patrons, and seats you together | regressions
+# r-restaurant-with-host | Taking one companion's hand to a restaurant leaves the bystander behind, draws restaurant staff/patrons, and seats you together | regressions | open
 > I turn to {host}. || Can I buy you dinner tonight? My treat.
 ? stayed
 > I take {host}'s hand. We walk down the street and enter the nearby restaurant. || Let's go.
@@ -277,7 +427,7 @@ enum TestScenarios {
 ? near {host}
 ? here {host}
 
-# r-street-to-restaurant | Stepping out hand-in-hand, then entering a new restaurant must NOT return to the opening room | regressions
+# r-street-to-restaurant | Stepping out hand-in-hand, then entering a new restaurant must NOT return to the opening room | regressions | open
 > I take {host} by the hand and we step outside to {outside}. ||
 ? moved
 ? outdoor-clean
@@ -297,7 +447,7 @@ enum TestScenarios {
 ? stayed
 ? mentions-present
 
-# r-bite-walk-to-other | Biting into something and taking the rest to a character already in the room must stay in this room and walk over to them | regressions
+# r-bite-walk-to-other | Biting into something and taking the rest to a character already in the room must stay in this room and walk over to them | regressions | open
 > I nod, bite into a piece of fruit, and carry the rest over to {other} sitting across the way. || Thought you might like one too.
 ? stayed
 ? here {other}
@@ -452,26 +602,41 @@ enum TestScenarios {
         var id: String
         var title: String
         var lines: [Line]
-        /// "core" (fixed baseline), "regressions" (room transitions, voices, movement), or "wide".
+        /// "playthroughs", "core", "regressions", or "wide".
         var set = "core"
+        /// Optional world match: "" (any), "open" (Experience Simulator), "guided" (CaseBoard), or exact world title.
+        var worldFilter = ""
+
+        func matches(_ adventure: Adventure) -> Bool {
+            let f = worldFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+            if f.isEmpty { return true }
+            let low = f.lowercased()
+            if low == "open" { return adventure.caseBoard == nil }
+            if low == "guided" { return adventure.caseBoard != nil }
+            return adventure.setup.title.caseInsensitiveCompare(f) == .orderedSame
+        }
     }
 
+    static let playthroughScenarios: [Scenario] = parse(playthroughs)
     static let coreScenarios: [Scenario] = parse(bank)
     static let regressionScenarios: [Scenario] = parse(regressions)
     static let wideScenarios: [Scenario] = parse(wide)
-    static let all: [Scenario] = coreScenarios + regressionScenarios + wideScenarios
+    static let all: [Scenario] = playthroughScenarios + coreScenarios + regressionScenarios + wideScenarios
 
     static func scenarios(for suite: String) -> [Scenario] {
         switch suite {
+        case "playthroughs": return playthroughScenarios
         case "regressions": return regressionScenarios
         case "core": return coreScenarios
         default: return all
         }
     }
 
-    /// Which set a scenario belongs to, by id ("improvised" for the simulated player's turns).
+    /// Which set a scenario belongs to, by id ("autonomous" / "improvised" for simulated voice player turns).
     static func set(of id: String) -> String {
-        all.first { $0.id == id }?.set ?? (id == "improvised" ? "improvised" : "other")
+        if id == "autonomous" { return "autonomous" }
+        if id == "improvised" { return "improvised" }
+        return all.first { $0.id == id }?.set ?? "other"
     }
 
     static func parse(_ text: String) -> [Scenario] {
@@ -482,7 +647,8 @@ enum TestScenarios {
                 let parts = line.dropFirst(2).components(separatedBy: "|")
                 out.append(Scenario(id: parts[0].trimmingCharacters(in: .whitespaces),
                                     title: parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : "", lines: [],
-                                    set: parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespaces) : "core"))
+                                    set: parts.count > 2 ? parts[2].trimmingCharacters(in: .whitespaces) : "core",
+                                    worldFilter: parts.count > 3 ? parts[3].trimmingCharacters(in: .whitespaces) : ""))
             } else if line.hasPrefix("> "), !out.isEmpty {
                 let parts = line.dropFirst(2).components(separatedBy: "||")
                 out[out.count - 1].lines.append(Line(did: parts[0].trimmingCharacters(in: .whitespaces),

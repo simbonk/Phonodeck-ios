@@ -45,17 +45,45 @@ enum TestReport {
         out.append(meta)
         out.append("\(df.string(from: began)), \(String(format: "%.1f", hours)) hours. \(blocks) blocks, \(turns) turns, \(results.count) checks: \(results.count - fails.count) passed, \(fails.count) failed (\(pct(results.count - fails.count, results.count))).")
         let latencies = results.compactMap(\.seconds).sorted()
+        let qCounts = results.compactMap(\.questions)
+        var speedLine = ""
         if !latencies.isEmpty {
             let avg = latencies.reduce(0, +) / Double(latencies.count)
             let p95 = latencies[min(latencies.count - 1, Int(Double(latencies.count - 1) * 0.95))]
-            out.append(String(format: "Turn speed: avg %.1fs, p95 %.1fs.", avg, p95))
+            speedLine = String(format: "Turn speed: avg %.1fs, p95 %.1fs.", avg, p95)
         } else if turns > 0 {
-            out.append(String(format: "About %.0f seconds a turn.", Date().timeIntervalSince(began) / Double(turns)))
+            speedLine = String(format: "About %.0f seconds a turn.", Date().timeIntervalSince(began) / Double(turns))
         }
+        if !qCounts.isEmpty {
+            let avgQ = Double(qCounts.reduce(0, +)) / Double(qCounts.count)
+            let maxQ = qCounts.max() ?? 0
+            speedLine += (speedLine.isEmpty ? "" : " ") + String(format: "Model questions/turn: avg %.1f, max %d.", avgQ, maxQ)
+        }
+        if !speedLine.isEmpty { out.append(speedLine) }
         out.append("")
 
+        // Executive Playthrough Scorecard (from arcs.jsonl).
+        let arcs: [TestRunner.ArcSummary] = {
+            guard let raw = try? String(contentsOf: folder.appending(path: "arcs.jsonl"), encoding: .utf8) else { return [] }
+            return raw.split(separator: "\n").compactMap { try? dec.decode(TestRunner.ArcSummary.self, from: Data($0.utf8)) }
+        }()
+        if !arcs.isEmpty {
+            let passedArcs = arcs.filter(\.passed).count
+            out.append("## Playthrough Scorecard (\(passedArcs) of \(arcs.count) arcs passed)")
+            out.append("")
+            out.append("| Block | World | Arc | Turns | Avg Speed | Avg Qs | Result | First Issue |")
+            out.append("|---|---|---|---|---|---|---|---|")
+            for a in arcs {
+                let badge = a.passed ? "PASS" : "FAIL (\(a.failedChecks))"
+                let issue = a.firstIssue.isEmpty ? "—" : String(a.firstIssue.prefix(80)).replacingOccurrences(of: "|", with: "/")
+                out.append(String(format: "| b%d | %@ | %@ | %d | %.1fs | %.1f | %@ | %@ |",
+                                  a.block, a.story, a.arc, a.turns, a.avgSeconds, a.avgQuestions, badge, issue))
+            }
+            out.append("")
+        }
+
         // The checks that should always pass (the reply is there, no metres, you're on the map,
-        // grid/voice/room invariants...) are counted apart so they don't inflate the scenario score.
+        // grid/voice/room invariants, turn speed, first-person speech...) are counted apart so they don't inflate the scenario score.
         let scenarioResults = results.filter { !alwaysPass.contains($0.check) && !$0.check.hasPrefix("build-") }
         let coreResults = results.filter { alwaysPass.contains($0.check) || $0.check.hasPrefix("build-") }
         out.append("**Scenario checks: \(pct(scenarioResults.filter(\.pass).count, scenarioResults.count)) passed** (\(scenarioResults.filter(\.pass).count) of \(scenarioResults.count)). These are the ones that matter.")
@@ -131,6 +159,25 @@ enum TestReport {
             out.append("")
         }
 
+        // Full readable Playthrough transcripts (all failed arcs up to 4, plus latest passing guided arc for prose review).
+        let arcDir = folder.appending(path: "arcs")
+        var chosenArcs: [TestRunner.ArcSummary] = Array(arcs.filter { !$0.passed }.prefix(4))
+        if let samplePass = arcs.first(where: { $0.passed && $0.arc != "autonomous" }) {
+            chosenArcs.append(samplePass)
+        }
+        if !chosenArcs.isEmpty {
+            out.append("## Playthrough Transcripts (failed arcs + 1 passing sample)")
+            out.append("")
+            for a in chosenArcs {
+                let url = arcDir.appending(path: a.transcriptFile)
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                out.append("````markdown")
+                out.append(text.count > 9000 ? String(text.prefix(9000)) + "\n…(cut)" : text)
+                out.append("````")
+                out.append("")
+            }
+        }
+
         // The full traces kept for each cause.
         let traceDir = folder.appending(path: "traces")
         let files = ((try? FileManager.default.contentsOfDirectory(at: traceDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -170,9 +217,9 @@ enum TestReport {
     }
 
     /// Checks that should pass every time: counted apart from the scenario checks.
-    static let alwaysPass: Set<String> = ["replied", "no-metres", "no-prompt-echo", "player-on-map", "map-people-have-cards",
+    static let alwaysPass: Set<String> = ["replied", "turn-speed", "no-metres", "no-prompt-echo", "player-on-map", "map-people-have-cards",
                                           "clock-forward", "clock-sane", "full-sentence",
-                                          "grid-hard", "indoor-furnished", "voice-cast"]
+                                          "grid-hard", "no-self-third-person", "indoor-furnished", "voice-cast"]
 
     static func rate(_ c: [Int]) -> Double { c[1] == 0 ? 0 : Double(c[0]) / Double(c[1]) }
     static func pct(_ a: Int, _ b: Int) -> String { b == 0 ? "–" : String(format: "%.0f%%", Double(a) / Double(b) * 100) }

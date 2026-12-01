@@ -19,7 +19,7 @@ struct TestRunView: View {
                     LabeledContent("Turns per room", value: "\(runner.turnsPerBlock)")
                 }
                 Toggle("Fast prebuilt openings", isOn: $runner.usePrebuilt)
-                Toggle("Improvised turns", isOn: $runner.improvise)
+                Toggle("Autonomous follow-up rounds", isOn: $runner.improvise)
                 Toggle("Judge each reply", isOn: $runner.judge)
                 if runner.isRunning {
                     Button("Stop now", role: .destructive) { runner.stop() }
@@ -28,15 +28,15 @@ struct TestRunView: View {
                         .disabled(app.store.language == nil)
                 }
             } header: {
-                Text("Overnight tests")
+                Text("Overnight playtests")
             } footer: {
-                Text("Plays the six sample stories by itself on the active storyteller model, checks the room grid, voice cast, and story state after every turn, and writes a morning report you can share straight back for review. Fast prebuilt openings starts in seconds instead of rebuilding all 6 openings from scratch. Regressions focuses specifically on room transitions, unknown rooms, false door exits, outdoor visits, newcomers, and multi-voice dialogue.")
+                Text("Plays full voice-style sessions across Guided Adventures (The Quiet Orbit full & early-action runs, The Apothecary's Cure) and open-ended Experience Simulator arcs—grading mission progression, anti-spoiler rules, turn speed, LLM question budgets, multi-voice casting, and full readable transcripts in the morning report.")
             }
 
             if runner.isRunning || runner.turns > 0 {
                 Section("Progress") {
                     Text(runner.status)
-                    LabeledContent("Rooms played", value: "\(runner.blocks)")
+                    LabeledContent("Arcs / rooms played", value: "\(runner.blocks)")
                     LabeledContent("Turns", value: "\(runner.turns)")
                     LabeledContent("Checks passed", value: "\(runner.passed)")
                     LabeledContent("Checks failed", value: "\(runner.failed)")

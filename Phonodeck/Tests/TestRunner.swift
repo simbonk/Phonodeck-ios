@@ -19,15 +19,19 @@ final class TestRunner {
     nonisolated(unsafe) static var running = false
 
     enum Suite: String, CaseIterable, Identifiable {
-        case all
+        case playthroughs
+        case autonomous
         case regressions
+        case all
         case core
 
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .all: return "Everything (core + regressions + wide)"
+            case .playthroughs: return "Playthroughs (Guided + Open arcs)"
+            case .autonomous: return "Autonomous voice player"
             case .regressions: return "Regressions (rooms, voices, movement)"
+            case .all: return "Everything (playthroughs + regressions + core)"
             case .core: return "Core only"
             }
         }
@@ -35,10 +39,10 @@ final class TestRunner {
 
     var turnsPerBlock = 10
     var stopAt: Date = TestRunner.nextMorning()
-    var suite: Suite = .all
+    var suite: Suite = .playthroughs
     /// Load prebuilt opening rooms (~3s each) instead of building all 6 baselines from scratch (~20 min).
     var usePrebuilt = true
-    /// Improvised turns from the simulated player between scenarios (0 to 2 each time).
+    /// In Playthroughs, run autonomous voice-player sessions after scripted arcs finish; in Core/All, mix in improvised turns.
     var improvise = true
     /// One extra yes/no question per turn: did the reply answer what the player did and said?
     var judge = true
@@ -70,10 +74,26 @@ final class TestRunner {
         var input: String? = nil
         /// Wall-clock seconds for this turn (set on the "replied" check; nil in older runs).
         var seconds: Double? = nil
+        /// Total LLM questions asked this turn (foreground + rebuild; set on the "replied" check).
+        var questions: Int? = nil
         var line: String {
             (pass ? "PASS" : "FAIL") + "  b\(block) t\(turn)  \(story)  \(scenario)  \(check)  want: \(expected)  got: \(got)"
                 + (pass || step.isEmpty ? "" : "  step: \(step)" + (evidence.isEmpty ? "" : " → \(evidence)"))
         }
+    }
+
+    struct ArcSummary: Codable {
+        var block: Int
+        var story: String
+        var arc: String
+        var title: String
+        var turns: Int
+        var avgSeconds: Double
+        var avgQuestions: Double
+        var passed: Bool
+        var failedChecks: Int
+        var firstIssue: String
+        var transcriptFile: String
     }
 
     static func nextMorning() -> Date {
@@ -98,6 +118,7 @@ final class TestRunner {
         f.dateFormat = "yyyy-MM-dd-HHmm"
         let folder = Self.testsFolder.appending(path: f.string(from: Date()), directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder.appending(path: "traces"), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: folder.appending(path: "arcs"), withIntermediateDirectories: true)
         runFolder = folder
         task = Task { await run(app: app, folder: folder) }
     }
@@ -112,6 +133,7 @@ final class TestRunner {
     @ObservationIgnored private var engine: StoryEngine!
     @ObservationIgnored private var llm: LLMService!
     @ObservationIgnored private var file: FileHandle?
+    @ObservationIgnored private var arcFile: FileHandle?
     @ObservationIgnored private var tracesKept: [String: Int] = [:]
 
     private func run(app: AppModel, folder: URL) async {
@@ -124,9 +146,12 @@ final class TestRunner {
         UIApplication.shared.isIdleTimerDisabled = true
         AppActivity.shared.set(foreground: true)
         FileManager.default.createFile(atPath: folder.appending(path: "results.jsonl").path, contents: nil)
+        FileManager.default.createFile(atPath: folder.appending(path: "arcs.jsonl").path, contents: nil)
         file = try? FileHandle(forWritingTo: folder.appending(path: "results.jsonl"))
+        arcFile = try? FileHandle(forWritingTo: folder.appending(path: "arcs.jsonl"))
         defer {
             try? file?.close()
+            try? arcFile?.close()
             if let a = engine.adventure { engine.close(); app.library.delete(a) }
             engine.narrate = wasNarrating
             isRunning = false
@@ -134,16 +159,17 @@ final class TestRunner {
         }
         let began = Date()
 
-        // 1. The baseline rooms: each sample story loaded (prebuilt ~3s, or built fresh if toggled off).
+        // 1. Load baseline worlds: Guided Adventures first (so playtests verify them right away), then Open Experiences.
+        let orderedExperiences = CuratedExperiences.guidedAdventures + CuratedExperiences.openExperiences
         var baselines: [Adventure] = []
-        for (i, e) in CuratedExperiences.all.enumerated() {
+        for (i, e) in orderedExperiences.enumerated() {
             var tries = 0
             while tries < 3, !Task.isCancelled, Date() < stopAt {
                 tries += 1
                 let mode = usePrebuilt ? "Loading prebuilt" : "Building baseline"
-                status = "\(mode) \(i + 1) of \(CuratedExperiences.all.count): \(e.title)" + (tries > 1 ? " (try \(tries))" : "")
+                status = "\(mode) \(i + 1) of \(orderedExperiences.count): \(e.title)" + (tries > 1 ? " (try \(tries))" : "")
                 if let old = engine.adventure { engine.close(); app.library.delete(old) }
-                engine.create(e, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""), usePrebuilt: usePrebuilt)
+                engine.create(e, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females"), usePrebuilt: usePrebuilt)
                 let ok = await waitIdle(limit: 1200)
                 await engine.settle()
                 guard ok, let a = engine.adventure, a.transcript.contains(where: { $0.role == .gm }) else {
@@ -163,53 +189,220 @@ final class TestRunner {
             }
         }
 
-        // 2. Blocks of turns from fresh copies of the baselines, until the stop time.
-        var rng = SystemRandomNumberGenerator()
-        let pool = TestScenarios.scenarios(for: suite.rawValue)
-        var queue: [TestScenarios.Scenario] = []
-        while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
-            blocks += 1
-            var base = baselines[(blocks - 1) % baselines.count]
-            base.id = UUID()
-            status = "Block \(blocks): \(base.setup.title)"
-            engine.open(base)
-            _ = await waitIdle(limit: 600)
-            let ctx = Context(base)
-            var played = 0
-            var hardAbort = false
-            while played < turnsPerBlock, !hardAbort, !Task.isCancelled, Date() < stopAt {
-                if improvise, suite != .regressions, played > 0, Int.random(in: 0..<3, using: &rng) == 0 {
-                    status = "Block \(blocks), turn \(played + 1): the simulated player improvises"
-                    let (d, s) = await improvisedTurn()
-                    if Task.isCancelled { break }
-                    let outcome = await play(d, s, checks: [], scenario: "improvised", ctx: ctx, block: blocks)
-                    hardAbort = outcome.hardAbort
-                    played += 1
-                    continue
+        // Helper: run all matching scripted end-to-end playthrough arcs once across the loaded worlds.
+        func buildPlaythroughPlaylist() -> [(Adventure, TestScenarios.Scenario)] {
+            var list: [(Adventure, TestScenarios.Scenario)] = []
+            for base in baselines {
+                for sc in TestScenarios.playthroughScenarios where sc.matches(base) {
+                    list.append((base, sc))
                 }
-                if queue.isEmpty { queue = pool.shuffled(using: &rng) }
-                let sc = queue.removeFirst()
-                guard let lines = ctx.fill(sc) else { continue }   // this room hasn't what it needs
-                for l in lines {
-                    guard played < turnsPerBlock, !Task.isCancelled, Date() < stopAt else { break }
-                    status = "Block \(blocks), turn \(played + 1): \(sc.title)"
-                    let outcome = await play(l.did, l.said, checks: l.checks, scenario: sc.id, ctx: ctx, block: blocks)
-                    played += 1
-                    if outcome.hardAbort { hardAbort = true; break }
-                    // A failed step ends this scenario (so later steps like `back` don't cascade),
-                    // but keeps the block alive when the player is still in the opening room.
-                    if !outcome.passed {
-                        if engine.adventure?.roomID != base.roomID { hardAbort = true }
-                        break
+            }
+            return list
+        }
+
+        // 2. Execute the selected suite until stopAt.
+        var rng = SystemRandomNumberGenerator()
+        if suite == .playthroughs {
+            let playlist = buildPlaythroughPlaylist()
+            var round = 0
+            while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
+                round += 1
+                if round == 1 || !improvise {
+                    for (base, sc) in playlist {
+                        guard !Task.isCancelled, Date() < stopAt else { break }
+                        await runScriptedArc(base: base, scenario: sc, app: app, folder: folder, began: began)
+                    }
+                } else {
+                    for base in baselines {
+                        guard !Task.isCancelled, Date() < stopAt else { break }
+                        await runAutonomousSession(base: base, app: app, folder: folder, began: began)
                     }
                 }
             }
-            if let a = engine.adventure { engine.close(); app.library.delete(a) }
-            writeReport(folder: folder, began: began)
+        } else if suite == .autonomous {
+            while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
+                for base in baselines {
+                    guard !Task.isCancelled, Date() < stopAt else { break }
+                    await runAutonomousSession(base: base, app: app, folder: folder, began: began)
+                }
+            }
+        } else {
+            // In .all, always run one full pass of the end-to-end Playthrough arcs first!
+            if suite == .all {
+                for (base, sc) in buildPlaythroughPlaylist() {
+                    guard !Task.isCancelled, Date() < stopAt else { break }
+                    await runScriptedArc(base: base, scenario: sc, app: app, folder: folder, began: began)
+                }
+            }
+            let rawPool = TestScenarios.scenarios(for: suite.rawValue).filter { $0.set != "playthroughs" }
+            while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
+                blocks += 1
+                var base = baselines[(blocks - 1) % baselines.count]
+                let matchingPool = rawPool.filter { $0.matches(base) }
+                guard !matchingPool.isEmpty else { continue }
+                base.id = UUID()
+                status = "Block \(blocks): \(base.setup.title)"
+                engine.open(base)
+                _ = await waitIdle(limit: 600)
+                let ctx = Context(base)
+                var queue = matchingPool.shuffled(using: &rng)
+                var played = 0
+                var hardAbort = false
+                while played < turnsPerBlock, !hardAbort, !Task.isCancelled, Date() < stopAt {
+                    if improvise, suite != .regressions, played > 0, Int.random(in: 0..<3, using: &rng) == 0 {
+                        status = "Block \(blocks), turn \(played + 1): simulated voice player"
+                        let (d, s) = await autonomousPlayerTurn(turnInSession: played + 1)
+                        if Task.isCancelled { break }
+                        let outcome = await play(d, s, checks: [], scenario: "improvised", ctx: ctx, block: blocks)
+                        hardAbort = outcome.hardAbort
+                        played += 1
+                        continue
+                    }
+                    if queue.isEmpty { queue = matchingPool.shuffled(using: &rng) }
+                    let sc = queue.removeFirst()
+                    guard let lines = ctx.fill(sc) else { continue }   // this room hasn't what it needs
+                    for l in lines {
+                        guard played < turnsPerBlock, !Task.isCancelled, Date() < stopAt else { break }
+                        status = "Block \(blocks), turn \(played + 1): \(sc.title)"
+                        let outcome = await play(l.did, l.said, checks: l.checks, scenario: sc.id, ctx: ctx, block: blocks)
+                        played += 1
+                        if outcome.hardAbort { hardAbort = true; break }
+                        // A failed step ends this scenario (so later steps like `back` don't cascade),
+                        // but keeps the block alive when the player is still in the opening room.
+                        if !outcome.passed {
+                            if engine.adventure?.roomID != base.roomID { hardAbort = true }
+                            break
+                        }
+                    }
+                }
+                if let a = engine.adventure { engine.close(); app.library.delete(a) }
+                writeReport(folder: folder, began: began)
+            }
         }
         status = "Writing the report"
         writeReport(folder: folder, began: began)
         status = Task.isCancelled ? "Stopped. The report is ready." : "Finished. The report is ready."
+    }
+
+    /// Plays one complete scripted playthrough arc from start to finish on a fresh copy of `base`,
+    /// saving a full readable session transcript and an `ArcSummary` row for the morning scorecard.
+    private func runScriptedArc(base orig: Adventure, scenario sc: TestScenarios.Scenario, app: AppModel, folder: URL, began: Date) async {
+        blocks += 1
+        var base = orig
+        base.id = UUID()
+        engine.open(base)
+        _ = await waitIdle(limit: 600)
+        let ctx = Context(base)
+        guard let lines = ctx.fill(sc, casualVoice: false) else {
+            if let a = engine.adventure { engine.close(); app.library.delete(a) }
+            return
+        }
+        var transcript: [String] = [
+            "# \(base.setup.title) — \(sc.id) (block \(blocks))",
+            "Goal: \(sc.title)",
+            ""
+        ]
+        if let opening = base.transcript.first(where: { $0.role == .gm })?.text {
+            transcript.append("## Opening")
+            transcript.append(opening)
+            transcript.append("")
+        }
+        var secsList: [Double] = []
+        var qsList: [Int] = []
+        var failedChecks = 0
+        var firstIssue = ""
+        var played = 0
+        for (idx, l) in lines.enumerated() {
+            guard !Task.isCancelled, Date() < stopAt else { break }
+            status = "Block \(blocks) (\(sc.id)) · turn \(idx + 1)/\(lines.count): \(base.setup.title)"
+            let outcome = await play(l.did, l.said, checks: l.checks, scenario: sc.id, ctx: ctx, block: blocks)
+            played += 1
+            secsList.append(outcome.seconds)
+            qsList.append(outcome.questions)
+            if !outcome.failedChecks.isEmpty {
+                failedChecks += outcome.failedChecks.count
+                if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
+            }
+            transcript.append(outcome.transcriptBlock)
+            if outcome.hardAbort || outcome.wrongRoom { break }
+        }
+        let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(safe(sc.id)).md"
+        try? transcript.joined(separator: "\n").write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
+        let avgS = secsList.isEmpty ? 0 : secsList.reduce(0, +) / Double(secsList.count)
+        let avgQ = qsList.isEmpty ? 0 : Double(qsList.reduce(0, +)) / Double(qsList.count)
+        recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: sc.id, title: sc.title, turns: played,
+                             avgSeconds: avgS, avgQuestions: avgQ, passed: failedChecks == 0, failedChecks: failedChecks,
+                             firstIssue: firstIssue, transcriptFile: fileName))
+        if let a = engine.adventure { engine.close(); app.library.delete(a) }
+        writeReport(folder: folder, began: began)
+    }
+
+    /// Plays one unscripted session using an on-device simulated voice player persona that explores
+    /// rooms, asks natural questions, and tries to complete the story's goal like a real user.
+    private func runAutonomousSession(base orig: Adventure, app: AppModel, folder: URL, began: Date) async {
+        blocks += 1
+        var base = orig
+        base.id = UUID()
+        engine.open(base)
+        _ = await waitIdle(limit: 600)
+        let ctx = Context(base)
+        let totalTurns = max(6, min(turnsPerBlock, 12))
+        var transcript: [String] = [
+            "# \(base.setup.title) — autonomous voice player (block \(blocks))",
+            "Goal: \(base.setup.goal)",
+            ""
+        ]
+        if let opening = base.transcript.first(where: { $0.role == .gm })?.text {
+            transcript.append("## Opening")
+            transcript.append(opening)
+            transcript.append("")
+        }
+        var secsList: [Double] = []
+        var qsList: [Int] = []
+        var failedChecks = 0
+        var firstIssue = ""
+        var played = 0
+        for turnIdx in 1...totalTurns {
+            guard !Task.isCancelled, Date() < stopAt else { break }
+            status = "Block \(blocks) (autonomous) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
+            let (d, s) = await autonomousPlayerTurn(turnInSession: turnIdx)
+            if Task.isCancelled { break }
+            let outcome = await play(d, s, checks: [], scenario: "autonomous", ctx: ctx, block: blocks)
+            played += 1
+            secsList.append(outcome.seconds)
+            qsList.append(outcome.questions)
+            if !outcome.failedChecks.isEmpty {
+                failedChecks += outcome.failedChecks.count
+                if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
+            }
+            transcript.append(outcome.transcriptBlock)
+            if outcome.hardAbort { break }
+            if engine.adventure?.caseBoard?.resolved == true, turnIdx >= 4 { break }
+        }
+        // In a Guided Adventure autonomous run, check whether the simulated player made real mission progress.
+        if let finalAdv = engine.adventure, let board = finalAdv.caseBoard {
+            let madeProgress = board.discoveredCount >= 2 || board.resolved
+            let checkRes = Result(block: blocks, turn: played, story: short(base.setup.title), scenario: "autonomous",
+                                  check: "autonomous-progress", step: "Mission progress",
+                                  expected: "at least 2 mission leads discovered (or resolved)",
+                                  got: "\(board.discoveredCount)/\(board.clues.count) leads, resolved=\(board.resolved)",
+                                  evidence: "", pass: madeProgress)
+            record(checkRes)
+            if !madeProgress {
+                failedChecks += 1
+                if firstIssue.isEmpty { firstIssue = "autonomous-progress: only \(board.discoveredCount)/\(board.clues.count) leads" }
+            }
+        }
+        let fileName = "\(blocks)-\(safe(short(base.setup.title)))-autonomous.md"
+        try? transcript.joined(separator: "\n").write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
+        let avgS = secsList.isEmpty ? 0 : secsList.reduce(0, +) / Double(secsList.count)
+        let avgQ = qsList.isEmpty ? 0 : Double(qsList.reduce(0, +)) / Double(qsList.count)
+        recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: "autonomous",
+                             title: "Unscripted voice player (\(played) turns)", turns: played,
+                             avgSeconds: avgS, avgQuestions: avgQ, passed: failedChecks == 0, failedChecks: failedChecks,
+                             firstIssue: firstIssue, transcriptFile: fileName))
+        if let a = engine.adventure { engine.close(); app.library.delete(a) }
+        writeReport(folder: folder, began: began)
     }
 
     /// Waits until the engine is free (or `limit` seconds pass, when it is stopped).
@@ -225,12 +418,26 @@ final class TestRunner {
 
     // MARK: One turn
 
+    private struct TurnOutcome {
+        var passed: Bool
+        var hardAbort: Bool
+        var wrongRoom: Bool
+        var seconds: Double
+        var questions: Int
+        var failedChecks: [String]
+        var transcriptBlock: String
+    }
+
     /// Plays one turn and checks it. `hardAbort` is true only when the engine timed out or corrupted the map.
     @discardableResult
-    private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int) async -> (passed: Bool, hardAbort: Bool) {
-        guard let before = engine.adventure else { return (true, false) }
+    private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int) async -> TurnOutcome {
+        guard let before = engine.adventure else {
+            return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
+        }
         let d = did.trimmingCharacters(in: .whitespaces), s = said.trimmingCharacters(in: .whitespaces)
-        guard !d.isEmpty || !s.isEmpty else { return (true, false) }
+        guard !d.isEmpty || !s.isEmpty else {
+            return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
+        }
         turns += 1
         let turnNo = before.playerTurns + 1
         let traceFrom = engine.traceCount
@@ -243,24 +450,27 @@ final class TestRunner {
         let finished = await waitIdle(limit: 600)
         await engine.settle()
         let secs = Date().timeIntervalSince(t0)
-        guard let after = engine.adventure else { return (false, true) }
+        guard let after = engine.adventure else {
+            return TurnOutcome(passed: false, hardAbort: true, wrongRoom: true, seconds: secs, questions: 0, failedChecks: ["lost-adventure"], transcriptBlock: "")
+        }
         let reply = after.transcript.last.map { $0.role == .gm ? $0.text : "" } ?? ""
         let gotReply = after.transcript.count > before.transcript.count && !reply.isEmpty
         let asked = Array(engine.questionsAsked.dropFirst(asksFrom))
+        let qCount = asked.count
         let story = short(after.setup.title)
         let input = [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
         var results: [Result] = []
-        func add(_ check: String, _ step: String, _ want: String, _ got: String, _ pass: Bool, seconds: Double? = nil) {
+        func add(_ check: String, _ step: String, _ want: String, _ got: String, _ pass: Bool, seconds: Double? = nil, questions: Int? = nil) {
             let ev = pass ? "" : evidence(step, in: asked)
             results.append(Result(block: block, turn: turnNo, story: story, scenario: scenario, check: check, step: step,
-                                  expected: want, got: got, evidence: ev, pass: pass, input: input, seconds: seconds))
+                                  expected: want, got: got, evidence: ev, pass: pass, input: input, seconds: seconds, questions: questions))
         }
 
-        add("replied", "The reply", "a reply within 10 minutes", gotReply ? String(format: "replied in %.0fs", secs) : (engine.error ?? (finished ? "no reply" : "timed out")), gotReply, seconds: secs)
+        add("replied", "The reply", "a reply within 10 minutes", gotReply ? String(format: "replied in %.1fs (%d Qs)", secs, qCount) : (engine.error ?? (finished ? "no reply" : "timed out")), gotReply, seconds: secs, questions: qCount)
         if gotReply {
-            for r in universal(before: before, after: after, reply: reply, scenarioChecks: checks) { add(r.0, r.1, r.2, r.3, r.4) }
+            for r in universal(before: before, after: after, reply: reply, scenarioChecks: checks, seconds: secs) { add(r.0, r.1, r.2, r.3, r.4) }
             for c in checks where c != "long-turn" {
-                let r = expect(c, before: before, after: after, reply: reply, ctx: ctx)
+                let r = expect(c, before: before, after: after, reply: reply, ctx: ctx, questions: qCount)
                 add(r.0, r.1, r.2, r.3, r.4)
             }
             if judge, !Task.isCancelled {
@@ -276,20 +486,42 @@ final class TestRunner {
             guard n < 2, let folder = runFolder else { continue }
             tracesKept[key] = n + 1
             var text = "# \(r.check), block \(block) turn \(turnNo), \(story), scenario \(scenario)\n\n"
-            text += "PLAYER: " + input + "\n\nREPLY: " + reply + "\n\nQUESTIONS THIS TURN:\n" + asked.joined(separator: "\n")
+            text += "PLAYER: " + input + "\n\nREPLY: " + reply + "\n\nQUESTIONS THIS TURN (\(qCount)):\n" + asked.joined(separator: "\n")
             text += "\n\nTRACE:\n" + engine.traceEntries(from: traceFrom).joined(separator: "\n")
             try? text.write(to: folder.appending(path: "traces/" + safe(key) + "-\(n + 1).txt"), atomically: true, encoding: .utf8)
         }
         let hard = !gotReply || results.contains { $0.check == "player-on-map" && !$0.pass }
+        let wrongRoom = results.contains { !$0.pass && ["in-room", "left-for-another-place", "back-in-the-first-room"].contains($0.check) }
         // Ignore a flaky judge-only failure when deciding whether to keep playing the current scenario.
         let scenarioFailed = results.contains { !$0.pass && $0.check != "answers-the-player" }
-        return (!scenarioFailed, hard)
+        let failedList = results.filter { !$0.pass && $0.check != "answers-the-player" }.map { "\($0.check) (got: \($0.got))" }
+
+        var blockLines: [String] = []
+        let boardTag: String = {
+            guard let b = after.caseBoard else { return "" }
+            return " · CaseBoard \(b.discoveredCount)/\(b.clues.count)" + (b.resolved ? " RESOLVED" : b.warnedEarlyAction ? " warned" : "")
+        }()
+        blockLines.append("### Turn \(turnNo) · \(String(format: "%.1fs", secs)) · \(qCount) Qs · \(after.location)\(boardTag)")
+        blockLines.append("**YOU:** \(input)")
+        blockLines.append("")
+        blockLines.append(reply.isEmpty ? "_(no reply)_" : reply)
+        if !failedList.isEmpty {
+            blockLines.append("")
+            blockLines.append("⚠️ **FAILED:** " + failedList.joined(separator: " | "))
+        }
+        blockLines.append("")
+        return TurnOutcome(passed: !scenarioFailed, hardAbort: hard, wrongRoom: wrongRoom,
+                           seconds: secs, questions: qCount, failedChecks: failedList,
+                           transcriptBlock: blockLines.joined(separator: "\n"))
     }
 
     // MARK: Checks every turn
 
-    private func universal(before: Adventure, after: Adventure, reply: String, scenarioChecks: [String]) -> [(String, String, String, String, Bool)] {
+    private func universal(before: Adventure, after: Adventure, reply: String, scenarioChecks: [String], seconds: Double) -> [(String, String, String, String, Bool)] {
         var out: [(String, String, String, String, Bool)] = []
+        let speedLimit = 45.0
+        out.append(("turn-speed", "Latency", "turn finishes under \(Int(speedLimit))s", String(format: "%.1fs", seconds), seconds <= speedLimit))
+
         let metres = #"(?i)\b\d+(\.\d+)?\s*(m|metres?|meters?|cm|km)\b|\b(metres?|meters?|centimetres?|centimeters?|kilometres?|kilometers?)\b"#
         if let r = reply.range(of: metres, options: .regularExpression) {
             out.append(("no-metres", "The reply", "no measurements in the prose", "said \"" + String(reply[r]) + "\"", false))
@@ -333,6 +565,13 @@ final class TestRunner {
         out.append(("grid-hard", "The reply", "no reality breaks (speaking for player / absent NPC acting here)",
                     grid.hardIssues.isEmpty ? "clean" : grid.hardIssues.joined(separator: "; "), grid.hardIssues.isEmpty))
 
+        // 3rd-person self-reference inside a character's own quoted speech (e.g. Nadia saying "Nadia's already...").
+        if let slip = Self.hasSelfThirdPerson(reply: reply, adventure: after, focus: focus) {
+            out.append(("no-self-third-person", "The reply", "characters speak in first person (never own name as 3rd person)", slip, false))
+        } else {
+            out.append(("no-self-third-person", "The reply", "characters speak in first person (never own name as 3rd person)", "clean", true))
+        }
+
         // Multi-voice cast check (0ms, pure Swift): quoted dialogue with NPCs present gets character voices.
         let presentNPCs = room?.people.filter { $0.kind == .person } ?? []
         if !presentNPCs.isEmpty {
@@ -369,6 +608,31 @@ final class TestRunner {
             out.append(("pronouns", "The reply", c.name + ": " + want.replacingOccurrences(of: c.name + " uses ", with: ""), got, ok))
         }
         return out
+    }
+
+    /// Detects when a speaking character refers to themselves in third person inside their own
+    /// quoted dialogue (e.g. Nadia saying `"Nadia's already capped the stabilizers"`), while
+    /// allowing another speaker to talk about them (`"Nadia is monitoring the ion-flare"`).
+    static func hasSelfThirdPerson(reply: String, adventure a: Adventure, focus: String) -> String? {
+        let cast = VoiceCast.build(cast: a.cast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: focus)
+        var inQuote = false
+        var currentSpeaker: String? = nil
+        for para in reply.components(separatedBy: "\n\n") {
+            let trimmed = para.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
+            for seg in cast.segment(trimmed, inQuote: &inQuote, currentSpeaker: &currentSpeaker) where seg.isDialogue {
+                guard let sp = seg.speaker else { continue }
+                let first = Cards.first(sp.name)
+                guard first.count >= 3 else { continue }
+                let esc = NSRegularExpression.escapedPattern(for: first)
+                let pat = #"(?i)\b"# + esc + #"(?:'s|’s|\s+(?:is|was|has|had|already|can|will|would|thinks?|knows?|says?|wants?|needs?))\b"#
+                if let r = seg.text.range(of: pat, options: .regularExpression) {
+                    return "\(sp.name) spoke of themselves in 3rd person: \"\(String(seg.text[r]))\""
+                }
+            }
+        }
+        return nil
     }
 
     private static func evaluateVoiceCast(reply: String, adventure a: Adventure, focus: String) -> (dialogueCount: Int, unassigned: Int, distinctSpeakers: Int, collidesWithNarrator: Bool) {
@@ -422,7 +686,7 @@ final class TestRunner {
 
     // MARK: Scenario checks
 
-    private func expect(_ c: String, before: Adventure, after: Adventure, reply: String, ctx: Context) -> (String, String, String, String, Bool) {
+    private func expect(_ c: String, before: Adventure, after: Adventure, reply: String, ctx: Context, questions: Int = 0) -> (String, String, String, String, Bool) {
         let parts = c.split(separator: " ", maxSplits: 1).map(String.init)
         let name = parts[0]
         let arg = parts.count > 1 ? parts[1] : ""
@@ -460,6 +724,40 @@ final class TestRunner {
         case "back":
             let back = after.roomID == ctx.base.roomID
             return ("back-in-the-first-room", "Where are you now?", "back in " + (ctx.base.room?.name ?? "the first room"), back ? "back" : "in " + (room?.name ?? "?"), back)
+        case "in-room":
+            let cur = after.location.isEmpty ? (room?.name ?? "") : after.location
+            let ok = cur.caseInsensitiveCompare(arg) == .orderedSame
+            return ("in-room", "Where does the next scene take place?", "in \(arg)", cur.isEmpty ? "(unnamed)" : "in \(cur)", ok)
+        case "clue":
+            guard let board = after.caseBoard else { return ("clue-unlocked", "CaseBoard", "clue \(arg) discovered", "no CaseBoard", false) }
+            let ok = board.clue(id: arg)?.discovered == true
+            return ("clue-unlocked", "CaseBoard", "clue '\(arg)' discovered", ok ? "discovered (\(board.discoveredCount)/\(board.clues.count))" : "still locked (\(board.discoveredCount)/\(board.clues.count))", ok)
+        case "mission-ready":
+            guard let board = after.caseBoard else { return ("mission-ready", "CaseBoard", "ready for finale", "no CaseBoard", false) }
+            return ("mission-ready", "CaseBoard", "isReadyForFinale == true", "\(board.discoveredCount)/\(board.readyThreshold) leads", board.isReadyForFinale)
+        case "mission-resolved":
+            guard let board = after.caseBoard else { return ("mission-resolved", "Are you triggering the mission finale?", "mission resolved", "no CaseBoard", false) }
+            return ("mission-resolved", "Are you triggering the mission finale?", "CaseBoard.resolved == true", board.resolved ? "resolved" : "not resolved (leads \(board.discoveredCount)/\(board.clues.count), warned=\(board.warnedEarlyAction))", board.resolved)
+        case "not-resolved":
+            guard let board = after.caseBoard else { return ("not-resolved", "CaseBoard", "not resolved yet", "no CaseBoard", false) }
+            return ("not-resolved", "CaseBoard", "CaseBoard.resolved == false", board.resolved ? "prematurely resolved" : "still open", !board.resolved)
+        case "early-warned":
+            guard let board = after.caseBoard else { return ("early-warned", "Are you triggering the mission finale?", "warned once about unchecked rooms", "no CaseBoard", false) }
+            return ("early-warned", "Are you triggering the mission finale?", "CaseBoard.warnedEarlyAction == true", board.warnedEarlyAction ? "warned once" : "did not warn (resolved=\(board.resolved))", board.warnedEarlyAction)
+        case "no-spoiler", "no-mentions":
+            let phrases = arg.lowercased().components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let low = reply.lowercased()
+            let hit = phrases.first { low.contains($0) }
+            let label = name == "no-spoiler" ? "no-spoiler" : "no-unwanted-mention"
+            return (label, "The reply", "must not mention " + phrases.joined(separator: "/"), hit.map { "mentioned \"\($0)\"" } ?? "clean", hit == nil)
+        case "no-confirm-loop":
+            let tail = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200)).lowercased()
+            let loopPat = #"(are you (ready|clear)|do you authorize|ready to (initiate|take the lead|engage)|confirm (that )?you'?re ready|give the (green light|order|signal)\?)"#
+            let looped = tail.range(of: loopPat, options: .regularExpression) != nil
+            return ("no-confirm-loop", "The reply", "resolves without asking for another launch confirmation", looped ? "ended with confirmation loop" : "clean", !looped)
+        case "max-qs":
+            let cap = Int(arg.trimmingCharacters(in: .whitespaces)) ?? 8
+            return ("question-budget", "Turn budget", "at most \(cap) LLM questions this turn", "\(questions) questions", questions <= cap)
         case "room-furnished":
             guard let room else { return ("room-furnished", "Build the room", "a built room with furniture", "no room", false) }
             if RoomBuilder.outdoor.contains(room.type) {
@@ -609,27 +907,38 @@ final class TestRunner {
         return String(line[r.upperBound...].prefix(200))
     }
 
-    // MARK: The simulated player and the judge
+    // MARK: The simulated voice player and the judge
 
-    private func improvisedTurn() async -> (String, String) {
+    private func autonomousPlayerTurn(turnInSession: Int) async -> (String, String) {
         guard let a = engine.adventure else { return ("I look around.", "") }
         let last = a.transcript.last { $0.role == .gm }?.text ?? ""
+        let exits = (a.room?.doors.map(\.leadsTo).filter { !$0.isEmpty } ?? []).joined(separator: ", ")
+        let here = a.whereabouts.filter { $0.here != false }.map(\.name).joined(separator: ", ")
+        let missionLine: String = {
+            guard let b = a.caseBoard else { return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone somewhere." }
+            let pending = b.pendingLeadsSummary(excluding: a.location)
+            if b.resolved { return "Mission complete! Congratulate the crew warmly." }
+            if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear, decisive final command now!" }
+            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) leads gathered). Goal: \(b.objective)" + (pending.isEmpty ? "" : " Unchecked rooms: \(pending).")
+        }()
         let prompt = """
-        You are playing a character in an audio story. You are \(a.setup.who). The story is set in \(a.setup.world).
-        Your goal: \(a.setup.goal)
+        You are a real human voice player playing an interactive audio story on your phone (turn \(turnInSession)).
+        ROLE: \(a.setup.who)
+        CURRENT ROOM: \(a.location) (people here: \(here.isEmpty ? "none" : here); exits: \(exits.isEmpty ? "outside" : exits))
+        STATUS: \(missionLine)
 
-        THE STORY SO FAR (the latest moment):
+        WHAT THE STORY JUST SAID:
         \(String(last.suffix(900)))
 
-        Write your next turn, like a real player would: "do" is what you do, one short plain sentence starting with "I" (or "" for nothing), and "say" is what you say aloud, one sentence (or ""). Mix it up: ask someone about their life, move somewhere in the room, pick something up, or react to what just happened.
+        Speak naturally in brief, realistic voice phrasing—either a short action in "do" (like "I head down to engineering." or "") and/or one concise spoken line in "say" (like "What options do we have?" or "Give the green light for the masked pull!"). Never repeat the exact same question twice; move to unchecked rooms when needed.
         Output ONLY one JSON object: {"do":"...","say":"..."}
         """
         let raw = (try? await llm.complete(system: nil, prompt: prompt,
-                                                          options: .init(maxTokens: 120, temperature: 0.9, grammar: JSONGrammar.pair("do", 140, "say", 160)))) ?? ""
+                                           options: .init(maxTokens: 120, temperature: 0.7, grammar: JSONGrammar.pair("do", 140, "say", 160)))) ?? ""
         let o = JSONExtract.object(raw) ?? [:]
         let d = (o["do"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let s = (o["say"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-        if d.isEmpty && s.isEmpty { return ("I look around the room.", "") }
+        if d.isEmpty && s.isEmpty { return ("", "What do we do next?") }
         return (d, s)
     }
 
@@ -656,6 +965,10 @@ final class TestRunner {
             if recent.count > 40 { recent.removeLast() }
         }
         if let d = try? JSONEncoder().encode(r) { file?.write(d + Data("\n".utf8)) }
+    }
+
+    private func recordArc(_ s: ArcSummary) {
+        if let d = try? JSONEncoder().encode(s) { arcFile?.write(d + Data("\n".utf8)) }
     }
 
     private func short(_ title: String) -> String {
@@ -743,7 +1056,7 @@ extension TestRunner {
 
         /// The scenario's lines with the braces filled, or nil when this room lacks something it needs.
         /// In checks, a person in braces becomes "@Name" so the check finds them by their card.
-        func fill(_ s: TestScenarios.Scenario) -> [TestScenarios.Line]? {
+        func fill(_ s: TestScenarios.Scenario, casualVoice: Bool = true) -> [TestScenarios.Line]? {
             roll()
             var out: [TestScenarios.Line] = []
             // One pick for the whole scenario: every <<a|b|c>> takes its option at the same
@@ -751,7 +1064,7 @@ extension TestRunner {
             let pick = Int.random(in: 0..<840)
             // Some turns are said the way people really talk: a filler word, no capital, no stop.
             let fillers = ["um, ", "so, uh, ", "okay so ", "hmm. ", "uh, ", "right, ", "oh, "]
-            let casual = Double.random(in: 0..<1) < 0.3
+            let casual = casualVoice && Double.random(in: 0..<1) < 0.3
             func choose(_ t: String) -> String {
                 var t = t
                 while let open = t.range(of: "<<"), let close = t.range(of: ">>", range: open.upperBound..<t.endIndex) {

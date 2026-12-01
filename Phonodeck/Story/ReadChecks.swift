@@ -736,6 +736,25 @@ enum ReadChecks {
                 check(b.eligibleConfrontations(talkingTo: "Soren", room: "The Clockmaker's Workshop").contains(where: { $0.id == "botched_charm" }),
                       "Soren's botched_charm should become eligible after moonleaf_gift")
             }
+
+            // Playtest suite world-matching & 3rd-person self-reference detection.
+            let arcs = TestScenarios.playthroughScenarios
+            check(arcs.count == 5, "TestScenarios.playthroughScenarios should contain 5 arcs, got \(arcs.count)")
+            if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
+               let openArc = arcs.first(where: { $0.id == "exp-living-session" }),
+               let orbitWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
+               let speakeasyWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                check(orbitArc.matches(orbitWorld) && !orbitArc.matches(cure) && !orbitArc.matches(speakeasyWorld),
+                      "orbit-full must match ONLY The Quiet Orbit")
+                check(openArc.matches(speakeasyWorld) && !openArc.matches(orbitWorld) && !openArc.matches(cure),
+                      "exp-living-session must match ONLY open-ended Experience Simulator worlds")
+                let badReply = "Nadia gestures toward the console. \"Nadia's already capped the stabilizers.\""
+                let goodReply = "Tala taps her datapad. \"Nadia is monitoring the ion-flare right now.\""
+                check(TestRunner.hasSelfThirdPerson(reply: badReply, adventure: orbitWorld, focus: "Chief Engineer Nadia Koval") != nil,
+                      "hasSelfThirdPerson must flag Nadia referring to herself as 'Nadia's already'")
+                check(TestRunner.hasSelfThirdPerson(reply: goodReply, adventure: orbitWorld, focus: "Commander Tala Reyes") == nil,
+                      "hasSelfThirdPerson must allow Tala speaking about Nadia")
+            }
         }
 
         count = n
