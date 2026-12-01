@@ -98,6 +98,43 @@ struct CaseBoard: Codable, Hashable {
     /// Suggested room/person signposting shown so characters naturally guide voice players.
     var signpost: String = ""
     var resolved: Bool = false
+    /// Set to true after the crew gives one natural in-character warning when the player tries
+    /// to execute the final action before key reports are in; if the player insists afterward,
+    /// the engine respects their agency and plays out a real, earned ending with what they know.
+    var warnedEarlyAction: Bool = false
+
+    init(
+        objective: String,
+        clues: [CaseClue],
+        readyThreshold: Int,
+        finalePrompt: String,
+        signpost: String = "",
+        resolved: Bool = false,
+        warnedEarlyAction: Bool = false
+    ) {
+        self.objective = objective
+        self.clues = clues
+        self.readyThreshold = readyThreshold
+        self.finalePrompt = finalePrompt
+        self.signpost = signpost
+        self.resolved = resolved
+        self.warnedEarlyAction = warnedEarlyAction
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case objective, clues, readyThreshold, finalePrompt, signpost, resolved, warnedEarlyAction
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        objective = try c.decode(String.self, forKey: .objective)
+        clues = try c.decode([CaseClue].self, forKey: .clues)
+        readyThreshold = try c.decode(Int.self, forKey: .readyThreshold)
+        finalePrompt = try c.decode(String.self, forKey: .finalePrompt)
+        signpost = try c.decodeIfPresent(String.self, forKey: .signpost) ?? ""
+        resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved) ?? false
+        warnedEarlyAction = try c.decodeIfPresent(Bool.self, forKey: .warnedEarlyAction) ?? false
+    }
 
     var discoveredClues: [CaseClue] { clues.filter(\.discovered) }
     var discoveredCount: Int { clues.filter(\.discovered).count }
@@ -105,6 +142,34 @@ struct CaseBoard: Codable, Hashable {
 
     func clue(id: String) -> CaseClue? {
         clues.first { $0.id == id }
+    }
+
+    /// Spoiler-free list of other rooms that still hold undiscovered clues.
+    func pendingRooms(excluding room: String = "") -> [String] {
+        var seen: [String] = []
+        for c in clues where !c.discovered && !c.room.isEmpty {
+            if !room.isEmpty, c.room.caseInsensitiveCompare(room) == .orderedSame { continue }
+            if !seen.contains(where: { $0.caseInsensitiveCompare(c.room) == .orderedSame }) {
+                seen.append(c.room)
+            }
+        }
+        return seen
+    }
+
+    /// Spoiler-free summary of unchecked rooms and who to see there (e.g. "Sensor Bay (Dr. Emil Sato)").
+    /// NEVER reveals any locked `clue.detail` or `clue.title`.
+    func pendingLeadsSummary(excluding room: String = "") -> String {
+        let rooms = pendingRooms(excluding: room)
+        guard !rooms.isEmpty else { return "" }
+        return rooms.map { r in
+            var holders: [String] = []
+            for c in clues where !c.discovered && c.sourceKind == .person && c.room.caseInsensitiveCompare(r) == .orderedSame {
+                if !holders.contains(where: { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }) {
+                    holders.append(c.sourceName)
+                }
+            }
+            return holders.isEmpty ? r : "\(r) (\(holders.joined(separator: ", ")))"
+        }.joined(separator: ", ")
     }
 
     /// Clues held by `partner` (in `room`, if specified) that are locked behind `.requiresClue` whose prerequisite is ALREADY discovered.
@@ -203,13 +268,39 @@ struct CaseBoard: Codable, Hashable {
 
     /// Builds concise, strictly anti-spoiler guidance lines for the storyteller prompt.
     /// Locked clue details are NEVER included here—only discovered truth and subtle locked hints.
-    func briefingLines(in a: Adventure, partner: String, room: String, newlyUnlocked: [CaseClue], executingFinale: Bool = false) -> [String] {
+    func briefingLines(
+        in a: Adventure,
+        partner: String,
+        room: String,
+        newlyUnlocked: [CaseClue],
+        executingFinale: Bool = false,
+        warnEarlyAction: Bool = false
+    ) -> [String] {
         var out: [String] = []
+        let who = partner.isEmpty ? "the character" : Cards.first(partner)
+
+        if executingFinale {
+            out.append("MISSION OBJECTIVE: \(objective)")
+            if !discoveredClues.isEmpty {
+                let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 180))" }.joined(separator: " ")
+                out.append("REPORTS / TOOLS ACTUALLY GATHERED: \(known)")
+            }
+            var exec = "EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT restart any countdown, do NOT stop halfway through the maneuver, and do NOT end with a suspense question. Show the characters executing the player's plan, the mission succeeding, and the warm relief afterward!"
+            if discoveredCount < clues.count {
+                exec += " Note: some reports were never checked before the player gave the order—reflect only what was actually discovered (never invent secret clues they skipped)."
+            }
+            out.append(exec)
+            if !finalePrompt.isEmpty {
+                out.append("FINALE DETAILS: \(finalePrompt)")
+            }
+            return out
+        }
+
         out.append("MISSION OBJECTIVE: \(objective)")
 
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
-                out.append("REVEAL THIS NOW (\(c.title)): \(c.detail) — weave this truth naturally and plainly into this reply so the player hears it clearly.")
+                out.append("REVEAL THIS NOW (\(c.title)): \(c.detail) — weave this truth plainly and naturally into \(who)'s own spoken words (first person, never third-person self-reference) so the player hears every part of it clearly.")
             }
         }
 
@@ -220,7 +311,7 @@ struct CaseBoard: Codable, Hashable {
         }
 
         // Subtle locked hints for the current partner ONLY when in their room (anti-spoiler: NEVER reveal c.detail!).
-        if !partner.isEmpty, !executingFinale, !resolved {
+        if !partner.isEmpty, !resolved {
             let lockedForPartner = clues.filter {
                 !$0.discovered
                     && $0.sourceKind == .person
@@ -233,23 +324,21 @@ struct CaseBoard: Codable, Hashable {
             }
         }
 
-        if executingFinale {
-            out.append("EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT stop halfway through a countdown or maneuver, and do NOT end with a suspense question. Show the characters executing the plan, the mission succeeding completely, and the warm relief and pride afterward!")
-            if !finalePrompt.isEmpty {
-                out.append("FINALE DETAILS: \(finalePrompt)")
-            }
-        } else if resolved {
+        if resolved {
             out.append("MISSION COMPLETE: The objective has already been accomplished! Let the characters share warm relief, reflection, and quiet celebration—do NOT restart the countdown or ask for another 'Engage' or final command. The player can linger and talk as long as they like.")
+        } else if warnEarlyAction {
+            let pending = pendingLeadsSummary(excluding: room)
+            let uncheckedText = pending.isEmpty ? "another room" : pending
+            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly and speak up in their own words—do NOT start a launch countdown or initiate the maneuver yet! Remind the player plainly that \(uncheckedText) still hasn't reported in, and ask once whether they want to check there first or commit right now without that report.")
         } else if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
-            out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(partner.isEmpty ? "the character" : Cards.first(partner)) confirm everything is ready and invite the player's final command or decision plainly.")
+            out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(who) confirm everything is ready and invite the player's final command or decision plainly.")
         } else {
             // Natural signposting toward connected rooms that still have clues or crew to check in with.
-            let unvisitedOrPendingRooms: [String] = Array(Set(clues.filter { !$0.discovered }.map(\.room)))
-                .filter { !$0.isEmpty && $0.caseInsensitiveCompare(room) != .orderedSame }
-                .sorted()
-            if !unvisitedOrPendingRooms.isEmpty {
-                out.append("HELPFUL SIGNPOST (mention naturally if the player asks where to go or pauses): \(unvisitedOrPendingRooms.joined(separator: ", ")) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
+            let pending = pendingLeadsSummary(excluding: room)
+            if !pending.isEmpty {
+                out.append("HELPFUL SIGNPOST (mention naturally if the player asks what to do next or pauses): \(pending) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
+                out.append("PACING: Key reports are still pending in \(pending). Do NOT initiate the final rescue/action or invent a seconds-left launch countdown yet—focus on sharing \(who)'s piece of the picture and naturally pointing toward \(pending) when relevant.")
             }
         }
         return out
@@ -267,12 +356,34 @@ struct CaseBoard: Codable, Hashable {
             lines.append("Status: Mission complete! The objective has been accomplished.")
         } else if isReadyForFinale {
             lines.append("Status: All key reports are gathered — ready for the player's final decision or command.")
+        } else {
+            let pending = pendingLeadsSummary(excluding: a.location)
+            if !pending.isEmpty {
+                lines.append("Still unchecked: \(pending) — point the player there clearly if they ask for options or what to do next.")
+            }
         }
         let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
         if !connected.isEmpty {
             lines.append("Other rooms you can go to: \(connected.joined(separator: ", ")).")
         }
         return lines.joined(separator: " ")
+    }
+
+    /// Deterministic gate for running the ~0.6s commit/finale check:
+    /// - 0 ms overhead on Turn 1, pure room arrivals without speech, resolved missions, and pure questions.
+    /// - Runs whenever `isReadyForFinale`, OR after `warnedEarlyAction`, OR once at least 2 leads are
+    ///   in and the player gives a non-question statement/action/order.
+    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, input: String) -> Bool {
+        guard !board.resolved else { return false }
+        if arrivedNow && !spokeOnArrival { return false }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if board.isReadyForFinale { return true }
+        if board.warnedEarlyAction { return true }
+        guard board.discoveredCount >= 2 else { return false }
+        // Pure questions ("What options are there?", "Can we get closer?") are never final commands.
+        if trimmed.contains("?") { return false }
+        return true
     }
 
     /// Tiny single-question AI prompt (~0.8s) run ONLY when talking to an NPC who has an eligible locked clue.
@@ -298,16 +409,20 @@ struct CaseBoard: Codable, Hashable {
         return v == "yes" || v == "true" || (m["asked"] as? Bool == true)
     }
 
-    /// Tiny single-question AI prompt (~0.6s) run ONLY while `isReadyForFinale && !resolved` to detect
-    /// when the player gives the final go-ahead/order so the storyteller plays out the complete finale.
-    static func finaleCommandPrompt(objective: String, input: String, lastReply: String) -> String {
+    /// Tiny single-question AI prompt (~0.6s) to detect when the player gives the final go-ahead/order
+    /// or takes direct execution action to carry out and finish the mission.
+    static func finaleCommandPrompt(objective: String, input: String, lastReply: String, ready: Bool = true) -> String {
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let tail = recent.isEmpty ? "" : "\nPREVIOUS MOMENT: \(Fovea.clip(String(recent.suffix(220)), 220))"
+        let status = ready
+            ? "All key reports are gathered."
+            : "Some reports are still unchecked, but the player may be trying to give the go-ahead now anyway."
         return """
         MISSION: \(Fovea.clip(objective, 200))\(tail)
         PLAYER NOW: \(Fovea.clip(input, 240))
 
-        All key reports are already gathered. Decide ONLY whether the player is now giving the go-ahead, confirming, ordering, or taking the final action to carry out and finish the mission (e.g. saying "engage", "green light", "do it", "ready", "save them", giving final rescue orders, or administering the cure)—versus still asking questions, chatting, or only walking somewhere without giving the order yet.
+        \(status) Decide ONLY whether the player is now giving the go-ahead, confirming an offered launch/action, ordering, or directly executing the final action to finish the mission (e.g. "engage", "green light", "masked pull green light", "do it", "go in blind", "take the lead on the maneuver", "yes" right after being asked to initiate/commit, or administering the cure).
+        ALWAYS answer "no" if the player is asking a question ("what options are there?", "can we get closer?", "what do we do next?"), chatting, or only walking somewhere without giving the order.
 
         Output ONLY one JSON object:
         {"execute":"yes or no"}

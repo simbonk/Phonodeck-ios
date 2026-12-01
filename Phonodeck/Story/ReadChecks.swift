@@ -538,6 +538,8 @@ enum ReadChecks {
                   "Inquiry.shouldRun should trigger on room question")
             check(!Inquiry.shouldRun(input: "Yes sir, just back from Vicksburg. We lost some good men down there.", parts: nil),
                   "Inquiry.shouldRun should skip plain conversational statement")
+            check(!Inquiry.categoryPrompt(in: speakeasy, input: "What is going on?", partner: "Walter Pruitt").contains("- mission:"),
+                  "Open-ended Experience Simulator must NOT include - mission: in Inquiry.categoryPrompt")
             let cats = Inquiry.parseCategories(#"{"needs":["clothing","relationship"]}"#)
             check(cats == [.clothing, .relationship], "Inquiry.parseCategories failed: \(cats)")
             let synCats = Inquiry.parseCategories(#"{"needs":["outfit","ties","recall"]}"#)
@@ -632,6 +634,43 @@ enum ReadChecks {
                     let cp = CaseBoard.confrontationPrompt(clue: rc, partner: "Dr. Emil Sato", input: "Nadia can mask a tractor pull")
                     check(cp.contains("Nadia's masked tractor pull"), "confrontationPrompt should include clue trigger hint")
                 }
+
+                // Early-action warn-once -> commit-to-finale state machine (2/4 clues discovered, Sensor Bay unchecked).
+                check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: false, spokeOnArrival: false, input: "I say: \"What options are there?\""),
+                      "CaseBoard.shouldCheckCommit must skip pure questions")
+                check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: false, input: "I head back to the bridge."),
+                      "CaseBoard.shouldCheckCommit must skip silent room arrivals")
+                check(CaseBoard.shouldCheckCommit(board: b, arrivedNow: false, spokeOnArrival: false, input: "I say: \"Masked pull green light\""),
+                      "CaseBoard.shouldCheckCommit should check non-question command once 2 leads are in")
+                let warnLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], warnEarlyAction: true).joined(separator: "\n")
+                check(warnLines.contains("EARLY COMMAND — WARN ONCE IN CHARACTER") && warnLines.contains("Sensor Bay (Dr. Emil Sato)"),
+                      "warnEarlyAction briefing must warn in character about unchecked Sensor Bay (Dr. Emil Sato)")
+                check(!warnLines.contains("feverish child") && !warnLines.contains("shortwave"),
+                      "warnEarlyAction briefing must NEVER leak locked clue details")
+                let exploreLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
+                check(exploreLines.contains("PACING:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato)"),
+                      "Exploration briefing must include anti-premature-countdown PACING pointing to Sensor Bay")
+                let partialExec = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
+                check(partialExec.contains("EXECUTE THE FINALE NOW") && partialExec.contains("some reports were never checked") && !partialExec.contains("HELPFUL SIGNPOST"),
+                      "Early finale execution must resolve cleanly and note skipped reports")
+
+                // Inquiry .mission category + no outfit leak for characters in other rooms.
+                orbit.caseBoard = b
+                let missionPrompt = Inquiry.categoryPrompt(in: orbit, input: "I say: \"What options are there? What do we do next?\"", partner: "Chief Engineer Nadia Koval")
+                check(missionPrompt.contains("- mission:"), "Inquiry.categoryPrompt must include mission category when CaseBoard is present")
+                let parsedMission = Inquiry.parseCategories(#"{"needs":["mission"]}"#)
+                let parsedSyn = Inquiry.parseCategories(#"{"needs":["options"]}"#)
+                check(parsedMission == [.mission] && parsedSyn == [.mission] && !Inquiry.Category.mission.needsStep2,
+                      "Inquiry.parseCategories must map mission/options to .mission with needsStep2=false")
+                let missionInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.mission], targets: Inquiry.Targets())
+                let missionText = missionInq.sections.joined(separator: "\n")
+                check(missionText.contains("Still unchecked: Sensor Bay (Dr. Emil Sato)") && !missionText.contains("Wearing (exact)"),
+                      "Inquiry.assemble(.mission) should report unchecked Sensor Bay with zero person outfits: \(missionText)")
+                let awayTalaInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.activity, .relationship], targets: Inquiry.Targets(people: ["Commander Tala Reyes"]))
+                let awayText = awayTalaInq.sections.joined(separator: "\n")
+                check(!awayText.contains("Wearing (exact)") && !awayText.contains("Looks:"),
+                      "Inquiry.assemble must NOT leak outfits/looks of an elsewhere character unless .clothing was asked: \(awayText)")
+
                 _ = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
                 check(b.isReadyForFinale, "Discovering 3/4 leads should activate isReadyForFinale")
                 let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
@@ -652,6 +691,30 @@ enum ReadChecks {
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
             check(stayPrompt.contains(#"{"move":"stay, in_room, or leave_room"}"#),
                   "TurnRouter.movePrompt must put 'stay' first to prevent pure-speech in_room bias")
+            check(TurnRouter.isTrivialStaySpeech(input: "I say: \"Yes\"", parts: (did: "", said: "Yes"))
+                  && TurnRouter.isTrivialStaySpeech(input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
+                  && !TurnRouter.isTrivialStaySpeech(input: "I head down to engineering.", parts: (did: "I head down to engineering.", said: ""))
+                  && !TurnRouter.isTrivialStaySpeech(input: "I say: \"Let's go outside\"", parts: (did: "", said: "Let's go outside")),
+                  "TurnRouter.isTrivialStaySpeech must match bare pure-speech acks/orders only")
+            if let engRoom = orbit.rooms.first(where: { $0.name == "Engineering Deck" }) {
+                let besideNadia = Placer.cells(.beside("Chief Engineer Nadia Koval"), in: engRoom, forPeople: true)
+                check(besideNadia.contains(Cell(x: 4, y: 4)) || besideNadia.contains(Cell(x: 6, y: 4)),
+                      "Placer.cells(.beside(Nadia)) at a console/desk must allow standing on her side (y==4), got: \(besideNadia)")
+                check(StoryEngine.shouldUseQuietRebuild(lean: true, pendingNewSceneRedraw: false, hadSpecialWorldEvent: false, playerSaid: "I head down to engineering.", focus: "Chief Engineer Nadia Koval", room: engRoom, location: "Engineering Deck"),
+                      "Prebuilt room arrival should use 1-call quiet rebuild instead of 12-question heavy rebuild")
+                check(!StoryEngine.shouldUseQuietRebuild(lean: true, pendingNewSceneRedraw: true, hadSpecialWorldEvent: false, playerSaid: "I step into the cafe.", focus: "Barista", room: engRoom, location: "Engineering Deck"),
+                      "Brand-new AI-drawn room must preserve full rebuild + redrawNewScene")
+                check(!StoryEngine.shouldUseQuietRebuild(lean: true, pendingNewSceneRedraw: false, hadSpecialWorldEvent: true, playerSaid: "A stranger walks in.", focus: "Chief Engineer Nadia Koval", room: engRoom, location: "Engineering Deck"),
+                      "cast_event / time_weather turns must preserve full rebuild")
+            }
+            check(!StoryEngine.shouldCheckPlayerName(playerName: "", playerSaid: "I head down to engineering.", parts: (did: "I head down to engineering.", said: ""), hasCaseBoard: true, nameless: false, routedExtras: []),
+                  "Silent walk must skip Did-you-give-your-name check")
+            check(!StoryEngine.shouldCheckPlayerName(playerName: "", playerSaid: "I say: \"Yes\"", parts: (did: "", said: "Yes"), hasCaseBoard: false, nameless: true, routedExtras: []),
+                  "Bare 'Yes' must skip Did-you-give-your-name check")
+            check(StoryEngine.shouldCheckPlayerName(playerName: "", playerSaid: "I say: \"Bob, nice to meet you\"", parts: (did: "", said: "Bob, nice to meet you"), hasCaseBoard: false, nameless: true, routedExtras: []),
+                  "Open-ended spoken intro must run Did-you-give-your-name check")
+            check(StoryEngine.shouldCheckPlayerName(playerName: "", playerSaid: "I say: \"Call me Captain Simon\"", parts: (did: "", said: "Call me Captain Simon"), hasCaseBoard: true, nameless: false, routedExtras: [.name]),
+                  "CaseBoard turn flagged with .name extra must run Did-you-give-your-name check")
         }
         do {
             let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""

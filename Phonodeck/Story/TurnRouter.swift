@@ -222,6 +222,21 @@ enum TurnRouter {
         return out.joined(separator: "; ")
     }
 
+    /// Fast, zero-false-negative check for bare pure-speech acknowledgements/commands with no action
+    /// ("Yes", "No", "Okay", "Ready", "Engage") that can never be physical locomotion or leaving a room.
+    static func isTrivialStaySpeech(input: String, parts: (did: String, said: String)?) -> Bool {
+        let split = splitTurn(input: input, parts: parts)
+        guard split.did.isEmpty else { return false }
+        let clean = split.said.lowercased()
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        let trivial: Set<String> = [
+            "yes", "yeah", "yep", "yup", "no", "nope", "nah", "okay", "ok", "sure",
+            "ready", "engage", "do it", "go ahead", "thanks", "thank you", "copy",
+            "agreed", "confirmed", "proceed", "aye", "understood", "right"
+        ]
+        return trivial.contains(clean)
+    }
+
     // MARK: - Individual Question 1: Dedicated Movement Check (~8 output tokens)
 
     static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
@@ -252,8 +267,8 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         Pick ONE value for "move":
-        - "stay": NO physical movement or posture change (pure talking/orders like "Engage", "Ready", looking around, nodding, sipping, or gesturing in place). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, answer "stay".
-        - "in_room": standing up, sitting down, walking, or approaching a person, seat, console, table, or bar INSIDE \(place) without leaving \(place).
+        - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around, nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console", "I take the lead on the maneuver"). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, ALWAYS answer "stay".
+        - "in_room": physically standing up, sitting down, walking across \(place), or approaching another person, seat, table, or bar INSIDE \(place) without leaving \(place).
         - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
 
         Output ONLY one JSON object:
@@ -370,6 +385,7 @@ enum TurnRouter {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
+        let missionInq = a.caseBoard != nil ? ", mission options/clues/what to do next" : ""
 
         var prompt = "Tag ONLY whether this turn needs a fact lookup (\"inquiry\") or a special handler (\"extra\").\n\n"
         if !a.carrying.isEmpty {
@@ -379,9 +395,9 @@ enum TurnRouter {
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
-        1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, or earlier dialogue, OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, greetings, introductions, name exchanges, drink orders, or ordinary chat.
+        1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, earlier dialogue\(missionInq), OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, commands/orders, greetings, introductions, name exchanges, drink orders, or ordinary chat.
         2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
-           - "item": picking up, putting down, handing over, asking back, or pulling out/using an object (NOT idioms like "take a sip/seat/walk" or refusing).
+           - "item": physically picking up, putting down, handing over, asking back, or pulling out an object (NOT verbal commands like "green light" or "engage", and NOT idioms like "take a sip/seat/walk" or refusing).
            - "cast_event": player narrates a NEW person arriving or an existing NPC leaving/returning without the player.
            - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
            - "time_weather": player explicitly skips hours/days or changes the weather.

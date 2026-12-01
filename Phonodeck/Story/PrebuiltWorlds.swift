@@ -749,8 +749,8 @@ enum PrebuiltWorlds {
             voice: "Clear, measured mezzo with quiet authority and dry warmth.",
             habit: "Clasps her hands behind her back while studying the orbital display.",
             depths: [
-                "Commander Tala Reyes secretly hopes you find a clever way to save the pilot without breaking cover, rather than watching helplessly.",
-                "Commander Tala Reyes keeps a commendation letter from her first captain folded inside her tunic, reminding her that rules exist to protect people, not replace conscience."
+                "She secretly hopes you find a clever way to save the pilot without breaking cover, rather than watching helplessly.",
+                "She keeps a commendation letter from her first captain folded inside her tunic, reminding her that rules exist to protect people, not replace conscience."
             ]
         )
 
@@ -766,7 +766,7 @@ enum PrebuiltWorlds {
             voice: "Warm, eager, crisp tenor with gentle nervousness.",
             habit: "Taps two fingers lightly against the edge of the flight console whenever altitude drops.",
             depths: [
-                "Helmsman Oren Pike used to race coastal gliders as a teenager and can tell just from the telemetry that the pilot down there has extraordinary skill."
+                "He used to race coastal gliders as a teenager and can tell just from the telemetry that the pilot down there has extraordinary skill."
             ]
         )
 
@@ -782,7 +782,7 @@ enum PrebuiltWorlds {
             voice: "Direct, gravelly alto with dry wit and zero wasted words.",
             habit: "Turns a magnetic torque driver slowly in her palm while thinking through a problem.",
             depths: [
-                "Chief Engineer Nadia Koval has already pre-charged the auxiliary deflector capacitors just in case you give the green light."
+                "She has already pre-charged the auxiliary deflector capacitors just in case you give the green light."
             ]
         )
 
@@ -798,7 +798,7 @@ enum PrebuiltWorlds {
             voice: "Soft, thoughtful baritone with genuine warmth and careful precision.",
             habit: "Adjusts his glasses when leaning closer to a sensor readout.",
             depths: [
-                "Dr. Emil Sato has been listening to the pilot's muffled voice humming to calm the child aboard and can barely bear the thought of leaving them to the storm."
+                "He has been listening to the pilot's muffled voice humming to calm the child aboard and can barely bear the thought of leaving them to the storm."
             ]
         )
 
@@ -860,28 +860,28 @@ enum PrebuiltWorlds {
                 CaseClue(
                     id: "orbital_decay",
                     title: "18-minute orbital window & non-interference",
-                    detail: "Commander Tala Reyes confirms the primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart; the non-interference charter strictly forbids letting the people of Caldera IV see a starship.",
+                    detail: "The primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart, and the non-interference charter strictly forbids letting the people of Caldera IV see a starship. Both Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) have reports ready.",
                     hint: "Give the captain a clear briefing on the 18-minute window and recommend checking Engineering Deck (Nadia) and the Sensor Bay (Emil).",
                     sourceKind: .person, sourceName: tala.name, room: bridgeName, gateKind: .open
                 ),
                 CaseClue(
                     id: "tractor_flare",
                     title: "Ion-flare masked tractor pull",
-                    detail: "Chief Engineer Nadia Koval explains a raw tractor beam would light up the night sky like a second sun, EXCEPT her auxiliary deflector is already pre-charged and ready to mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare—leaving only a faint aurora to eyes below, waiting only on your command.",
-                    hint: "Share your engineering workaround clearly once the captain arrives.",
+                    detail: "A raw tractor beam would light up Caldera IV's night sky like a second sun, EXCEPT her auxiliary deflector is pre-charged and ready to mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare—leaving only a faint aurora to eyes below. Still, she urges checking Dr. Emil Sato's bio-scans in Sensor Bay before pulling blind.",
+                    hint: "Share your ion-flare masked deflector workaround clearly once the captain arrives, and note that Dr. Sato in Sensor Bay still has the bio-scans.",
                     sourceKind: .person, sourceName: nadia.name, room: engName, gateKind: .open
                 ),
                 CaseClue(
                     id: "pilot_motive",
                     title: "Two aboard: a young pilot & a feverish child",
-                    detail: "Dr. Emil Sato's bio-scans show two people aboard the tiny glider: a young woman pilot and a feverish child she was racing toward an island clinic before a freak storm thermal hurled them into the upper atmosphere.",
+                    detail: "The bio-scans show two people aboard the tiny wooden glider: a young woman pilot and a feverish child she was racing toward an island clinic before a freak storm thermal hurled them into the upper atmosphere.",
                     hint: "Share what the bio-scans revealed about who is aboard the glider.",
                     sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .open
                 ),
                 CaseClue(
                     id: "radio_channel",
                     title: "Open coastal weather frequency",
-                    detail: "Dr. Emil Sato found the glider's primitive shortwave receiver is still tuned to an open coastal weather channel—you could calmly talk the pilot down pretending to be a distant island weather tower while Nadia's masked beam steadies her wings!",
+                    detail: "The glider's primitive shortwave receiver is still tuned to an open coastal weather channel—you can calmly talk the pilot down pretending to be a distant island weather tower while Nadia's masked beam steadies her wings!",
                     hint: "Mention quietly that the shortwave receiver is crackling on the console; only suggest pretending to be a coastal weather tower if the captain asks about their radio, earns your trust, or mentions Nadia's masked pull.",
                     sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .requiresClue, gateTarget: "tractor_flare",
                     trigger: "their shortwave radio, talking to the pilot, or Nadia's masked tractor pull"
@@ -912,7 +912,7 @@ enum PrebuiltWorlds {
             clock: 21 * 60 + 15,
             eraDate: "Ship's Night Watch (21:15), 2342",
             spot: "in the captain's command chair on The Bridge",
-            scene: "Soft amber telemetry glows across the quiet Bridge of the Meridian as storm-swirled blue clouds turn slowly across the forward viewscreen. At the helm console ahead of you, Helmsman Oren Pike holds silent orbit with steady hands. Beside your command chair, Commander Tala Reyes studies a mission datapad showing a tiny blinking craft fighting the upper atmosphere.",
+            scene: "Soft amber telemetry glows across the quiet Bridge of the Meridian as storm-swirled blue clouds turn slowly across the forward viewscreen. At the helm console ahead of you, Helmsman Oren Pike holds silent orbit with steady hands. Beside your command chair, Commander Tala Reyes studies a mission datapad showing a tiny primitive glider caught in upper-atmosphere storm shear above uncontacted Caldera IV—noting that Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) are standing by with reports.",
             things: ["wide orbital viewscreen", "helm control console", "captain's command chair", "tactical and comms station", "mission status datapad"],
             ambience: "A low, comforting bridge hum, soft intermittent sonar-like telemetry chimes, and the quiet shuffle of boots on deck plating.",
             body: "alert and composed",

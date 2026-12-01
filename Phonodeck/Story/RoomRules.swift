@@ -323,9 +323,10 @@ enum Placer {
             if let t = room.named(n) {
                 // Walking up to someone working behind a bar/counter (e.g. "I go up to the bartender")
                 // puts you strictly on the guests' front side across from them—never jumping behind the bar.
+                // Desks/consoles (e.g. an engineering workstation or study desk) allow standing beside the person.
                 if t.isPerson,
                    let bar = room.objects.first(where: { o in
-                       o.on == nil && Rules.staffed.contains(o.icon)
+                       o.on == nil && ["bar", "counter"].contains(o.icon)
                            && cells(.behind(o.name), in: room).contains(Cell(x: t.x, y: t.y))
                    }) {
                     let front = Array(pad(x: bar.x, y: bar.y, w: bar.w, d: bar.d, space: "front", room: room).filter { room.contains($0) })

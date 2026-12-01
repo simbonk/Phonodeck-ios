@@ -20,6 +20,7 @@ import Foundation
 /// person facing you can see)—so the storyteller never has to invent details the app already holds.
 enum Inquiry {
     enum Category: String, CaseIterable, Hashable {
+        case mission = "mission"
         case clothing = "clothing"
         case activity = "activity"
         case relationship = "relationship"
@@ -91,6 +92,13 @@ enum Inquiry {
         }
         let othersLine = others.isEmpty ? "(nobody else)" : others.joined(separator: "; ")
 
+        let missionCat = a.caseBoard != nil
+            ? "- mission: mission options, what to do next, where to go, reports/clues gathered so far, or who still needs to be checked\n"
+            : ""
+        let missionHint = a.caseBoard != nil
+            ? "If the player asks \"what options are there?\", \"what do we do next?\", \"where should I go?\", or \"what do we know so far?\", pick [\"mission\"] ONLY.\n"
+            : ""
+
         return """
         You help an interactive audio story look up exact ground-truth facts before the storyteller replies.
 
@@ -100,7 +108,7 @@ enum Inquiry {
         THE PLAYER SAYS: \(Fovea.clip(input, 360))
 
         CATEGORIES (pick up to 3 that the storyteller needs to answer accurately, or [] if pure small talk):
-        - clothing: what someone is wearing or looks like (outfit, dress, coat, face, hair, age)
+        \(missionCat)- clothing: what someone is wearing or looks like (outfit, dress, coat, face, hair, age)
         - activity: what someone is doing, holding, or where they are sitting/standing right now
         - relationship: how people here know each other, feel about each other, or what has passed between them
         - backstory: someone's personal life, past, work, family, hopes, dreams, or how long they've been here
@@ -110,7 +118,7 @@ enum Inquiry {
         - player_info: what the player has/wears, how the player feels, or what someone knows about the player
         - past_dialogue: recalling something said, promised, or done earlier in the story
 
-        If the player asks about another person ("that pretty lady over there", "who is she?", "what is she wearing?"), pick the matching categories (e.g. ["clothing"] or ["clothing","relationship"]).
+        \(missionHint)If the player asks about another person ("that pretty lady over there", "who is she?", "what is she wearing?"), pick the matching categories (e.g. ["clothing"] or ["clothing","relationship"]).
         If the player asks "what's going on in this room?" or "who else is here?", pick ["room"].
         If the player is just making a polite remark or asking for an ordinary item ("can I have an apple?") without inquiring about facts/appearances/past, return [].
 
@@ -139,6 +147,8 @@ enum Inquiry {
             let mapped: Category?
             if let exact = Category(rawValue: k) {
                 mapped = exact
+            } else if k.contains("mission") || k.contains("option") || k.contains("clue") || k.contains("lead") || k.contains("next") || k.contains("status") || k.contains("plan") || k.contains("objective") {
+                mapped = .mission
             } else if k.contains("cloth") || k.contains("wear") || k.contains("outfit") || k.contains("dress") || k.contains("appear") || k.contains("look") {
                 mapped = .clothing
             } else if k.contains("activ") || k.contains("doing") || k.contains("hold") || k.contains("where") || k.contains("position") {
@@ -372,7 +382,9 @@ enum Inquiry {
                 }
 
                 // Clothing & appearance (exact truth from card + map, never invented).
-                if catSet.contains(.clothing) || !isPartner {
+                // Never dump outfits/looks of someone in another room unless the player actually asked about clothing.
+                let isInSameRoom = a.whereabouts.first(where: { Cards.card(for: $0, in: a)?.id == c.id })?.here != false
+                if catSet.contains(.clothing) || (!isPartner && isInSameRoom) {
                     let t = a.room?.named(c.name)
                     let dress = t.map { Fovea.outfit($0, c) } ?? c.wears
                     if !dress.isEmpty { lines.append("Wearing (exact): " + dress) }
@@ -519,7 +531,7 @@ enum Inquiry {
         }
 
         if let board = a.caseBoard,
-           categories.contains(.playerInfo) || categories.contains(.room) || categories.contains(.pastDialogue) {
+           categories.contains(.mission) || categories.contains(.playerInfo) || categories.contains(.room) || categories.contains(.pastDialogue) {
             res.sections.append("Mission & clues status (ground truth):\n  - " + board.statusSummary(in: a))
             summaryParts.append("mission (\(board.discoveredCount)/\(board.clues.count))")
         }

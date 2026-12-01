@@ -1642,7 +1642,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-11-29-guided-adventures"
+    static let build = "build 2026-12-01-guided-adventures-v2"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2001,6 +2001,46 @@ final class StoryEngine {
         return low.range(of: cue, options: .regularExpression) != nil
     }
 
+    /// True when background `rebuild` can use the fast 1-call `What changed?` diff (~6s)
+    /// instead of the heavy 12-question legacy rebuild (~40s).
+    /// Covers ordinary talks, in-room steps (already arranged on the grid), AND arrivals/returns
+    /// to pre-built or already-visited rooms — while preserving the full rebuild + `redrawNewScene`
+    /// for opening turns, brand-new AI-drawn rooms, and cast/time/weather world events.
+    static func shouldUseQuietRebuild(
+        lean: Bool,
+        pendingNewSceneRedraw: Bool,
+        hadSpecialWorldEvent: Bool,
+        playerSaid: String,
+        focus: String,
+        room: Room?,
+        location: String
+    ) -> Bool {
+        guard lean, !pendingNewSceneRedraw, !hadSpecialWorldEvent, !playerSaid.isEmpty, !focus.isEmpty else { return false }
+        guard let r = room, r.built, r.name.caseInsensitiveCompare(location) == .orderedSame else { return false }
+        return true
+    }
+
+    /// True when background `rebuild` should spend an LLM call checking `Did you give your name?`.
+    /// Skips in 0 ms when a name is already set, when the player spoke nothing aloud (silent walks/actions),
+    /// on bare 1-word acknowledgements ("Yes", "Engage"), or in a titled CaseBoard role unless the router flagged `.name`.
+    static func shouldCheckPlayerName(
+        playerName: String,
+        playerSaid: String,
+        parts: (did: String, said: String)?,
+        hasCaseBoard: Bool,
+        nameless: Bool,
+        routedExtras: Set<TurnRouter.Decision.Extra>
+    ) -> Bool {
+        guard playerName.isEmpty, !playerSaid.isEmpty else { return false }
+        if routedExtras.contains(.name) { return true }
+        let split = TurnRouter.splitTurn(input: playerSaid, parts: parts)
+        let spoken = split.said.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return false }
+        if TurnRouter.isTrivialStaySpeech(input: playerSaid, parts: (did: "", said: spoken)) { return false }
+        if hasCaseBoard && !nameless { return false }
+        return true
+    }
+
     /// Turn routing: respects `TurnRouter.routingMode` (`individual` default/recommended, `auto`, or `combined`).
     /// - Individual questions: 3 isolated single-purpose calls (`Did you move?`, `Who are you talking to?`,
     ///   `Anything special in this turn?`) — most reliable on MLX & custom/fine-tuned models.
@@ -2031,24 +2071,33 @@ final class StoryEngine {
         var decision = TurnRouter.Decision()
 
         // Q1: Movement / posture / room-exit check (completely isolated from dialogue/targeting).
-        let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts)
-        let m0 = Date()
-        let moveRaw = (try? await llm.complete(
-            system: nil,
-            prompt: movePrompt,
-            options: .init(
-                maxTokens: 20,
-                temperature: 0.05,
-                repetitionPenalty: 1.0,
-                grammar: JSONGrammar.moveCheck
-            )
-        )) ?? ""
-        noteQ("turn", "Did you move?", moveRaw, since: m0)
-        guard !Task.isCancelled else { return nil }
-        decision.move = TurnRouter.parseMove(moveRaw)
+        // Skip in 0 ms for bare pure-speech acknowledgements ("Yes", "Engage", "Ready") with no action.
+        if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
+            decision.move = .stay
+        } else {
+            let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts)
+            let m0 = Date()
+            let moveRaw = (try? await llm.complete(
+                system: nil,
+                prompt: movePrompt,
+                options: .init(
+                    maxTokens: 20,
+                    temperature: 0.05,
+                    repetitionPenalty: 1.0,
+                    grammar: JSONGrammar.moveCheck
+                )
+            )) ?? ""
+            noteQ("turn", "Did you move?", moveRaw, since: m0)
+            guard !Task.isCancelled else { return nil }
+            decision.move = TurnRouter.parseMove(moveRaw)
+        }
 
-        // Q2: Target / about check (skip in 0 ms when nobody is here, or only 1 solo NPC exists).
-        if herePeople.count == 1 && elsewherePeople.isEmpty {
+        // Q2: Target / about check (skip in 0 ms when nobody is here, solo NPC only, or silently leaving the room).
+        let spokeThisTurn = !(parts?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let silentRoomLeave = decision.move == .leaveRoom && !spokeThisTurn
+        if silentRoomLeave {
+            // Room arrival will auto-resolve the addressee in the destination room.
+        } else if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
             let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts)
@@ -2958,7 +3007,14 @@ final class StoryEngine {
             let seenClock: Int? = a.placeClock[a.location.lowercased()]
             var awayMinutes = 0
             if let c = a.clock, let then = seenClock { awayMinutes = max(0, c - then) }
-            if back, let seen = a.placeSeen[a.location.lowercased()], a.playerTurns - seen >= Self.catchUpTurns || awayMinutes >= 60 {
+            let activeCrisis = a.caseBoard != nil && a.caseBoard?.resolved != true
+            let awayLongEnough: Bool = {
+                if activeCrisis { return awayMinutes >= 45 }
+                if a.clock != nil && seenClock != nil { return awayMinutes >= 20 }
+                if let seen = a.placeSeen[a.location.lowercased()] { return a.playerTurns - seen >= Self.catchUpTurns }
+                return false
+            }()
+            if back, let seen = a.placeSeen[a.location.lowercased()], awayLongEnough {
                 let gap = a.playerTurns - seen
                 stage = "Catching up on " + a.location
                 lapFrom = Date()
@@ -3043,7 +3099,10 @@ final class StoryEngine {
         let going = arrivedNow || routedThisTurn?.move == .leaveRoom
         var notes = groundedNotes(a, input: input, going: going, opening: opening, playerNarrates: playerNarrates, playerAsks: playerAsks)
         if arrivedNow {
-            notes.insert("THE PLAYER ARRIVES AT " + a.location.uppercased() + ": bring it to life from the place card and what is around, with sound, smell, light and texture, before anything else happens. If this is a public place (a restaurant, café, bar, shop, bakery, or street), naturally include the ordinary local people who belong here at this hour—a waiter, host, bartender, or a few patrons at other tables.", at: 0)
+            let publicPatronHint = a.caseBoard == nil
+                ? " If this is a public place (a restaurant, café, bar, shop, bakery, or street), naturally include the ordinary local people who belong here at this hour—a waiter, host, bartender, or a few patrons at other tables."
+                : ""
+            notes.insert("THE PLAYER ARRIVES AT " + a.location.uppercased() + ": bring it to life from the place card and what is around, with sound, smell, light and texture." + publicPatronHint, at: 0)
         }
         var system = groundedSystem(a)
         let card = Cards.briefing(a, pick: pick, looked: lookedLines, extra: extra, notes: notes, moment: moment)
@@ -3116,12 +3175,13 @@ final class StoryEngine {
             let going = read?.going ?? ""
             let talk = !arrivedNow && !(read?.to ?? "").isEmpty && (going.isEmpty || going == "staying")
                 && (read?.newPlace ?? "").isEmpty && !moves
+            let useFastFovea = talk || (!isBrandNewRoom && !(read?.to ?? "").isEmpty && a.room?.built == true)
             talkThisTurn = talk
             talkWithThisTurn = talk ? (read?.to ?? "") : ""
-            if talk { maxOut = 500 }
+            if useFastFovea { maxOut = max(maxOut, 500) }
             if arrivedNow { maxOut = max(maxOut, 500) }
             var keep: [Bool] = []
-            if !items.isEmpty, !talk {
+            if !items.isEmpty, !useFastFovea {
                 var intent = Fovea.PlayerIntent()
                 if let r = read {
                     intent.to = r.to; intent.going = r.going; intent.newPlace = r.newPlace
@@ -3141,10 +3201,16 @@ final class StoryEngine {
             }
             var kept: [Fovea.Item] = []
             for (i, item) in items.enumerated() where i < keep.count && keep[i] { kept.append(item) }
-            if talk {
+            if useFastFovea {
                 let first = Cards.first(read?.to ?? "").lowercased()
                 if first.count > 1 {
-                    kept = items.filter { $0.kind != "other" && !$0.text.hasPrefix("Toward what you came for") && $0.text.lowercased().range(of: "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b", options: .regularExpression) != nil }
+                    let partnerPat = "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b"
+                    kept = items.filter { item in
+                        if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
+                        if item.text.lowercased().range(of: partnerPat, options: .regularExpression) != nil { return true }
+                        if arrivedNow && (item.text.hasPrefix("Who you are:") || item.text.hasPrefix("How you feel:")) { return true }
+                        return false
+                    }
                 }
             }
             let said = input.lowercased()
@@ -3221,7 +3287,11 @@ final class StoryEngine {
                 for otherName in inquiryResult.askedAboutOthers {
                     if let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(otherName) == .orderedSame }) {
                         let call = (!a.nameless || c.known || c.byPlayer) ? Cards.first(c.name) : Continuity.roleLabel(c.role.isEmpty ? c.name : c.role)
-                        let cue = "The player is asking about \(call): answer concretely from GROUND TRUTH FOR THIS QUESTION above (exact outfit, position, and relationship; invent nothing)."
+                        let inSameRoom = a.whereabouts.first(where: { Cards.card(for: $0, in: a)?.id == c.id })?.here != false
+                        let detailHint = (inquiryResult.categories.contains(.clothing) || inSameRoom)
+                            ? "exact outfit, position, and relationship; invent nothing"
+                            : "where they are and how you know them; invent nothing"
+                        let cue = "The player is asking about \(call): answer concretely from GROUND TRUTH FOR THIS QUESTION above (\(detailHint))."
                         if !events.contains(where: { $0.contains(call) && $0.contains("asking about") }) {
                             events.append(cue)
                         }
@@ -3233,6 +3303,8 @@ final class StoryEngine {
             // targeted ~0.8s confrontation check ONLY when the partner holds an eligible locked clue).
             // Locked clue details are NEVER passed to the storyteller (anti-spoiler invariant).
             var executingFinaleThisTurn = false
+            var warnEarlyActionThisTurn = false
+            var unlockedMissionLeadThisTurn = false
             if var board = a.caseBoard {
                 var newlyUnlocked: [CaseClue] = []
                 newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
@@ -3256,14 +3328,17 @@ final class StoryEngine {
                         newlyUnlocked.append(unlocked)
                     }
                 }
+                unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
                 for c in newlyUnlocked {
                     step("Mission lead → " + c.title)
                 }
-                // Once all key leads are gathered, detect when the player gives the final order/action
-                // so the storyteller executes the complete triumphant finale instead of asking for one more confirmation.
+                // Detect when the player gives the final order/action:
+                // - If ready (or already warned once about unchecked rooms): play out the complete finale.
+                // - If acting early before key reports are in (first time): warn once in character
+                //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if board.isReadyForFinale, !board.resolved, (!arrivedNow || spokeOnArrival) {
-                    let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore)
+                if CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, input: input) {
+                    let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
                         system: nil,
@@ -3273,25 +3348,41 @@ final class StoryEngine {
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     if CaseBoard.parseFinaleCommand(fraw) {
-                        executingFinaleThisTurn = true
-                        board.resolved = true
-                        maxOut = max(maxOut, 620)
-                        step("Mission finale → executing resolution")
+                        if board.isReadyForFinale || board.warnedEarlyAction {
+                            executingFinaleThisTurn = true
+                            board.resolved = true
+                            maxOut = max(maxOut, 620)
+                            step("Mission finale → executing resolution")
+                        } else {
+                            warnEarlyActionThisTurn = true
+                            board.warnedEarlyAction = true
+                            step("Mission early command → warning once about unchecked leads")
+                        }
                     }
+                }
+                if arrivedNow, !newlyUnlocked.isEmpty, !partnerNow.isEmpty {
+                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s report lands clearly and completely in this reply.")
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
-                events += board.briefingLines(in: a, partner: partnerNow, room: a.location, newlyUnlocked: newlyUnlocked, executingFinale: executingFinaleThisTurn)
+                events += board.briefingLines(
+                    in: a,
+                    partner: partnerNow,
+                    room: a.location,
+                    newlyUnlocked: newlyUnlocked,
+                    executingFinale: executingFinaleThisTurn,
+                    warnEarlyAction: warnEarlyActionThisTurn
+                )
             }
-            // Room background chores: only generate when not in an intimate 1-on-1 talk turn
-            // and not on an arrival turn (let the new room be narrated and populated first!).
+            // Room background chores: only generate in open-ended Experience Simulator scenes
+            // (never during guided CaseBoard missions, intimate 1-on-1 talks, or arrivals).
             if !pickedThisTurn.isEmpty || !handedOverThisTurn.isEmpty, !a.location.isEmpty {
                 // An object changed hands (e.g. player took Dolores's needle): drop cached chores
                 // so a stale "stitching her dress" line doesn't contradict the new state.
                 a.ambience.removeValue(forKey: a.location.lowercased() + " ~steps")
                 adventure?.ambience = a.ambience
             }
-            if !talk, !arrivedNow, pickedThisTurn.isEmpty, handedOverThisTurn.isEmpty, let room = a.room, room.name.caseInsensitiveCompare(a.location) == .orderedSame {
+            if a.caseBoard == nil, !talk, !arrivedNow, pickedThisTurn.isEmpty, handedOverThisTurn.isEmpty, let room = a.room, room.name.caseInsensitiveCompare(a.location) == .orderedSame {
                 let key = a.location.lowercased() + " ~steps"
                 let folk = room.people.filter { $0.kind == .person }.map(\.name)
                 if a.ambience[key] == nil, !folk.isEmpty {
@@ -3350,9 +3441,11 @@ final class StoryEngine {
             }
             // Keep conversation naturally two-way (~every other turn): if someone is with you and
             // the previous reply didn't ask you a spoken question, nudge them to show real curiosity.
-            // Skip during mission climax so the finale resolves completely instead of stopping to ask a question.
+            // Skip during mission climax, early-action warning, or fresh mission lead briefings so
+            // briefings stay crisp and finales resolve completely instead of stopping to chat.
             let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
-            if !executingFinaleThisTurn, someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
+            if !executingFinaleThisTurn, !warnEarlyActionThisTurn, !unlockedMissionLeadThisTurn,
+               someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
                !Self.hasSpokenQuestion(lastReply) {
                 events.append("Keep the conversation two-way: after reacting, let them show genuine curiosity about you and ask one natural, specific question (never a list of options).")
             }
@@ -4014,11 +4107,20 @@ final class StoryEngine {
             }
         }
 
-        // The state diff: one call for a quiet turn. Hands and clothes are sticky in code: they
-        // change only when the diff names a thing changing hands, and never from a fresh "what do
-        // you have?" guess.
-        let quiet = lean && stayingThisTurn && talkThisTurn && !walkedThisTurn && !playerSaid.isEmpty && !focus.isEmpty
-            && start.room != nil && start.room?.name.caseInsensitiveCompare(start.location) == .orderedSame
+        // The state diff: one call for a quiet turn (ordinary talk, arranged in-room step, OR arrival/return
+        // to an already-built room). Hands and clothes are sticky in code: they change only when the diff
+        // names a thing changing hands, and never from a fresh "what do you have?" guess.
+        let pendingNewSceneRedraw = !playerSaid.isEmpty && roomDrawnBeforeReply != nil && adventure?.room?.id == roomDrawnBeforeReply
+        let hadSpecialWorldEvent = routedThisTurn?.extras.contains(.castEvent) == true || routedThisTurn?.extras.contains(.timeWeather) == true
+        let quiet = Self.shouldUseQuietRebuild(
+            lean: lean,
+            pendingNewSceneRedraw: pendingNewSceneRedraw,
+            hadSpecialWorldEvent: hadSpecialWorldEvent,
+            playerSaid: playerSaid,
+            focus: focus,
+            room: start.room,
+            location: start.location
+        )
         if quiet, let room = start.room {
             let steps = Self.timeSteps.map(\.0)
             let others: [String] = room.people.filter { $0.kind == .person }.map(\.name)
@@ -4162,7 +4264,6 @@ final class StoryEngine {
         // 1. Where is the player now? Skip when the AI scene-transition director already placed
         // us into a newly drawn scene (`roomDrawnBeforeReply`) that `redrawNewScene` is about to
         // enrich from the full arrival prose.
-        let pendingNewSceneRedraw = !playerSaid.isEmpty && roomDrawnBeforeReply != nil && adventure?.room?.id == roomDrawnBeforeReply
         if !pendingNewSceneRedraw {
             let known = start.places.filter { !$0.isEmpty }
             var options: [String] = start.location.isEmpty ? [] : [start.location]
@@ -5044,7 +5145,14 @@ final class StoryEngine {
 
         // Did the player introduce themselves in any natural way ("Bob, nice to meet you", "Just Bobby",
         // "I go by Robert")? Runs in background while you listen and stops forever once your name is set.
-        if (adventure ?? start).playerName.isEmpty, !playerSaid.isEmpty {
+        if Self.shouldCheckPlayerName(
+            playerName: (adventure ?? start).playerName,
+            playerSaid: playerSaid,
+            parts: partsThisTurn,
+            hasCaseBoard: start.caseBoard != nil,
+            nameless: start.nameless,
+            routedExtras: routedThisTurn?.extras ?? []
+        ) {
             let pq = """
             Did the player introduce themselves and give their OWN name in THE PLAYER above (for example "My name is Bob", "Call me Sam", "Bob, nice to meet you", "I go by Robert")? Do NOT return another character's name. If the player did not give their own name, answer "no".
             Output ONLY one JSON object:

@@ -163,11 +163,11 @@ enum GridCheck {
         } else {
             let visibleWindow = room.windows.first { w in
                 let (wx, wy) = openingPoint(w)
-                return angleToPoint(wx, wy) <= 100
+                return angleToPoint(wx, wy) <= 75
             }
             let visibleDoor = room.doors.first { d in
                 let (dx, dy) = openingPoint(d)
-                return angleToPoint(dx, dy) <= 100
+                return angleToPoint(dx, dy) <= 75
             }
             if let win = visibleWindow {
                 let (wx, wy) = openingPoint(win)
