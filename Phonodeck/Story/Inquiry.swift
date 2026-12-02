@@ -352,19 +352,33 @@ enum Inquiry {
         let personCats = categories.filter(\.needsPersonTarget)
         if !personCats.isEmpty {
             var candidatePeople = targets.people
-            // Guard against 4B roster dumps: if the model returned 3+ people and the player didn't
-            // name them (e.g. "I look at the bio scans."), keep only people explicitly referenced
-            // in the player's input (or fall back to the active conversation partner).
-            if candidatePeople.count >= 3, !input.isEmpty {
+            // Guard against 4B roster dumps and unreferenced elsewhere leaks:
+            // - If 3+ people were returned, keep only people explicitly named in input (or partner).
+            // - If 2+ people were returned, drop any ELSEWHERE person who isn't referenced by name/role
+            //   in input (unlike someone in the room, you can't silently point at someone in another room).
+            if candidatePeople.count >= 2, !input.isEmpty {
                 let lowInput = input.lowercased()
-                let namedInInput = candidatePeople.filter { name in
-                    let tokens = name.lowercased().split(separator: " ").map(String.init).filter { $0.count >= 3 && !["dr.", "chief", "commander", "helmsman", "engineer", "captain"].contains($0) }
-                    return tokens.contains { lowInput.contains($0) }
+                func mentionedInInput(_ name: String) -> Bool {
+                    let tokens = name.lowercased().split(separator: " ").map(String.init)
+                        .filter { $0.count >= 3 && !["dr.", "chief", "commander", "helmsman", "engineer", "captain"].contains($0) }
+                    if tokens.contains(where: { lowInput.contains($0) }) { return true }
+                    if let c = a.cast.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), !c.role.isEmpty {
+                        let roleWords = Continuity.roleLabel(c.role).lowercased().split(separator: " ").map(String.init)
+                            .filter { $0.count >= 4 && !["your", "officer", "chief"].contains($0) }
+                        if roleWords.contains(where: { lowInput.contains($0) }) { return true }
+                    }
+                    return false
                 }
-                if !namedInInput.isEmpty {
-                    candidatePeople = namedInInput
+                if candidatePeople.count >= 3 {
+                    let namedInInput = candidatePeople.filter(mentionedInInput)
+                    candidatePeople = !namedInInput.isEmpty ? namedInInput : (partner.isEmpty ? [] : [partner])
                 } else {
-                    candidatePeople = partner.isEmpty ? [] : [partner]
+                    candidatePeople = candidatePeople.filter { name in
+                        let isPartner = !partner.isEmpty && name.caseInsensitiveCompare(partner) == .orderedSame
+                        if isPartner { return true }
+                        let isElsewhere = a.whereabouts.contains { $0.here == false && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                        return !isElsewhere || mentionedInInput(name)
+                    }
                 }
             }
             let people = candidatePeople.isEmpty && !partner.isEmpty ? [partner] : candidatePeople

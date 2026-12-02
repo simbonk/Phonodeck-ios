@@ -712,8 +712,13 @@ enum ReadChecks {
                     check(false, "parseSceneTransition returned nil for parenthetical Sensor Bay response")
                 }
 
-                _ = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
+                // Spoken room arrival before ready (Turn 2) and clue-unlock turns (Turn 4) must NEVER run commit check.
+                check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: 0, input: "I say: \"Yes I do. I will head down to engineering first.\""),
+                      "CaseBoard.shouldCheckCommit must skip pre-ready spoken room arrivals")
+                let unlockedSensor = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
                 check(b.isReadyForFinale, "Discovering 3/4 leads should activate isReadyForFinale")
+                check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: unlockedSensor.count, input: "I say: \"Let's do this\""),
+                      "CaseBoard.shouldCheckCommit must skip turns that just unlocked a new mission lead")
                 let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
                 check(!readyLines.contains("HELPFUL SIGNPOST") && readyLines.contains("READY FOR DECISION / FINALE") && readyLines.contains("PACING:"),
                       "Once ready for finale, briefingLines must drop HELPFUL SIGNPOST and inject anti-loop PACING")
@@ -722,16 +727,52 @@ enum ReadChecks {
                 check(CaseBoard.parseFinaleCommand(#"{"execute":"yes"}"#) && !CaseBoard.parseFinaleCommand(#"{"execute":"no"}"#),
                       "CaseBoard.parseFinaleCommand failed")
                 let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(execLines.contains("EXECUTE THE FINALE NOW") && !execLines.contains("PACING:"),
-                      "Executing finale briefing must instruct complete resolution without asking for another confirmation")
+                check(execLines.contains("EXECUTE THE FINALE NOW") && !execLines.contains("PACING:") && !execLines.contains("FINALE DETAILS:"),
+                      "Executing finale briefing must instruct complete resolution without contradictory pre-decision FINALE DETAILS")
                 b.resolved = true
                 let doneLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
                 check(doneLines.contains("MISSION COMPLETE") && !doneLines.contains("READY FOR DECISION / FINALE"),
                       "Resolved CaseBoard briefing must switch to MISSION COMPLETE epilogue")
+                // 2-person Inquiry leak guard: unreferenced elsewhere Tala must be dropped while talking to Nadia.
+                let twoLeak = Inquiry.assemble(
+                    in: orbit,
+                    partner: "Chief Engineer Nadia Koval",
+                    categories: [.mission, .activity, .relationship],
+                    targets: Inquiry.Targets(people: ["Commander Tala Reyes", "Chief Engineer Nadia Koval"]),
+                    input: "I say: \"Well, before I go to the sensor bay, isn't there some additional scans that you need to give me?\""
+                )
+                check(!twoLeak.askedAboutOthers.contains("Commander Tala Reyes"),
+                      "Inquiry.assemble must drop unreferenced elsewhere person Tala when 2 people returned: \(twoLeak.askedAboutOthers)")
+                // Elsewhere whereabouts in Fovea must use leftAt, never stale player-relative 'beside you'.
+                var staleWhere = orbit
+                staleWhere.location = "Sensor Bay"
+                if let idx = staleWhere.whereabouts.firstIndex(where: { $0.name == "Chief Engineer Nadia Koval" }) {
+                    staleWhere.whereabouts[idx].here = false
+                    staleWhere.whereabouts[idx].at = "beside you"
+                    staleWhere.whereabouts[idx].leftAt = "Engineering Deck"
+                }
+                let foveaItems = Fovea.items(staleWhere, input: "I say: \"Let's go to the sensor bay, Nadia.\"", asking: false)
+                let nadiaItem = foveaItems.first(where: { $0.kind == "other" && $0.text.contains("Nadia") })?.text ?? ""
+                check(nadiaItem.contains("at Engineering Deck") && !nadiaItem.contains("beside you"),
+                      "Fovea.items must use leftAt for elsewhere characters, never 'beside you': \(nadiaItem)")
+            }
+            // Sitting in the captain's command chair while facing Tala must NOT hijack focus to Oren.
+            if var bridgeOrbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                if var br = bridgeOrbit.room, let pi = br.things.firstIndex(where: { $0.kind == .player }) {
+                    br.things[pi].x = 1; br.things[pi].y = 3; br.things[pi].on = nil
+                    bridgeOrbit.room = br
+                }
+                let sitChair = StoryEngine.RoomArrangement(
+                    moves: true, whereText: "on the captain's command chair", posture: .sitting,
+                    companionComes: false, companionPosture: .stays, facing: "Commander Tala Reyes"
+                )
+                let satBridge = StoryEngine.applyRoomArrangement(&bridgeOrbit, sitChair, targetName: "Commander Tala Reyes")
+                check(satBridge.engagedPerson == nil,
+                      "Sitting in captain's chair while facing Commander Tala Reyes must NOT hijack focus to Oren, got: \(String(describing: satBridge.engagedPerson))")
             }
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
-            check(stayPrompt.contains(#"{"move":"stay, in_room, or leave_room"}"#),
-                  "TurnRouter.movePrompt must put 'stay' first to prevent pure-speech in_room bias")
+            check(stayPrompt.contains(#"{"move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor voice typos"),
+                  "TurnRouter.movePrompt must put 'stay' first and cover spoken voice-mode room travel")
             check(TurnRouter.isTrivialStaySpeech(input: "I say: \"Yes\"", parts: (did: "", said: "Yes"))
                   && TurnRouter.isTrivialStaySpeech(input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
                   && !TurnRouter.isTrivialStaySpeech(input: "I head down to engineering.", parts: (did: "I head down to engineering.", said: ""))
@@ -756,6 +797,13 @@ enum ReadChecks {
                   "Open-ended spoken intro must run Did-you-give-your-name check")
             check(StoryEngine.shouldCheckPlayerName(playerName: "", playerSaid: "I say: \"Call me Captain Simon\"", parts: (did: "", said: "Call me Captain Simon"), hasCaseBoard: true, nameless: false, routedExtras: [.name]),
                   "CaseBoard turn flagged with .name extra must run Did-you-give-your-name check")
+            // Explicit post-quote speech-verb tag ("Green light on final," Tala calls out) must beat an LLM slip to Oren.
+            let cast = VoiceCast.build(cast: orbit.cast, facts: orbit.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Helmsman Oren Pike")
+            let bridgeReply = "Helmsman Oren looks up from his console.\n\n\"Green light on final,\" Tala calls out from her position near the helm chair."
+            let segs = cast.segmentAttributed(bridgeReply, quoteSpeakers: ["Helmsman Oren Pike"])
+            let firstDialogue = segs.first(where: \.isDialogue)
+            check(firstDialogue?.speaker?.name == "Commander Tala Reyes",
+                  "VoiceCast.segmentAttributed must honor explicit post-quote tag 'Tala calls out' over LLM guess Oren, got: \(String(describing: firstDialogue?.speaker?.name))")
         }
         do {
             let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""

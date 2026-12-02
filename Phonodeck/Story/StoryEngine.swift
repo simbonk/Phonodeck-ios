@@ -1502,7 +1502,10 @@ final class StoryEngine {
             let facts = Cards.facts(about: p, in: a).count
             let role: String = p.role.isEmpty ? "" : " (\(p.role))"
             let hidden: String = names && !p.known && !p.byPlayer ? " [name not said yet]" : ""
-            let spot: String = w.map { ", " + Continuity.placed($0.at) } ?? ""
+            let spot: String = w.map { ww in
+                if ww.here == false, let la = ww.leftAt, !la.isEmpty { return ", at " + la }
+                return ", " + Continuity.placed(ww.at)
+            } ?? ""
             let filed: String = facts == 0 ? "" : facts == 1 ? " · 1 fact on file" : " · \(facts) facts on file"
             out.append("- \(p.name)\(role)\(hidden): \(state)\(spot)\(filed)")
             if !p.privateLife.isEmpty { out.append("  kept from you until you ask: " + clip(p.privateLife, 160)) }
@@ -1642,7 +1645,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-01-guided-adventures-v3"
+    static let build = "build 2026-12-01-guided-adventures-v4"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2271,8 +2274,8 @@ final class StoryEngine {
         - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES. Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
 
         Also decide:
-        - "with_you": ONLY the people who actually leave \(a.location) WITH the player right now ([] if going alone or staying). When the player says singular "her"/"him", "take her hand", "we", or "let's go" while talking with someone, that means ONLY the person in CURRENTLY TALKING WITH. Someone IN THE BACKGROUND stays behind in \(a.location) UNLESS the player explicitly invites or names them (e.g. "both of you", "all of us", "come along too", or calling them by name/role).
-        - "together": "yes" if the player and companion(s) are moving right beside each other (holding hands, arm-in-arm, walking closely together); otherwise "no".
+        - "with_you": Who leaves \(a.location) WITH the player right now? If the player says "we", "together", "let's go", "come with me", or takes someone's hand while talking with a person in CURRENTLY TALKING WITH, ALWAYS include that person's exact name in "with_you" (and set "together":"yes"). Only return [] if the player goes alone ("I go to...", "I head down...") or stays. Someone IN THE BACKGROUND stays behind in \(a.location) UNLESS the player explicitly invites or names them (e.g. "both of you", "all of us", "come along too", or calling them by name/role).
+        - "together": "yes" if the player and companion(s) are leaving together ("we", "together", holding hands, walking together); otherwise "no".
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -2430,6 +2433,10 @@ final class StoryEngine {
                     a.whereabouts[i].here = true; a.whereabouts[i].engaged = true; a.whereabouts[i].leftAt = nil
                 } else if a.whereabouts[i].here != false {
                     a.whereabouts[i].here = false; a.whereabouts[i].engaged = false; a.whereabouts[i].leftAt = from
+                    let lowAt = a.whereabouts[i].at.lowercased()
+                    if lowAt.contains("you") || lowAt.isEmpty {
+                        a.whereabouts[i].at = from.isEmpty ? "elsewhere" : "in " + from
+                    }
                 } else if !isNewPlace, let at = a.whereabouts[i].leftAt, !at.isEmpty, at.caseInsensitiveCompare(targetPlace) == .orderedSame {
                     a.whereabouts[i].here = true; a.whereabouts[i].leftAt = nil
                 }
@@ -3351,7 +3358,7 @@ final class StoryEngine {
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, input: input) {
+                if CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: newlyUnlocked.count, input: input) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -5480,8 +5487,13 @@ final class StoryEngine {
         let afterMeCheck = r.player
         let relocated = afterMeCheck.map { Cell(x: $0.x, y: $0.y) != beforeCell } ?? false
 
-        // If you moved alone up to a booth/bar/spot right beside another NPC, engage them automatically.
-        if engagedPerson == nil, !arr.companionComes, relocated, let meNow = afterMeCheck {
+        // If you moved alone up to a booth/bar/spot right beside another NPC, engage them automatically—
+        // EXCEPT when you explicitly turned to face your current partner (e.g. sitting in the captain's chair facing Tala).
+        let keepsTargetFacing: Bool = !targetName.isEmpty && !arr.facing.isEmpty && (
+            arr.facing.caseInsensitiveCompare(targetName) == .orderedSame
+            || Cards.first(arr.facing).caseInsensitiveCompare(Cards.first(targetName)) == .orderedSame
+        )
+        if engagedPerson == nil, !keepsTargetFacing, !arr.companionComes, relocated, let meNow = afterMeCheck {
             let approached = r.people
                 .filter { $0.kind == .person }
                 .filter { p in
@@ -6997,7 +7009,7 @@ final class StoryEngine {
         QUOTES:
         \(quoteLines)
 
-        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues (especially pronoun switches like "She turns..." vs "Oren calls out") and match he/she/they pronouns to PEOPLE. Pick ONLY exact names from PEOPLE.
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick ONLY exact names from PEOPLE.
         Output ONLY one JSON object, one name per number:
         \(exampleObj)
         The form:

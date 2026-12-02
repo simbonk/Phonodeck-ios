@@ -426,7 +426,18 @@ struct VoiceCast {
             } else {
                 let llmName = qIdx < quoteSpeakers.count ? quoteSpeakers[qIdx] : ""
                 qIdx += 1
-                var resolved = character(matching: llmName)
+                var resolved: CharacterVoice? = nil
+                // Hard textual invariant: an explicit post-quote speech-verb tag immediately after
+                // the closing quote (`"Green light on final," Tala calls out`) beats an LLM slip.
+                if idx + 1 < spans.count, !spans[idx + 1].isDialogue,
+                   looksLikeDialogueTag(quote: span.text, after: spans[idx + 1].text) {
+                    let firstSent = spans[idx + 1].text.lowercased()
+                        .components(separatedBy: CharacterSet(charactersIn: ".!?\n")).first ?? ""
+                    resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true)
+                }
+                if resolved == nil {
+                    resolved = character(matching: llmName)
+                }
                 if resolved == nil, idx + 1 < spans.count, !spans[idx + 1].isDialogue,
                    looksLikeDialogueTag(quote: span.text, after: spans[idx + 1].text) {
                     resolved = matchSpeaker(in: spans[idx + 1].text, isPostQuoteTag: true)

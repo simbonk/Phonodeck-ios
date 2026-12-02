@@ -308,8 +308,8 @@ enum TurnRouter {
 
         Pick ONE value for "move":
         - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console", "I take the lead on the maneuver"). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, ALWAYS answer "stay".
-        - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar INSIDE \(place) without leaving \(place).
-        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), heading/going to see ANY person in ELSEWHERE (e.g. "head over to see Sato", "go find Maren"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
+        - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if the player is heading/going to another room or exit (that is ALWAYS "leave_room").
+        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), heading/going to see ANY person in ELSEWHERE (e.g. "head over to see Sato", "go find Maren"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building. This INCLUDES spoken plans/agreements in SAID to go there right now ("Let's go to the bridge", "We can go to the bridge", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed").
 
         Output ONLY one JSON object:
         {"move":"stay, in_room, or leave_room"}

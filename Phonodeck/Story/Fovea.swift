@@ -282,7 +282,8 @@ enum Fovea {
             let theirs: [String] = c.map { Array(Cards.facts(about: $0, in: a).suffix(2)) } ?? []
             if w.here == false {
                 guard c.map({ Cards.mentions($0, in: input) }) ?? input.lowercased().contains(f) else { continue }
-                add("other", name + role + " is " + Continuity.placed(w.at) + ", not here: they can be talked about, not seen or heard.")
+                let awayAt = (w.leftAt.flatMap { $0.isEmpty ? nil : "at " + $0 }) ?? Continuity.placed(w.at)
+                add("other", name + role + " is " + awayAt + ", not here: they can be talked about, not seen or heard.")
             } else if let r = a.room, let you = r.player, let t = r.named(name) {
                 // The grid decides what the player can perceive.
                 switch RoomGrid.seen(r, from: you, to: t) {

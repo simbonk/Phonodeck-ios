@@ -298,14 +298,11 @@ struct CaseBoard: Codable, Hashable {
                 let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 180))" }.joined(separator: " ")
                 out.append("REPORTS / TOOLS ACTUALLY GATHERED: \(known)")
             }
-            var exec = "EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT restart any countdown, do NOT stop halfway through the maneuver, and do NOT end with a suspense question. Show the characters executing the player's plan, the mission succeeding, and the warm relief afterward!"
+            var exec = "EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT restart any countdown, do NOT stop halfway through the maneuver, and do NOT end with a suspense question. Remember: 'you' ARE the protagonist/leader—never invent another captain or ask for another green light. Show the characters executing the player's plan, the mission succeeding, and the warm relief afterward!"
             if discoveredCount < clues.count {
                 exec += " Note: some reports were never checked before the player gave the order—reflect only what was actually discovered (never invent secret clues they skipped)."
             }
             out.append(exec)
-            if !finalePrompt.isEmpty {
-                out.append("FINALE DETAILS: \(finalePrompt)")
-            }
             return out
         }
 
@@ -383,11 +380,14 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Deterministic gate for running the ~0.6s commit/finale check:
-    /// - 0 ms overhead on Turn 1, pure room arrivals without speech, resolved missions, and pure questions.
+    /// - 0 ms overhead on Turn 1, turns that just unlocked a brand-new report/clue, pre-ready room
+    ///   arrivals, silent arrivals, resolved missions, and pure questions.
     /// - Runs whenever `isReadyForFinale`, OR after `warnedEarlyAction`, OR once at least 2 leads are
     ///   in and the player gives a non-question statement/action/order.
-    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, input: String) -> Bool {
+    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, input: String) -> Bool {
         guard !board.resolved else { return false }
+        guard newlyUnlockedCount == 0 else { return false }
+        if arrivedNow && !board.isReadyForFinale { return false }
         if arrivedNow && !spokeOnArrival { return false }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -434,8 +434,8 @@ struct CaseBoard: Codable, Hashable {
         MISSION: \(Fovea.clip(objective, 200))\(tail)
         PLAYER NOW: \(Fovea.clip(input, 240))
 
-        \(status) Decide ONLY whether the player is now giving the go-ahead, confirming an offered launch/action, ordering, or directly executing the final action to finish the mission (e.g. "engage", "green light", "masked pull green light", "do it", "go in blind", "take the lead on the maneuver", "yes" right after being asked to initiate/commit, or administering the cure).
-        ALWAYS answer "no" if the player is asking a question ("what options are there?", "can we get closer?", "what do we do next?"), chatting, or only walking somewhere without giving the order.
+        \(status) Decide ONLY whether the player is now ordering or directly executing the FINAL mission action itself to finish the mission (e.g. "engage", "green light", "masked pull green light", "go in blind", "give her the signal", "take the lead on the maneuver", "yes" right after being asked to initiate the rescue/maneuver, or administering the cure).
+        ALWAYS answer "no" if the player is agreeing to walk/go to another room or check with another person (e.g. "yes, I'll head down to engineering first", "let's head to the sensor bay together, let's do this", "we can go to the bridge", "let's go see Emil"), asking a question ("what options are there?", "can we get closer?"), or just chatting.
 
         Output ONLY one JSON object:
         {"execute":"yes or no"}
