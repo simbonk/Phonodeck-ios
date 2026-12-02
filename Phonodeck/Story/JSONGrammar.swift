@@ -932,6 +932,13 @@ enum JSONGrammar {
         choice("yn", ["yes", "no"]),
         common,
     ].joined(separator: "\n")
+
+    /// Tiny yes/no grammar for post-reply verification that the mission actually resolved in the story text.
+    static let resolutionCheck: String = [
+        "root ::= \"{\" ws " + key("resolved") + " yn ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        common,
+    ].joined(separator: "\n")
 }
 
 

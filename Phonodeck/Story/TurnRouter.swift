@@ -10,26 +10,26 @@ import Foundation
 ///
 /// Specialists (`planRoomArrangement`, `decideSceneTransition`, `Inquiry`, `ItemAction`,
 /// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when requested (0 ms otherwise).
-/// How Phonodeck asks its pre-reply turn routing questions.
-/// - `individual` (Recommended): 3 crisp single-purpose questions (`Did you move?`, `Who are you talking to?`,
-///   `Anything special in this turn?`). Most accurate on MLX and custom/fine-tuned models.
-/// - `auto`: Uses `combined` on GGUF models (which enforce strict JSON grammars via llama.cpp) and
-///   `individual` on MLX models (which ignore grammars).
-/// - `combined`: One compact 5-field call (~1–2s faster on strong official models like Qwen3.5 4B MLX or GGUF).
+/// How Phonodeck routes each player turn before writing the reply.
+/// - `combined` (Recommended): One unified context-aware Director call seeing the NPC's last lines,
+///   room exits, and elsewhere cast — faster and eliminates cascading multi-classifier misfires.
+/// - `auto`: Uses `combined` on GGUF models (grammar-enforced) and `individual` on MLX models.
+/// - `individual`: 3 isolated single-purpose calls (`Did you move?`, `Who are you talking to?`,
+///   `Anything special in this turn?`) as a fallback for smaller custom/fine-tuned models.
 enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
+    case combined = "combined"
     case individual = "individual"
     case auto = "auto"
-    case combined = "combined"
 
-    static let storageKey = "turnRoutingMode"
+    static let storageKey = "turnRoutingModeV2"
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .individual: "Individual questions (Recommended)"
-        case .auto: "Automatic (MLX individual / GGUF fast)"
-        case .combined: "Combined (Faster)"
+        case .combined: "Unified Director (Recommended)"
+        case .individual: "Individual questions (Fallback)"
+        case .auto: "Automatic (GGUF unified / MLX individual)"
         }
     }
 }
@@ -40,8 +40,8 @@ enum TurnRouter {
     nonisolated static let routingModeKey = TurnRoutingMode.storageKey
 
     static var routingMode: TurnRoutingMode {
-        let raw = UserDefaults.standard.string(forKey: routingModeKey) ?? TurnRoutingMode.individual.rawValue
-        return TurnRoutingMode(rawValue: raw) ?? .individual
+        let raw = UserDefaults.standard.string(forKey: routingModeKey) ?? TurnRoutingMode.combined.rawValue
+        return TurnRoutingMode(rawValue: raw) ?? .combined
     }
 
     static func usesCombined(mode: TurnRoutingMode? = nil, isGGUF: Bool) -> Bool {
@@ -479,7 +479,7 @@ enum TurnRouter {
         return (inquiry, extras)
     }
 
-    // MARK: - Combined 5-Field Router (for GGUF grammar-enforced / faster mode)
+    // MARK: - Unified Context-Aware Director (1 coherent 5-field call per turn)
 
     static func routePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String) -> String {
         let place = a.location.isEmpty ? "(unnamed place)" : a.location
@@ -493,14 +493,16 @@ enum TurnRouter {
             let spot = Fovea.gridSpot(a, w.name) ?? w.at
             return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
         }
-        let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
+        let elsewhere = elsewhereLine(in: a)
         let exits = exitsLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(220)), 220)
 
         var prompt = """
-        Route this player turn into 5 compact JSON fields.
+        You are the turn director for an interactive voice story. Route this turn into 5 compact JSON fields.
 
         PLACE: \(place)
         YOU NOW: \(youLine)
@@ -509,23 +511,26 @@ enum TurnRouter {
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
         """
         if !exits.isEmpty { prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): " + exits }
-        if !elsewhereNames.isEmpty { prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ") }
+        if !elsewhere.isEmpty { prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): " + elsewhere }
         if !a.carrying.isEmpty { prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ") }
-        if !lastReply.isEmpty { prompt += "\nBEFORE THIS: \(Fovea.clip(lastReply, 140))" }
+        if !recentTail.isEmpty { prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)" }
         prompt += "\nACTION: \(actionLine)\nSAID: \(saidLine)\n\n"
+        let missionHint = a.caseBoard != nil
+            ? ", or asking about mission options/status/reports/what to do next"
+            : ""
         prompt += """
         FIELDS (decide in this exact order):
         1. move:
-           - "leave_room": going to ANY room in EXITS / OTHER ROOMS, stepping through a door/lift, or physically exiting \(place) to go outside or to another building/room.
-           - "in_room": standing up, sitting down, walking/going/crossing/approaching someone or a seat/booth/table/bar/window INSIDE \(place).
-           - "stay": no physical movement or posture change (only talking, looking around, nodding, sipping, biting, or gesturing in place).
-        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both", or "nobody").
+           - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating controls/consoles in front of you. If ACTION is (none) and SAID does not state walking, sitting, standing, or leaving, ALWAYS answer "stay".
+           - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat/table/bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if going to another room or exit (that is ALWAYS "leave_room").
+           - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS, going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building. This INCLUDES spoken plans/agreements in SAID to go there right now ("Let's go to the bridge", "We can go to the bridge", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed").
+        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.
         3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
-        4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you have, or earlier dialogue, OR searching/looking around for clues; "no" for walking, greetings, name exchanges, orders, or ordinary chat.
-        5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"].
+        4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you hold, earlier dialogue\(missionHint), OR inspecting/searching for clues; "no" for walking, greetings, bare orders ("Engage", "Yes"), or ordinary chat.
+        5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"] ("item" ONLY for physically picking up, setting down, or handing over a concrete portable object — NOT verbal commands or consoles).
 
         Output ONLY one JSON object:
-        {"move":"in_room, leave_room, or stay","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
+        {"move":"stay, in_room, or leave_room","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
         The form:
         """
         return prompt
@@ -541,6 +546,10 @@ enum TurnRouter {
         d.to = who.to
         d.alsoTo = who.alsoTo
         d.about = who.about
+        // Hard invariant: moving toward someone stationed in ANOTHER room is always leaving the room.
+        if d.move == .inRoom, elsewherePerson(in: raw, adventure: a) != nil {
+            d.move = .leaveRoom
+        }
         let flags = parseFlags(raw)
         d.inquiry = flags.inquiry
         d.extras = flags.extras

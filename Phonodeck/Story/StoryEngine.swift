@@ -266,6 +266,8 @@ final class StoryEngine {
     private var castActionThisTurn = TurnRouter.CastAction()
     /// Item picked up this turn by the AI item resolver (kept so rebuild knows it wasn't just dropped).
     private var pickedThisTurn = ""
+    /// Set when executingFinale ran on this turn; verified in background rebuild before marking `board.resolved = true`.
+    private var pendingFinaleResolutionThisTurn = false
 
     /// Read replies aloud as they are written.
     var narrate: Bool { didSet { UserDefaults.standard.set(narrate, forKey: "narrate") } }
@@ -1635,17 +1637,17 @@ final class StoryEngine {
 
     /// Kept free in every prompt, because token counts here are estimates.
     static let safetyTokens = 96
-    /// A talk turn's word-for-word history: the last 14 messages (7 full exchanges), up to ~1,600 tokens.
-    /// Older turns with that partner are folded into `Adventure.talkSummary` by the rebuild.
-    static let talkWindow = 14
-    static let talkWindowTokens = 1600
-    /// In-room physical turns still keep up to 10 messages so picking up a glass or shifting seats
-    /// never wipes out the conversation.
-    static let roomWindow = 10
+    /// A talk turn's word-for-word history: the last 8 messages (4 full exchanges), up to ~950 tokens.
+    /// Older turns with that partner are folded into `Adventure.talkSummary` by the rebuild so 4B stays sharp.
+    static let talkWindow = 8
+    static let talkWindowTokens = 950
+    /// In-room physical turns keep up to 6 messages so picking up a glass or shifting seats
+    /// never wipes out the conversation without bloating the 4K context window.
+    static let roomWindow = 6
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-01-guided-adventures-v4"
+    static let build = "build 2026-12-01-director-v5"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2047,14 +2049,22 @@ final class StoryEngine {
         return true
     }
 
-    /// Turn routing: respects `TurnRouter.routingMode` (`individual` default/recommended, `auto`, or `combined`).
-    /// - Individual questions: 3 isolated single-purpose calls (`Did you move?`, `Who are you talking to?`,
-    ///   `Anything special in this turn?`) — most reliable on MLX & custom/fine-tuned models.
-    /// - Combined: 1 compact 5-field `Route turn` call — slightly faster on GGUF (grammar-enforced) or official Qwen3.5 4B.
+    /// Turn routing: Unified Context-Aware Director by default (1 compact 5-field call seeing the
+    /// NPC's last lines, room exits, and elsewhere cast), or Individual fallback when selected.
     private func routeTurn(_ a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String) async -> TurnRouter.Decision? {
         let herePeople = a.whereabouts.filter { $0.here != false }.map(\.name)
         let elsewherePeople = a.whereabouts.filter { $0.here == false }.map(\.name)
         let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
+        let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
+
+        // 0 ms fast-path: bare pure-speech acknowledgements/orders ("Yes", "Engage", "Okay", "Ready")
+        // with no action and a clear single active partner never move, trigger inquiry, or change targets.
+        if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
+            let activeTarget: String? = engaged.count == 1 ? engaged[0] : (herePeople.count == 1 ? herePeople[0] : nil)
+            if let activeTarget {
+                return TurnRouter.Decision(move: .stay, to: activeTarget, alsoTo: "", about: "", inquiry: false, extras: [])
+            }
+        }
 
         if TurnRouter.usesCombined(isGGUF: llm.isGGUF) {
             let prompt = TurnRouter.routePrompt(in: a, input: input, parts: parts, lastReply: lastReply)
@@ -2656,6 +2666,7 @@ final class StoryEngine {
         nameAskThisTurn = .none
         castActionThisTurn = TurnRouter.CastAction()
         pickedThisTurn = ""
+        pendingFinaleResolutionThisTurn = false
         arrivedThisTurn = false
         arrivedTogetherThisTurn = false
         arrivedHintType = nil
@@ -3371,7 +3382,7 @@ final class StoryEngine {
                     if CaseBoard.parseFinaleCommand(fraw) {
                         if board.isReadyForFinale || board.warnedEarlyAction {
                             executingFinaleThisTurn = true
-                            board.resolved = true
+                            pendingFinaleResolutionThisTurn = true
                             maxOut = max(maxOut, 620)
                             step("Mission finale → executing resolution")
                         } else {
@@ -3386,13 +3397,15 @@ final class StoryEngine {
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
+                let missionInInquiry = inquiryResult.sections.contains(where: { $0.hasPrefix("Mission & clues status") })
                 events += board.briefingLines(
                     in: a,
                     partner: partnerNow,
                     room: a.location,
                     newlyUnlocked: newlyUnlocked,
                     executingFinale: executingFinaleThisTurn,
-                    warnEarlyAction: warnEarlyActionThisTurn
+                    warnEarlyAction: warnEarlyActionThisTurn,
+                    missionInInquiry: missionInInquiry
                 )
             }
             // Room background chores: only generate in open-ended Experience Simulator scenes
@@ -3442,7 +3455,8 @@ final class StoryEngine {
                 !(roomAsked && [.whoIsHere, .around].contains(l.look.kind)) && !l.text.isEmpty
             }.map { $0.look.text + ": " + clip($0.text, 260) }
             if !lookedLines.isEmpty { events.append("Recalled / looked up: " + lookedLines.joined(separator: " | ")) }
-            if roomAsked {
+            let inquiryHasRoomDetails = inquiryResult.sections.contains(where: { $0.hasPrefix("Room details") })
+            if roomAsked && !inquiryHasRoomDetails {
                 let view = Fovea.roomView(a).filter { !$0.hasPrefix("THE ROOM:") }
                 if !view.isEmpty { events.append("The player asked about the room. Ground your answer in what is really here: " + view.joined(separator: " ")) }
             }
@@ -3498,8 +3512,8 @@ final class StoryEngine {
         var used = Self.tokens(system) + Self.tokens(lead)
         var kept: [StoryTurn] = []
         let past = hidden ? a.transcript : Array(a.transcript.dropLast())
-        let windowCount = talkThisTurn ? Self.talkWindow : (arrivedNow ? 4 : Self.roomWindow)
-        let windowTokens = talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 700 : 1200)
+        let windowCount = talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow)
+        let windowTokens = talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750)
         var talkUsed = 0
         for t in past.suffix(windowCount).reversed() {
             var t = t
@@ -4061,6 +4075,33 @@ final class StoryEngine {
             }
             Self.updateFrame(&now, asked: asked, notes: notes, steps: stepChanges)
             adventure = now
+        }
+
+        // Post-verified mission resolution (runs ONLY on the 1 turn where executingFinale fired,
+        // in background rebuild with 0 ms player wait): confirms the story actually finished the
+        // objective before locking `board.resolved = true`, so a false positive can never brick a run.
+        if pendingFinaleResolutionThisTurn {
+            pendingFinaleResolutionThisTurn = false
+            if let board = (adventure ?? start).caseBoard, !board.resolved, !reply.isEmpty {
+                let vq = CaseBoard.verifyResolutionPrompt(objective: board.objective, reply: reply)
+                let v0 = Date()
+                rebuildStep = "Did the mission resolve?"
+                let vraw = (try? await llm.complete(
+                    system: nil,
+                    prompt: vq,
+                    options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.resolutionCheck)
+                )) ?? ""
+                noteQ("rebuild", "Did the mission resolve?", vraw, since: v0)
+                guard !Task.isCancelled else { return }
+                let didResolve = CaseBoard.parseResolutionCheck(vraw)
+                asked.append("Did the mission resolve? → " + (didResolve ? "yes" : "no (still active)"))
+                if didResolve {
+                    commit { now in
+                        now.caseBoard?.resolved = true
+                        filed.append("Mission resolved (verified in reply)")
+                    }
+                }
+            }
         }
 
         // AI-driven emotional opening up (0 ms wait: driven by Inquiry's `askedPartnerLife` or

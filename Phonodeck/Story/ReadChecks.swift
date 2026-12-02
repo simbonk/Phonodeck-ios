@@ -804,6 +804,40 @@ enum ReadChecks {
             let firstDialogue = segs.first(where: \.isDialogue)
             check(firstDialogue?.speaker?.name == "Commander Tala Reyes",
                   "VoiceCast.segmentAttributed must honor explicit post-quote tag 'Tala calls out' over LLM guess Oren, got: \(String(describing: firstDialogue?.speaker?.name))")
+
+            // v5 Middle-layer simplification checks:
+            // 1. Unified Context-Aware Director prompt & deterministic elsewhere-person leave_room upgrade.
+            let dirPrompt = TurnRouter.routePrompt(
+                in: orbit,
+                input: "I say: \"We can goto the bridge.\"",
+                parts: (did: "", said: "We can goto the bridge."),
+                lastReply: "Are we clearing the bridge door, or should I wait here?"
+            )
+            check(dirPrompt.contains("JUST SAID BEFORE THIS:") && dirPrompt.contains("clearing the bridge door")
+                  && dirPrompt.contains("Dr. Emil Sato (in Sensor Bay)")
+                  && dirPrompt.contains(#"{"move":"stay, in_room, or leave_room""#)
+                  && dirPrompt.contains("minor voice typos"),
+                  "Unified Director routePrompt must include recent GM context, ELSEWHERE rooms, stay-first schema, and STT travel guidance")
+            let upgraded = TurnRouter.parseDecision(
+                #"{"move":"in_room","to":"Dr. Emil Sato","about":"none","inquiry":"no","extra":[]}"#,
+                in: orbit
+            )
+            check(upgraded?.move == .leaveRoom,
+                  "TurnRouter.parseDecision must deterministically upgrade in_room targeting elsewhere person to .leaveRoom, got: \(String(describing: upgraded))")
+            // 2. Prompt diet: CaseBoard omits duplicate MISSION OBJECTIVE / ALREADY DISCOVERED when Inquiry already emitted them.
+            if let b = orbit.caseBoard {
+                let dedup = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], missionInInquiry: true).joined(separator: "\n")
+                check(!dedup.contains("MISSION OBJECTIVE:") && !dedup.contains("ALREADY DISCOVERED BY THE PLAYER:"),
+                      "CaseBoard.briefingLines(missionInInquiry: true) must omit duplicate mission/discovered blocks: \(dedup)")
+                // 3. Post-verified mission resolution prompt & parser.
+                let vq = CaseBoard.verifyResolutionPrompt(objective: b.objective, reply: "The masked aurora stabilizes the glider and guides it safely to the island clinic.")
+                check(vq.contains("MISSION OBJECTIVE:") && vq.contains("STORY REPLY THAT JUST PLAYED:"),
+                      "CaseBoard.verifyResolutionPrompt must include objective and spoken reply")
+                check(CaseBoard.parseResolutionCheck(#"{"resolved":"yes"}"#) && !CaseBoard.parseResolutionCheck(#"{"resolved":"no"}"#),
+                      "CaseBoard.parseResolutionCheck failed")
+            }
+            check(StoryEngine.talkWindow == 8 && StoryEngine.talkWindowTokens == 950,
+                  "StoryEngine talk window should stay compact (8 msgs / 950 tokens) for 4B prompt clarity")
         }
         do {
             let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""

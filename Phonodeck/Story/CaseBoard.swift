@@ -287,16 +287,19 @@ struct CaseBoard: Codable, Hashable {
         room: String,
         newlyUnlocked: [CaseClue],
         executingFinale: Bool = false,
-        warnEarlyAction: Bool = false
+        warnEarlyAction: Bool = false,
+        missionInInquiry: Bool = false
     ) -> [String] {
         var out: [String] = []
         let who = partner.isEmpty ? "the character" : Cards.first(partner)
 
         if executingFinale {
-            out.append("MISSION OBJECTIVE: \(objective)")
-            if !discoveredClues.isEmpty {
-                let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 180))" }.joined(separator: " ")
-                out.append("REPORTS / TOOLS ACTUALLY GATHERED: \(known)")
+            if !missionInInquiry {
+                out.append("MISSION OBJECTIVE: \(objective)")
+                if !discoveredClues.isEmpty {
+                    let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 140))" }.joined(separator: " ")
+                    out.append("REPORTS / TOOLS ACTUALLY GATHERED: \(known)")
+                }
             }
             var exec = "EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT restart any countdown, do NOT stop halfway through the maneuver, and do NOT end with a suspense question. Remember: 'you' ARE the protagonist/leader—never invent another captain or ask for another green light. Show the characters executing the player's plan, the mission succeeding, and the warm relief afterward!"
             if discoveredCount < clues.count {
@@ -306,7 +309,9 @@ struct CaseBoard: Codable, Hashable {
             return out
         }
 
-        out.append("MISSION OBJECTIVE: \(objective)")
+        if !missionInInquiry {
+            out.append("MISSION OBJECTIVE: \(objective)")
+        }
 
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
@@ -315,8 +320,8 @@ struct CaseBoard: Codable, Hashable {
         }
 
         let already = discoveredClues.filter { d in !newlyUnlocked.contains(where: { $0.id == d.id }) }
-        if !already.isEmpty {
-            let lines = already.map { "• \($0.title): \($0.detail)" }.joined(separator: " ")
+        if !already.isEmpty, !missionInInquiry {
+            let lines = already.map { "• \($0.title): \(Fovea.clip($0.detail, 110))" }.joined(separator: " ")
             out.append("ALREADY DISCOVERED BY THE PLAYER: \(lines)")
         }
 
@@ -450,5 +455,32 @@ struct CaseBoard: Codable, Hashable {
         let m = JSONExtract.plainKeys(obj)
         let v = ((m["execute"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
         return v == "yes" || v == "true" || (m["execute"] as? Bool == true)
+    }
+
+    /// Tiny post-reply verification prompt (~0.6s in background rebuild, 0 ms player wait)
+    /// run ONLY on the single turn where `executingFinale` fired, so a false-positive or stalled
+    /// reply can NEVER permanently lock the mission into `MISSION COMPLETE`.
+    static func verifyResolutionPrompt(objective: String, reply: String) -> String {
+        return """
+        MISSION OBJECTIVE: \(Fovea.clip(objective, 200))
+        STORY REPLY THAT JUST PLAYED:
+        \(Fovea.clip(reply, 900))
+
+        QUESTION: Did the mission objective ACTUALLY succeed or finish in the story reply above (e.g. the glider was safely stabilized/rescued, Otto woke up, the rescue or task actually happened)?
+        ALWAYS answer "no" if the characters are still waiting, still asking for another confirmation/green light, still heading to another room, or haven't carried out the final action yet.
+
+        Output ONLY one JSON object:
+        {"resolved":"yes or no"}
+        The form:
+        """
+    }
+
+    @MainActor
+    static func parseResolutionCheck(_ raw: String) -> Bool {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let v = ((m["resolved"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        return v == "yes" || v == "true" || (m["resolved"] as? Bool == true)
     }
 }
