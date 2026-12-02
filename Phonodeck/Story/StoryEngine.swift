@@ -1650,7 +1650,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-v6"
+    static let build = "build 2026-12-02-think-first-v7"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2076,7 +2076,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: prompt,
                 options: .init(
-                    maxTokens: 70,
+                    maxTokens: 140,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.turnRouter(people: herePeople, allPeople: allPeople)
@@ -2089,7 +2089,7 @@ final class StoryEngine {
 
         var decision = TurnRouter.Decision()
 
-        // Q1: Movement / posture / room-exit check (context-aware via lastReply).
+        // Q1: Movement / posture / room-exit check (think-first + context-aware via lastReply).
         if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
             decision.move = .stay
         } else {
@@ -2099,7 +2099,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: movePrompt,
                 options: .init(
-                    maxTokens: 20,
+                    maxTokens: 85,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.moveCheck
@@ -2115,17 +2115,17 @@ final class StoryEngine {
             return decision
         }
 
-        // Q2: Target / about check (skip in 0 ms when nobody is here or only 1 solo NPC).
+        // Q2: Target / about check (think-first + context-aware; skip in 0 ms when nobody or solo NPC).
         if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
-            let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts)
+            let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts, lastReply: lastReply)
             let w0 = Date()
             let whoRaw = (try? await llm.complete(
                 system: nil,
                 prompt: whoPrompt,
                 options: .init(
-                    maxTokens: 35,
+                    maxTokens: 100,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.whoCheck(people: herePeople, allPeople: allPeople)
@@ -2147,14 +2147,14 @@ final class StoryEngine {
             }
         }
 
-        // Q3: Inquiry & specialist flags check (isolated from movement and targeting).
-        let flagsPrompt = TurnRouter.flagsPrompt(in: a, input: input, parts: parts)
+        // Q3: Inquiry & specialist flags check (think-first + context-aware).
+        let flagsPrompt = TurnRouter.flagsPrompt(in: a, input: input, parts: parts, lastReply: lastReply)
         let f0 = Date()
         let flagsRaw = (try? await llm.complete(
             system: nil,
             prompt: flagsPrompt,
             options: .init(
-                maxTokens: 35,
+                maxTokens: 100,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.flagsCheck
@@ -2295,8 +2295,8 @@ final class StoryEngine {
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
-        Output ONLY one JSON object:
-        {"move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
+        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room and whether anyone in CURRENTLY TALKING WITH comes along, THEN fill in the fields:
+        {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
         The form:
         """
         let q0 = Date()
@@ -2304,8 +2304,8 @@ final class StoryEngine {
             system: nil,
             prompt: prompt,
             options: .init(
-                maxTokens: 120,
-                temperature: 0.1,
+                maxTokens: 190,
+                temperature: 0.08,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.sceneTransition(types: RoomBuilder.types, people: presentNames)
             )
@@ -2326,7 +2326,7 @@ final class StoryEngine {
         let raw1 = (try? await llm.complete(
             system: nil,
             prompt: p1,
-            options: .init(maxTokens: 48, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.inquiryCategories)
+            options: .init(maxTokens: 110, temperature: 0.08, repetitionPenalty: 1.0, grammar: JSONGrammar.inquiryCategories)
         )) ?? ""
         noteQ("inquiry", "What is the player inquiring about?", raw1, since: q0)
         guard !Task.isCancelled else { return Inquiry.Result() }
@@ -2348,8 +2348,8 @@ final class StoryEngine {
                     system: nil,
                     prompt: p2,
                     options: .init(
-                        maxTokens: 70,
-                        temperature: 0.1,
+                        maxTokens: 135,
+                        temperature: 0.08,
                         repetitionPenalty: 1.0,
                         grammar: JSONGrammar.inquiryTargets(people: roster.map(\.name), objects: objects)
                     )
@@ -3358,7 +3358,7 @@ final class StoryEngine {
                     let raw = (try? await llm.complete(
                         system: nil,
                         prompt: q,
-                        options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
+                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
                     )) ?? ""
                     noteQ("turn", "Did you ask about \(candidate.title)?", raw, since: q0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3381,7 +3381,7 @@ final class StoryEngine {
                     let fraw = (try? await llm.complete(
                         system: nil,
                         prompt: fq,
-                        options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
+                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
                     )) ?? ""
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
@@ -4102,7 +4102,7 @@ final class StoryEngine {
                 let vraw = (try? await llm.complete(
                     system: nil,
                     prompt: vq,
-                    options: .init(maxTokens: 16, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.resolutionCheck)
+                    options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.resolutionCheck)
                 )) ?? ""
                 noteQ("rebuild", "Did the mission resolve?", vraw, since: v0)
                 guard !Task.isCancelled else { return }
@@ -5394,12 +5394,12 @@ final class StoryEngine {
         prompt += "- companion_comes: \"yes\" if the player says \"we\", \"us\", \"let's\", or takes their companion in WITH YOU RIGHT NOW along to sit or walk together; otherwise \"no\" (e.g. walking alone over to someone else).\n"
         prompt += "- companion_posture: \"sitting\", \"standing\", or \"stays\" for the companion if companion_comes is \"yes\" (usually matches posture).\n"
         prompt += "- If the player is only talking, gesturing, eating in place, leaning back, or asking a question without relocating or changing posture, set moves=\"no\", where=\"stays put\", posture=\"stays\", companion_comes=\"no\", companion_posture=\"stays\".\n"
-        prompt += "Output ONLY one JSON object:\n{\"moves\":\"yes or no\",\"where\":\"exact string from PLACES\",\"posture\":\"sitting, standing, or stays\",\"companion_comes\":\"yes or no\",\"companion_posture\":\"sitting, standing, or stays\",\"facing\":\"exact string from FACES\"}\nThe form:"
+        prompt += "Output ONLY one JSON object — first write 1 short sentence in \"why\" explaining where the player moves/sits and who they face, THEN fill in the fields:\n{\"why\":\"one short sentence\",\"moves\":\"yes or no\",\"where\":\"exact string from PLACES\",\"posture\":\"sitting, standing, or stays\",\"companion_comes\":\"yes or no\",\"companion_posture\":\"sitting, standing, or stays\",\"facing\":\"exact string from FACES\"}\nThe form:"
         let q0 = Date()
         let raw = (try? await llm.complete(
             system: nil,
             prompt: prompt,
-            options: .init(maxTokens: 110, temperature: 0.15, repetitionPenalty: 1.05,
+            options: .init(maxTokens: 175, temperature: 0.1, repetitionPenalty: 1.05,
                            grammar: JSONGrammar.roomArrangement(zones: Array(places.dropFirst()), faces: Array(faces.dropFirst())))
         )) ?? ""
         noteQ("plan", "Where do you move or sit?", raw, since: q0)
@@ -7053,7 +7053,7 @@ final class StoryEngine {
             let post = item.after.isEmpty ? "" : " [after: \"\(clip(item.after, 60))\"]"
             return "\(idx + 1)\(pre): \"\(clip(item.quote, 120))\"\(post)"
         }.joined(separator: "\n")
-        let exampleObj = "{" + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
+        let exampleObj = "{\"why\":\"one short sentence\"," + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
         let q = """
         STORY MOMENT:
         \(reply)
@@ -7064,7 +7064,7 @@ final class StoryEngine {
         \(quoteLines)
 
         QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick ONLY exact names from PEOPLE.
-        Output ONLY one JSON object, one name per number:
+        Output ONLY one JSON object — first write 1 short sentence in "why" noting the speaker cues, THEN assign one exact name per number:
         \(exampleObj)
         The form:
         """
@@ -7073,10 +7073,10 @@ final class StoryEngine {
             system: nil,
             prompt: q,
             options: .init(
-                maxTokens: 20 + 18 * capped.count,
+                maxTokens: 75 + 22 * capped.count,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
-                grammar: JSONGrammar.roomRetry(allowed: Array(repeating: choiceNames, count: capped.count))
+                grammar: JSONGrammar.quoteSpeakers(names: choiceNames, count: capped.count)
             )
         )) ?? ""
         noteQ("voice", "Who says each quote?", raw, since: q0)

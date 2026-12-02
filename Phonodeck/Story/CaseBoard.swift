@@ -404,7 +404,7 @@ struct CaseBoard: Codable, Hashable {
         return true
     }
 
-    /// Tiny single-question AI prompt (~0.8s) run ONLY when talking to an NPC who has an eligible locked clue.
+    /// Think-first AI prompt run ONLY when talking to an NPC who has an eligible locked clue.
     static func confrontationPrompt(clue: CaseClue, partner: String, input: String) -> String {
         let topic = clue.trigger.isEmpty ? clue.title : "\(clue.title) (\(clue.trigger))"
         return """
@@ -412,8 +412,8 @@ struct CaseBoard: Codable, Hashable {
 
         PLAYER: \(Fovea.clip(input, 260))
 
-        Output ONLY one JSON object:
-        {"asked":"yes or no"}
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "asked":
+        {"why":"one short sentence","asked":"yes or no"}
         The form:
         """
     }
@@ -427,7 +427,7 @@ struct CaseBoard: Codable, Hashable {
         return v == "yes" || v == "true" || (m["asked"] as? Bool == true)
     }
 
-    /// Tiny single-question AI prompt (~0.6s) to detect when the player gives the final go-ahead/order
+    /// Think-first AI prompt to detect when the player gives the final go-ahead/order
     /// or takes direct execution action to carry out and finish the mission.
     static func finaleCommandPrompt(objective: String, input: String, lastReply: String, ready: Bool = true) -> String {
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -442,8 +442,8 @@ struct CaseBoard: Codable, Hashable {
         \(status) Decide ONLY whether the player is now ordering or directly executing the FINAL mission action itself to finish the mission (e.g. "engage", "green light", "masked pull green light", "go in blind", "give her the signal", "take the lead on the maneuver", "yes" right after being asked to initiate the rescue/maneuver, or administering the cure).
         ALWAYS answer "no" if the player is agreeing to walk/go to another room or check with another person (e.g. "yes, I'll head down to engineering first", "let's head to the sensor bay together, let's do this", "we can go to the bridge", "let's go see Emil"), asking a question ("what options are there?", "can we get closer?"), or just chatting.
 
-        Output ONLY one JSON object:
-        {"execute":"yes or no"}
+        Output ONLY one JSON object — first write 1 short sentence in "why" distinguishing moving/chatting from executing the final mission action, THEN set "execute":
+        {"why":"one short sentence","execute":"yes or no"}
         The form:
         """
     }
@@ -457,7 +457,7 @@ struct CaseBoard: Codable, Hashable {
         return v == "yes" || v == "true" || (m["execute"] as? Bool == true)
     }
 
-    /// Tiny post-reply verification prompt (~0.6s in background rebuild, 0 ms player wait)
+    /// Think-first post-reply verification prompt (in background rebuild, 0 ms player wait)
     /// run ONLY on the single turn where `executingFinale` fired, so a false-positive or stalled
     /// reply can NEVER permanently lock the mission into `MISSION COMPLETE`.
     static func verifyResolutionPrompt(objective: String, reply: String) -> String {
@@ -469,8 +469,8 @@ struct CaseBoard: Codable, Hashable {
         QUESTION: Did the mission objective ACTUALLY succeed or finish in the story reply above (e.g. the glider was safely stabilized/rescued, Otto woke up, the rescue or task actually happened)?
         ALWAYS answer "no" if the characters are still waiting, still asking for another confirmation/green light, still heading to another room, or haven't carried out the final action yet.
 
-        Output ONLY one JSON object:
-        {"resolved":"yes or no"}
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "resolved":
+        {"why":"one short sentence","resolved":"yes or no"}
         The form:
         """
     }

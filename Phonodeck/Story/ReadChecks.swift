@@ -771,8 +771,8 @@ enum ReadChecks {
                       "Sitting in captain's chair while facing Commander Tala Reyes must NOT hijack focus to Oren, got: \(String(describing: satBridge.engagedPerson))")
             }
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
-            check(stayPrompt.contains(#"{"move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor voice typos"),
-                  "TurnRouter.movePrompt must put 'stay' first and cover spoken voice-mode room travel")
+            check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor voice typos"),
+                  "TurnRouter.movePrompt must use think-first why + stay-first schema and cover spoken voice-mode room travel")
             check(TurnRouter.isTrivialStaySpeech(input: "I say: \"Yes\"", parts: (did: "", said: "Yes"))
                   && TurnRouter.isTrivialStaySpeech(input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
                   && !TurnRouter.isTrivialStaySpeech(input: "I head down to engineering.", parts: (did: "I head down to engineering.", said: ""))
@@ -805,8 +805,7 @@ enum ReadChecks {
             check(firstDialogue?.speaker?.name == "Commander Tala Reyes",
                   "VoiceCast.segmentAttributed must honor explicit post-quote tag 'Tala calls out' over LLM guess Oren, got: \(String(describing: firstDialogue?.speaker?.name))")
 
-            // v5 Middle-layer simplification checks:
-            // 1. Unified Context-Aware Director prompt & deterministic elsewhere-person leave_room upgrade.
+            // v5–v7 checks: think-first 'why' scratchpad across individual & combined prompts + parsers.
             let dirPrompt = TurnRouter.routePrompt(
                 in: orbit,
                 input: "I say: \"We can goto the bridge.\"",
@@ -815,11 +814,11 @@ enum ReadChecks {
             )
             check(dirPrompt.contains("JUST SAID BEFORE THIS:") && dirPrompt.contains("clearing the bridge door")
                   && dirPrompt.contains("Dr. Emil Sato (in Sensor Bay)")
-                  && dirPrompt.contains(#"{"move":"stay, in_room, or leave_room""#)
+                  && dirPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room""#)
                   && dirPrompt.contains("minor voice typos"),
-                  "Unified Director routePrompt must include recent GM context, ELSEWHERE rooms, stay-first schema, and STT travel guidance")
+                  "Unified Director routePrompt must include recent GM context, ELSEWHERE rooms, think-first why + stay-first schema, and STT travel guidance")
             let upgraded = TurnRouter.parseDecision(
-                #"{"move":"in_room","to":"Dr. Emil Sato","about":"none","inquiry":"no","extra":[]}"#,
+                #"{"why":"Sato is in Sensor Bay.","move":"in_room","to":"Dr. Emil Sato","about":"none","inquiry":"no","extra":[]}"#,
                 in: orbit
             )
             check(upgraded?.move == .leaveRoom,
@@ -829,12 +828,16 @@ enum ReadChecks {
                 let dedup = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], missionInInquiry: true).joined(separator: "\n")
                 check(!dedup.contains("MISSION OBJECTIVE:") && !dedup.contains("ALREADY DISCOVERED BY THE PLAYER:"),
                       "CaseBoard.briefingLines(missionInInquiry: true) must omit duplicate mission/discovered blocks: \(dedup)")
-                // 3. Post-verified mission resolution prompt & parser.
+                // 3. Post-verified mission resolution prompt & parser (with think-first 'why').
                 let vq = CaseBoard.verifyResolutionPrompt(objective: b.objective, reply: "The masked aurora stabilizes the glider and guides it safely to the island clinic.")
-                check(vq.contains("MISSION OBJECTIVE:") && vq.contains("STORY REPLY THAT JUST PLAYED:"),
-                      "CaseBoard.verifyResolutionPrompt must include objective and spoken reply")
-                check(CaseBoard.parseResolutionCheck(#"{"resolved":"yes"}"#) && !CaseBoard.parseResolutionCheck(#"{"resolved":"no"}"#),
-                      "CaseBoard.parseResolutionCheck failed")
+                check(vq.contains("MISSION OBJECTIVE:") && vq.contains("STORY REPLY THAT JUST PLAYED:") && vq.contains(#""why":"#),
+                      "CaseBoard.verifyResolutionPrompt must include objective, spoken reply, and think-first why")
+                check(CaseBoard.parseResolutionCheck(#"{"why":"The rescue succeeded.","resolved":"yes"}"#)
+                      && !CaseBoard.parseResolutionCheck(#"{"why":"Still waiting on Bridge.","resolved":"no"}"#),
+                      "CaseBoard.parseResolutionCheck must parse why-prefixed JSON")
+                check(CaseBoard.parseFinaleCommand(#"{"why":"Player gave the final green light.","execute":"yes"}"#)
+                      && !CaseBoard.parseFinaleCommand(#"{"why":"Player only agreed to walk to Sensor Bay.","execute":"no"}"#),
+                      "CaseBoard.parseFinaleCommand must parse why-prefixed JSON")
             }
             check(StoryEngine.talkWindow == 8 && StoryEngine.talkWindowTokens == 950,
                   "StoryEngine talk window should stay compact (8 msgs / 950 tokens) for 4B prompt clarity")
@@ -850,11 +853,22 @@ enum ReadChecks {
             check(arrivalLead.contains("Leaving The Bridge") && arrivalLead.contains("arrive at Engineering Deck") && !arrivalLead.hasPrefix("I say to Chief Engineer Nadia Koval"),
                   "Fovea.playerTurn on arrival must attribute departure speech to leaving previous room, got: \(arrivalLead)")
             let moveCtx = TurnRouter.movePrompt(in: orbit, input: "I say: \"We can goto the bridge.\"", parts: (did: "", said: "We can goto the bridge."), lastReply: "Are we clearing the bridge door?")
-            check(moveCtx.contains("JUST SAID BEFORE THIS:") && moveCtx.contains("clearing the bridge door"),
-                  "TurnRouter.movePrompt must include recent GM context so MLX Q1 understands replies to travel questions")
+            check(moveCtx.contains("JUST SAID BEFORE THIS:") && moveCtx.contains("clearing the bridge door") && moveCtx.contains(#""why":"#),
+                  "TurnRouter.movePrompt must include recent GM context and think-first why")
             let hailCat = Inquiry.categoryPrompt(in: orbit, input: "I say: \"Can we hail them?\"", partner: "Commander Tala Reyes")
-            check(hailCat.contains(#"return ONLY ["mission"]"#),
-                  "Inquiry.categoryPrompt must instruct returning ONLY [\"mission\"] for mission strategy questions")
+            check(hailCat.contains(#"return ONLY ["mission"]"#) && hailCat.contains(#""why":"#),
+                  "Inquiry.categoryPrompt must instruct returning ONLY [\"mission\"] with think-first why")
+            // v7 think-first parser checks across routing + inquiry.
+            check(TurnRouter.parseMove(#"{"why":"Player agrees to head to The Bridge.","move":"leave_room"}"#) == .leaveRoom,
+                  "TurnRouter.parseMove must parse why-prefixed JSON")
+            let whoParsed = TurnRouter.parseWho(#"{"why":"Player replies to Nadia.","to":"Chief Engineer Nadia Koval","about":"none"}"#, in: orbit)
+            check(whoParsed.to == "Chief Engineer Nadia Koval" && whoParsed.about.isEmpty,
+                  "TurnRouter.parseWho must parse why-prefixed JSON: \(whoParsed)")
+            let flagsParsed = TurnRouter.parseFlags(#"{"why":"Mission question, no item change.","inquiry":"yes","extra":[]}"#)
+            check(flagsParsed.inquiry && flagsParsed.extras.isEmpty,
+                  "TurnRouter.parseFlags must parse why-prefixed JSON: \(flagsParsed)")
+            check(Inquiry.parseCategories(#"{"why":"Asking whether we can hail the glider.","needs":["mission"]}"#) == [.mission],
+                  "Inquiry.parseCategories must parse why-prefixed JSON")
         }
         do {
             let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""

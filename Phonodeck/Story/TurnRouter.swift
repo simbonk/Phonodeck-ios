@@ -315,8 +315,8 @@ enum TurnRouter {
         - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if the player is heading/going to another room or exit (that is ALWAYS "leave_room").
         - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), heading/going to see ANY person in ELSEWHERE (e.g. "head over to see Sato", "go find Maren"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building. This INCLUDES spoken plans/agreements in SAID to go there right now ("Let's go to the bridge", "We can go to the bridge", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed").
 
-        Output ONLY one JSON object:
-        {"move":"stay, in_room, or leave_room"}
+        Output ONLY one JSON object — first write 1 short sentence in "why" checking whether the player is heading to another room/exit/elsewhere person, moving inside this room, or staying put, THEN set "move":
+        {"why":"one short sentence","move":"stay, in_room, or leave_room"}
         The form:
         """
         return prompt
@@ -340,9 +340,9 @@ enum TurnRouter {
         return .stay
     }
 
-    // MARK: - Individual Question 2: Dedicated Target & About Check (~15 output tokens)
+    // MARK: - Individual Question 2: Dedicated Target & About Check (think-first)
 
-    static func whoPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
+    static func whoPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String = "") -> String {
         let engagedNames = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
         let talkingWith = engagedNames.isEmpty ? "nobody" : engagedNames.map { labelFor($0, in: a) }.joined(separator: "; ")
         let inRoomLines: [String] = a.whereabouts.filter { $0.here != false }.map { w in
@@ -353,6 +353,8 @@ enum TurnRouter {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(180)), 180)
 
         var prompt = """
         Decide ONLY who the player is approaching or talking to right now, and whether they ask ABOUT a different third person.
@@ -364,17 +366,20 @@ enum TurnRouter {
         if !elsewhereNames.isEmpty {
             prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ")
         }
+        if !recentTail.isEmpty {
+            prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
+        }
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         RULES:
-        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".
         - "about": exact name ONLY if the player stays talking to "to" and asks them ABOUT a different third person (e.g. "what is that lady over there wearing?"); otherwise "none".
 
-        Output ONLY one JSON object:
-        {"to":"exact name, both, or nobody","about":"exact name or none"}
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":
+        {"why":"one short sentence","to":"exact name, both, or nobody","about":"exact name or none"}
         The form:
         """
         return prompt
@@ -423,17 +428,22 @@ enum TurnRouter {
         return (to, alsoTo, about)
     }
 
-    // MARK: - Individual Question 3: Dedicated Inquiry & Specialist Flags (~16 output tokens)
+    // MARK: - Individual Question 3: Dedicated Inquiry & Specialist Flags (think-first)
 
-    static func flagsPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
+    static func flagsPrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String = "") -> String {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
         let missionInq = a.caseBoard != nil ? ", mission options/clues/what to do next" : ""
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(180)), 180)
 
         var prompt = "Tag ONLY whether this turn needs a fact lookup (\"inquiry\") or a special handler (\"extra\").\n\n"
         if !a.carrying.isEmpty {
             prompt += "HOLDING: " + a.carrying.prefix(5).joined(separator: ", ") + "\n"
+        }
+        if !recentTail.isEmpty {
+            prompt += "JUST SAID BEFORE THIS: …\(recentTail)\n"
         }
         prompt += """
         ACTION: \(actionLine)
@@ -446,8 +456,8 @@ enum TurnRouter {
            - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
            - "time_weather": player explicitly skips hours/days or changes the weather.
 
-        Output ONLY one JSON object:
-        {"inquiry":"yes or no","extra":[]}
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "inquiry" and "extra":
+        {"why":"one short sentence","inquiry":"yes or no","extra":[]}
         The form:
         """
         return prompt
@@ -483,7 +493,7 @@ enum TurnRouter {
         return (inquiry, extras)
     }
 
-    // MARK: - Unified Context-Aware Director (1 coherent 5-field call per turn)
+    // MARK: - Unified Context-Aware Director (1 coherent call per turn, default on GGUF)
 
     static func routePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String) -> String {
         let place = a.location.isEmpty ? "(unnamed place)" : a.location
@@ -506,7 +516,7 @@ enum TurnRouter {
         let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(220)), 220)
 
         var prompt = """
-        You are the turn director for an interactive voice story. Route this turn into 5 compact JSON fields.
+        You are the turn director for an interactive voice story. Route this turn into compact JSON.
 
         PLACE: \(place)
         YOU NOW: \(youLine)
@@ -523,7 +533,7 @@ enum TurnRouter {
             ? ", or asking about mission options/status/reports/what to do next"
             : ""
         prompt += """
-        FIELDS (decide in this exact order):
+        FIELDS (think briefly in "why" first, then decide in this exact order):
         1. move:
            - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating controls/consoles in front of you. If ACTION is (none) and SAID does not state walking, sitting, standing, or leaving, ALWAYS answer "stay".
            - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat/table/bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if going to another room or exit (that is ALWAYS "leave_room").
@@ -534,7 +544,7 @@ enum TurnRouter {
         5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"] ("item" ONLY for physically picking up, setting down, or handing over a concrete portable object — NOT verbal commands or consoles).
 
         Output ONLY one JSON object:
-        {"move":"stay, in_room, or leave_room","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
+        {"why":"one short sentence","move":"stay, in_room, or leave_room","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
         The form:
         """
         return prompt

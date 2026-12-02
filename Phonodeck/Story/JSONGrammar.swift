@@ -509,6 +509,21 @@ enum JSONGrammar {
         return (["root ::= \"{\" ws " + keys.joined(separator: " \",\" ws ") + " ws \"}\""] + rules + [common]).joined(separator: "\n")
     }
 
+    /// Multi-character quote speaker attribution with a brief think-first "why" cue before numbered speakers.
+    static func quoteSpeakers(names: [String], count: Int) -> String {
+        let safeNames = safe(names, max: 50)
+        var keys: [String] = [key("why") + " s120"]
+        for i in 1...max(1, count) {
+            keys.append(key(String(i)) + " sp")
+        }
+        return [
+            "root ::= \"{\" ws " + keys.joined(separator: " \",\" ws ") + " ws \"}\"",
+            choice("sp", safeNames.isEmpty ? ["nobody"] : safeNames),
+            capped("s120", 120),
+            common,
+        ].joined(separator: "\n")
+    }
+
     /// The foveated gate: a yes or no for each numbered card item, "1" to `n`, in order.
     static func gate(count n: Int) -> String {
         let keys = (1...max(1, n)).map { key(String($0)) + " yn" }
@@ -588,6 +603,7 @@ enum JSONGrammar {
         let typeOpts = safe(types, max: 30) + [""]
         return [
             "root ::= \"{\" ws " + [
+                key("why") + " s110",
                 key("move") + " mv",
                 key("place") + " s50",
                 key("type") + " ty",
@@ -602,6 +618,7 @@ enum JSONGrammar {
             who.isEmpty ? "" : choice("nm", who),
             choice("yn", ["yes", "no"]),
             capped("s50", 50),
+            capped("s110", 110),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -748,6 +765,7 @@ enum JSONGrammar {
         let f = safe(["stays"] + faces, max: 50)
         return [
             "root ::= \"{\" ws " + [
+                key("why") + " s110",
                 key("moves") + " yn",
                 key("where") + " zn",
                 key("posture") + " pos",
@@ -759,6 +777,7 @@ enum JSONGrammar {
             choice("zn", z.isEmpty ? ["stays put"] : z),
             choice("pos", ["sitting", "standing", "stays"]),
             choice("fc", f.isEmpty ? ["stays"] : f),
+            capped("s110", 110),
             common,
         ].joined(separator: "\n")
     }
@@ -767,9 +786,13 @@ enum JSONGrammar {
     static let inquiryCategories: String = {
         let cats = Inquiry.Category.allCases.map(\.rawValue)
         return [
-            "root ::= \"{\" ws " + key("needs") + " needs ws \"}\"",
+            "root ::= \"{\" ws " + [
+                key("why") + " s110",
+                key("needs") + " needs",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"needs ::= "[" ws ( cat ( "," ws cat ){0,2} )? ws "]""#,
             choice("cat", cats),
+            capped("s110", 110),
             common,
         ].joined(separator: "\n")
     }()
@@ -786,6 +809,7 @@ enum JSONGrammar {
             : #"objs ::= "[" ws ( ob ( "," ws ob ){0,2} )? ws "]""#
         return [
             "root ::= \"{\" ws " + [
+                key("why") + " s110",
                 key("people") + " people",
                 key("objects") + " objs",
                 key("recall_query") + " s60",
@@ -795,14 +819,19 @@ enum JSONGrammar {
             p.isEmpty ? "" : choice("pn", p),
             o.isEmpty ? "" : choice("ob", o),
             capped("s60", 60),
+            capped("s110", 110),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    /// Focused individual Question 1: physical movement / posture / room-exit check.
+    /// Focused individual Question 1: physical movement / posture / room-exit check (think-first).
     static let moveCheck: String = [
-        "root ::= \"{\" ws " + key("move") + " mv ws \"}\"",
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("move") + " mv",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("mv", ["stay", "in_room", "leave_room"]),
+        capped("s110", 110),
         common,
     ].joined(separator: "\n")
 
@@ -812,11 +841,13 @@ enum JSONGrammar {
         let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
+                key("why") + " s110",
                 key("to") + " pn",
                 key("about") + " anone",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
             choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
+            capped("s110", 110),
             common,
         ].joined(separator: "\n")
     }
@@ -824,21 +855,24 @@ enum JSONGrammar {
     /// Focused individual Question 3: inquiry flag and special handler tags.
     static let flagsCheck: String = [
         "root ::= \"{\" ws " + [
+            key("why") + " s110",
             key("inquiry") + " yn",
             key("extra") + " ex",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
         #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
         choice("tag", ["item", "cast_event", "name", "time_weather"]),
+        capped("s110", 110),
         common,
     ].joined(separator: "\n")
 
-    /// Combined 5-field Turn Router grammar (`move`, `to`, `about`, `inquiry`, `extra`) for GGUF / fast mode.
+    /// Combined 5-field Turn Router grammar (`why`, `move`, `to`, `about`, `inquiry`, `extra`) for GGUF / fast mode.
     static func turnRouter(people: [String], allPeople: [String]) -> String {
         let toOpts = safe(["nobody", "both"] + people, max: 50)
         let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
+                key("why") + " s110",
                 key("move") + " mv",
                 key("to") + " pn",
                 key("about") + " anone",
@@ -851,6 +885,7 @@ enum JSONGrammar {
             choice("yn", ["yes", "no"]),
             #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
             choice("tag", ["item", "cast_event", "name", "time_weather"]),
+            capped("s110", 110),
             common,
         ].joined(separator: "\n")
     }
@@ -919,24 +954,36 @@ enum JSONGrammar {
         common,
     ].joined(separator: "\n")
 
-    /// Tiny yes/no grammar for CaseBoard confrontation / follow-up check.
+    /// Think-first yes/no grammar for CaseBoard confrontation / follow-up check.
     static let confrontationCheck: String = [
-        "root ::= \"{\" ws " + key("asked") + " yn ws \"}\"",
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("asked") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
+        capped("s110", 110),
         common,
     ].joined(separator: "\n")
 
-    /// Tiny yes/no grammar for CaseBoard finale execution check (only run once `isReadyForFinale && !resolved`).
+    /// Think-first yes/no grammar for CaseBoard finale execution check.
     static let finaleCheck: String = [
-        "root ::= \"{\" ws " + key("execute") + " yn ws \"}\"",
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("execute") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
+        capped("s110", 110),
         common,
     ].joined(separator: "\n")
 
-    /// Tiny yes/no grammar for post-reply verification that the mission actually resolved in the story text.
+    /// Think-first yes/no grammar for post-reply verification that the mission actually resolved in the story text.
     static let resolutionCheck: String = [
-        "root ::= \"{\" ws " + key("resolved") + " yn ws \"}\"",
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("resolved") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
+        capped("s110", 110),
         common,
     ].joined(separator: "\n")
 }

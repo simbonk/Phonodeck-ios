@@ -123,8 +123,8 @@ enum Inquiry {
         If the player asks "what's going on in this room?" or "who else is here?", pick ["room"].
         If the player is just making a polite remark or asking for an ordinary item ("can I have an apple?") without inquiring about facts/appearances/past, return [].
 
-        Output ONLY one JSON object:
-        {"needs":["up to 3 strings from CATEGORIES, or []"]}
+        Output ONLY one JSON object — first write 1 short sentence in "why" explaining what the player is actually asking for, THEN set "needs":
+        {"why":"one short sentence","needs":["up to 3 strings from CATEGORIES, or []"]}
         The form:
         """
     }
@@ -280,8 +280,8 @@ enum Inquiry {
         }
         lines += rules
         lines.append("")
-        lines.append("Output ONLY one JSON object:")
-        lines.append("{\"people\":[\"exact names from PEOPLE\"],\"objects\":[\"exact names from OBJECTS\"],\"recall_query\":\"2-4 words or empty\"}")
+        lines.append("Output ONLY one JSON object — first write 1 short sentence in \"why\" explaining who or what was explicitly asked about, THEN fill in people/objects/recall_query:")
+        lines.append("{\"why\":\"one short sentence\",\"people\":[\"exact names from PEOPLE\"],\"objects\":[\"exact names from OBJECTS\"],\"recall_query\":\"2-4 words or empty\"}")
         lines.append("The form:")
         return lines.joined(separator: "\n")
     }
