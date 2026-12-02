@@ -140,8 +140,7 @@ final class TestRunner {
         engine = app.engine
         llm = app.llm
         tracesKept = [:]
-        let wasNarrating = engine.narrate
-        engine.narrate = false
+        engine.suppressNarration = true
         engine.close()
         UIApplication.shared.isIdleTimerDisabled = true
         AppActivity.shared.set(foreground: true)
@@ -153,7 +152,7 @@ final class TestRunner {
             try? file?.close()
             try? arcFile?.close()
             if let a = engine.adventure { engine.close(); app.library.delete(a) }
-            engine.narrate = wasNarrating
+            engine.suppressNarration = false
             isRunning = false
             Self.running = false
         }

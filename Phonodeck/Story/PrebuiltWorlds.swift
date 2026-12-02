@@ -912,7 +912,7 @@ enum PrebuiltWorlds {
             clock: 21 * 60 + 15,
             eraDate: "Ship's Night Watch (21:15), 2342",
             spot: "in the captain's command chair on The Bridge",
-            scene: "Soft amber telemetry glows across the quiet Bridge of the Meridian as storm-swirled blue clouds turn slowly across the forward viewscreen. At the helm console ahead of you, Helmsman Oren Pike holds silent orbit with steady hands. Beside your command chair, Commander Tala Reyes studies a mission datapad showing a tiny primitive glider caught in upper-atmosphere storm shear above uncontacted Caldera IV—noting that Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) are standing by with reports.",
+            scene: "Soft amber telemetry glows across the quiet Bridge of the Meridian as storm-swirled blue clouds turn slowly across the forward viewscreen. At the helm console ahead of you, Helmsman Oren Pike holds silent orbit with steady hands. Beside your command chair, Commander Tala Reyes studies a mission datapad showing a tiny primitive glider caught in upper-atmosphere storm shear above uncontacted Caldera IV with roughly 18 minutes before the winds tear its wings apart—noting that Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) are standing by with reports.",
             things: ["wide orbital viewscreen", "helm control console", "captain's command chair", "tactical and comms station", "mission status datapad"],
             ambience: "A low, comforting bridge hum, soft intermittent sonar-like telemetry chimes, and the quiet shuffle of boots on deck plating.",
             body: "alert and composed",

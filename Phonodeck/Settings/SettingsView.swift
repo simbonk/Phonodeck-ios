@@ -10,7 +10,7 @@ struct SettingsView: View {
     @AppStorage("multiVoiceCast") private var multiVoiceCast = true
     @AppStorage("ambientSoundscape") private var ambientSoundscape = true
     @AppStorage("doThenSay") private var doThenSay = true
-    @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.combined.rawValue
+    @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.auto.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
     @State private var editingCode = false
     @State private var tab = SettingsTab.gameplay
@@ -101,7 +101,7 @@ struct SettingsView: View {
 
                 Section {
                     Picker("Turn questions", selection: Binding(
-                        get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .combined },
+                        get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
                         set: { turnRoutingMode = $0.rawValue }
                     )) {
                         ForEach(TurnRouter.RoutingMode.allCases) { mode in

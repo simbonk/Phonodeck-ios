@@ -838,6 +838,23 @@ enum ReadChecks {
             }
             check(StoryEngine.talkWindow == 8 && StoryEngine.talkWindowTokens == 950,
                   "StoryEngine talk window should stay compact (8 msgs / 950 tokens) for 4B prompt clarity")
+            // v6 checks: arrival USER message must never address departure speech to the destination room's NPC.
+            let arrivalLead = Fovea.playerTurn(
+                input: "I say: \"I will head down to engineering\"",
+                parts: (did: "", said: "I will head down to engineering"),
+                to: "Chief Engineer Nadia Koval",
+                also: "",
+                arrivedFrom: "The Bridge",
+                arrivedTo: "Engineering Deck"
+            )
+            check(arrivalLead.contains("Leaving The Bridge") && arrivalLead.contains("arrive at Engineering Deck") && !arrivalLead.hasPrefix("I say to Chief Engineer Nadia Koval"),
+                  "Fovea.playerTurn on arrival must attribute departure speech to leaving previous room, got: \(arrivalLead)")
+            let moveCtx = TurnRouter.movePrompt(in: orbit, input: "I say: \"We can goto the bridge.\"", parts: (did: "", said: "We can goto the bridge."), lastReply: "Are we clearing the bridge door?")
+            check(moveCtx.contains("JUST SAID BEFORE THIS:") && moveCtx.contains("clearing the bridge door"),
+                  "TurnRouter.movePrompt must include recent GM context so MLX Q1 understands replies to travel questions")
+            let hailCat = Inquiry.categoryPrompt(in: orbit, input: "I say: \"Can we hail them?\"", partner: "Commander Tala Reyes")
+            check(hailCat.contains(#"return ONLY ["mission"]"#),
+                  "Inquiry.categoryPrompt must instruct returning ONLY [\"mission\"] for mission strategy questions")
         }
         do {
             let sample = "\"Telemetry is locking,\" Oren calls out. \"We're pulling them in.\" She turns slightly toward you. \"Do you see it?\""

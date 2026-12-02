@@ -11,25 +11,24 @@ import Foundation
 /// Specialists (`planRoomArrangement`, `decideSceneTransition`, `Inquiry`, `ItemAction`,
 /// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when requested (0 ms otherwise).
 /// How Phonodeck routes each player turn before writing the reply.
-/// - `combined` (Recommended): One unified context-aware Director call seeing the NPC's last lines,
-///   room exits, and elsewhere cast — faster and eliminates cascading multi-classifier misfires.
-/// - `auto`: Uses `combined` on GGUF models (grammar-enforced) and `individual` on MLX models.
-/// - `individual`: 3 isolated single-purpose calls (`Did you move?`, `Who are you talking to?`,
-///   `Anything special in this turn?`) as a fallback for smaller custom/fine-tuned models.
+/// - `auto` (Recommended): Uses isolated single-purpose questions on MLX (which ignores GBNF grammars)
+///   and the 1-call Unified Director on GGUF (which enforces strict JSON grammars via llama.cpp).
+/// - `individual`: Always use focused single-purpose questions (`Did you move?`, `Who?`, `Special?`).
+/// - `combined`: Always use the 1-call Unified Director.
 enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
-    case combined = "combined"
-    case individual = "individual"
     case auto = "auto"
+    case individual = "individual"
+    case combined = "combined"
 
-    static let storageKey = "turnRoutingModeV2"
+    static let storageKey = "turnRoutingModeV3"
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .combined: "Unified Director (Recommended)"
-        case .individual: "Individual questions (Fallback)"
-        case .auto: "Automatic (GGUF unified / MLX individual)"
+        case .auto: "Automatic (Recommended)"
+        case .individual: "Individual questions (MLX accurate)"
+        case .combined: "Unified Director (Fast / GGUF)"
         }
     }
 }
@@ -40,8 +39,8 @@ enum TurnRouter {
     nonisolated static let routingModeKey = TurnRoutingMode.storageKey
 
     static var routingMode: TurnRoutingMode {
-        let raw = UserDefaults.standard.string(forKey: routingModeKey) ?? TurnRoutingMode.combined.rawValue
-        return TurnRoutingMode(rawValue: raw) ?? .combined
+        let raw = UserDefaults.standard.string(forKey: routingModeKey) ?? TurnRoutingMode.auto.rawValue
+        return TurnRoutingMode(rawValue: raw) ?? .auto
     }
 
     static func usesCombined(mode: TurnRoutingMode? = nil, isGGUF: Bool) -> Bool {
@@ -275,7 +274,7 @@ enum TurnRouter {
 
     // MARK: - Individual Question 1: Dedicated Movement Check (~8 output tokens)
 
-    static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?) -> String {
+    static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String = "") -> String {
         let place = a.location.isEmpty ? "(unnamed place)" : a.location
         let youLine: String = {
             if let r = a.room, let me = r.player { return Fovea.youAt(r, me) }
@@ -287,6 +286,8 @@ enum TurnRouter {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(200)), 200)
 
         var prompt = """
         Decide ONLY whether the player stays put, moves inside \(place), or leaves \(place) for another room/outside.
@@ -300,6 +301,9 @@ enum TurnRouter {
         }
         if !elsewhere.isEmpty {
             prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): \(elsewhere)"
+        }
+        if !recentTail.isEmpty {
+            prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
         prompt += """
 

@@ -271,6 +271,9 @@ final class StoryEngine {
 
     /// Read replies aloud as they are written.
     var narrate: Bool { didSet { UserDefaults.standard.set(narrate, forKey: "narrate") } }
+    /// Non-persisted silence toggle used by automated tests so interrupting a test never mutes the user's setting.
+    var suppressNarration = false
+    private var shouldNarrate: Bool { narrate && !suppressNarration }
     /// Hands-free: the microphone opens after every reply, and the send phrase sends.
     private(set) var handsFree = false
 
@@ -1647,7 +1650,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-01-director-v5"
+    static let build = "build 2026-12-02-v6"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2086,12 +2089,11 @@ final class StoryEngine {
 
         var decision = TurnRouter.Decision()
 
-        // Q1: Movement / posture / room-exit check (completely isolated from dialogue/targeting).
-        // Skip in 0 ms for bare pure-speech acknowledgements ("Yes", "Engage", "Ready") with no action.
+        // Q1: Movement / posture / room-exit check (context-aware via lastReply).
         if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
             decision.move = .stay
         } else {
-            let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts)
+            let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts, lastReply: lastReply)
             let m0 = Date()
             let moveRaw = (try? await llm.complete(
                 system: nil,
@@ -2108,12 +2110,13 @@ final class StoryEngine {
             decision.move = TurnRouter.parseMove(moveRaw)
         }
 
-        // Q2: Target / about check (skip in 0 ms when nobody is here, solo NPC only, or silently leaving the room).
-        let spokeThisTurn = !(parts?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let silentRoomLeave = decision.move == .leaveRoom && !spokeThisTurn
-        if silentRoomLeave {
-            // Room arrival will auto-resolve the addressee in the destination room.
-        } else if herePeople.count == 1 && elsewherePeople.isEmpty {
+        // Leaving the room skips Q2 (destination room auto-resolves who you meet) and Q3 (no inquiry in the old room).
+        if decision.move == .leaveRoom {
+            return decision
+        }
+
+        // Q2: Target / about check (skip in 0 ms when nobody is here or only 1 solo NPC).
+        if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
             let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts)
@@ -2138,6 +2141,9 @@ final class StoryEngine {
             // that is always leaving the current room—never an in-room walk beside the current partner.
             if decision.move == .inRoom, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
                 decision.move = .leaveRoom
+                decision.to = ""
+                decision.about = ""
+                return decision
             }
         }
 
@@ -2388,7 +2394,7 @@ final class StoryEngine {
         if weGo, !namesSomeone, !invited.isEmpty, a.whereabouts.contains(where: { $0.name.caseInsensitiveCompare(invited) == .orderedSame && $0.here != false }) {
             read.to = invited
         }
-        let everyone = input.range(of: #"(?i)\b(them|both|everyone|everybody|each of|all of (you|them)|you two|all three|the two of)\b"#, options: .regularExpression) != nil
+        let everyone = input.range(of: #"(?i)\b(both|everyone|everybody|each of you|all of you|you two|all three|the two of you)\b"#, options: .regularExpression) != nil
         let addressed = Cards.first(read.to).lowercased()
         let alsoAddressed = Cards.first(read.alsoTo).lowercased()
         let from = a.location
@@ -3493,7 +3499,14 @@ final class StoryEngine {
                                               inquirySections: inquiryResult.sections)
             system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk)
                 + "\n\n" + sceneCtx
-            lead = Fovea.playerTurn(input: input, parts: partsThisTurn, to: read?.to ?? "", also: alsoTo)
+            lead = Fovea.playerTurn(
+                input: input,
+                parts: partsThisTurn,
+                to: read?.to ?? "",
+                also: alsoTo,
+                arrivedFrom: arrivedNow ? placeBeforeTurn : "",
+                arrivedTo: arrivedNow ? a.location : ""
+            )
             roomSent = sceneCtx.components(separatedBy: "\n").filter { $0.hasPrefix("When and where:") || $0.hasPrefix("The room:") || $0.hasPrefix("You are ") || $0.hasPrefix("In view") }
             let shown: String = talk ? "conversation with " + (read?.to ?? "them") + (alsoTo.isEmpty ? "" : " and " + alsoTo) + " (light grid anchor)" : kept.isEmpty ? "room and who you face" : kept.map { Fovea.clip($0.text, 50) }.joined(separator: "; ")
             step("What matters right now? → " + shown + " (\(items.count - kept.count) of \(items.count) left out)")
@@ -3549,9 +3562,9 @@ final class StoryEngine {
         var firstWord = true
         let engagedName = a.whereabouts.first(where: { $0.here != false && $0.engaged == true })?.name ?? ""
         let defaultVoiceSpeaker = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : (!focusThisTurn.isEmpty ? focusThisTurn : engagedName)
-        let useBatchedVoicePass = narrate && VoiceCast.enabled && a.cast.filter { !$0.isPlayer }.count >= 2
+        let useBatchedVoicePass = shouldNarrate && VoiceCast.enabled && a.cast.filter { !$0.isPlayer }.count >= 2
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
-        if narrate {
+        if shouldNarrate {
             narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker)
             narrator.begin()
         }
@@ -3581,17 +3594,17 @@ final class StoryEngine {
                     streaming = reply
                     if !reply.isEmpty, stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
-                        if !narrate { ComputerSounds.shared.stopHum() }
+                        if !shouldNarrate { ComputerSounds.shared.stopHum() }
                     }
-                    if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                    if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
                 } else {
                     if stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
-                        if !narrate { ComputerSounds.shared.stopHum() }
+                        if !shouldNarrate { ComputerSounds.shared.stopHum() }
                     }
                     reply += piece
                     streaming = reply
-                    if narrate, !useBatchedVoicePass { narrator.feed(piece) }
+                    if shouldNarrate, !useBatchedVoicePass { narrator.feed(piece) }
                 }
             }
             if presence != nil {
@@ -3600,9 +3613,9 @@ final class StoryEngine {
                 streaming = reply
                 if !reply.isEmpty, stage != "" {
                     stage = ""; thinkingSince = nil; forge?.close()
-                    if !narrate { ComputerSounds.shared.stopHum() }
+                    if !shouldNarrate { ComputerSounds.shared.stopHum() }
                 }
-                if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
             }
         } catch LLMError.interrupted {
             interrupted = true
@@ -3610,7 +3623,7 @@ final class StoryEngine {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
         let lastGM = a.transcript.last { $0.role == .gm }?.text ?? ""
-        let leftRepeats = !narrate && (presence?.echoes ?? 0) > 0 && !lastGM.isEmpty && !Self.tidy(reply).isEmpty && Self.similar(lastGM, Self.tidy(reply))
+        let leftRepeats = !shouldNarrate && (presence?.echoes ?? 0) > 0 && !lastGM.isEmpty && !Self.tidy(reply).isEmpty && Self.similar(lastGM, Self.tidy(reply))
         if !interrupted, !Task.isCancelled, presence != nil, Self.tidy(reply).isEmpty || leftRepeats {
             redrawn = true
             streaming = ""
@@ -3626,14 +3639,14 @@ final class StoryEngine {
                     streaming = reply
                     if !reply.isEmpty, stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
-                        if !narrate { ComputerSounds.shared.stopHum() }
+                        if !shouldNarrate { ComputerSounds.shared.stopHum() }
                     }
-                    if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                    if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
                 }
                 let ok = f.finish(restore: false)
                 reply = f.accepted
                 streaming = reply
-                if narrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
             } catch LLMError.interrupted {
                 interrupted = true
             } catch {
@@ -3651,8 +3664,8 @@ final class StoryEngine {
             interruptedTurn = (input, hidden, forceFinal)
             return
         }
-        if narrate, !useBatchedVoicePass { narrator.finish() }
-        if !narrate || (!useBatchedVoicePass && !narrator.speaking) { ComputerSounds.shared.stopHum() }
+        if shouldNarrate, !useBatchedVoicePass { narrator.finish() }
+        if !shouldNarrate || (!useBatchedVoicePass && !narrator.speaking) { ComputerSounds.shared.stopHum() }
         stage = ""
         thinkingSince = nil
         reply = Self.tidy(reply)
@@ -3778,7 +3791,7 @@ final class StoryEngine {
             trace("SENT TO STORYTELLER", "\n" + Self.compactPrompt(sentPrompt, lastSystem: &sys))
             traceSystem = sys
             traceBlock("STORY SAID", reply)
-            if narrate, !narrator.lastCastLog.isEmpty {
+            if shouldNarrate, !narrator.lastCastLog.isEmpty {
                 trace("VOICE", narrator.lastCastLog.joined(separator: " · "))
             }
         }
@@ -3820,7 +3833,7 @@ final class StoryEngine {
             if !hidden { await self.remember(exchange) }
             await self.rebuild()
         }
-        if !a.ended && (!narrate || !narrator.speaking) {
+        if !a.ended && (!shouldNarrate || !narrator.speaking) {
             busy = false
             listenIfReady()
         }

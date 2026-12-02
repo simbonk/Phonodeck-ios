@@ -549,7 +549,23 @@ enum Fovea {
 
     /// The player's actual turn as the final `user` message: clean and natural so it matches the
     /// preceding conversation history, without wrapping it in a 600-token meta-form.
-    static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String) -> String {
+    /// When `arrivedFrom` is non-empty (`arrivedNow == true`), attributes any spoken departure line
+    /// to leaving the previous room rather than mistakenly addressing it to the new room's NPC.
+    static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String,
+                           arrivedFrom: String = "", arrivedTo: String = "") -> String {
+        if !arrivedTo.isEmpty {
+            let did = (parts?.did ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let said = (parts?.said ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let leavePrefix = arrivedFrom.isEmpty ? "Leaving the previous room" : "Leaving \(arrivedFrom)"
+            let meetTarget = to.isEmpty ? "" : " and meet \(to)"
+            if !said.isEmpty {
+                let actNote = did.isEmpty ? "" : " (\(did))"
+                return "\(leavePrefix)\(actNote) after saying \"\(said.replacingOccurrences(of: "\"", with: "'"))\", I arrive at \(arrivedTo)\(meetTarget)."
+            } else if !did.isEmpty {
+                return "\(did.hasSuffix(".") ? did : did + ".") I arrive at \(arrivedTo)\(meetTarget). (I say nothing aloud.)"
+            }
+            return "I leave \(arrivedFrom.isEmpty ? "the previous room" : arrivedFrom) and arrive at \(arrivedTo)\(meetTarget). (I say nothing aloud.)"
+        }
         if let p = parts {
             let did = p.did.trimmingCharacters(in: .whitespacesAndNewlines)
             let said = p.said.trimmingCharacters(in: .whitespacesAndNewlines)

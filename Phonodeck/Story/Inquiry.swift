@@ -118,7 +118,8 @@ enum Inquiry {
         - player_info: what the player has/wears, how the player feels, or what someone knows about the player
         - past_dialogue: recalling something said, promised, or done earlier in the story
 
-        \(missionHint)If the player asks about another person ("that pretty lady over there", "who is she?", "what is she wearing?"), pick the matching categories (e.g. ["clothing"] or ["clothing","relationship"]).
+        \(missionHint)If the player asks a mission/strategy/action question ("Can we hail them?", "Can we use a tractor beam?", "What options are there?", "What do we do next?"), return ONLY ["mission"] — do NOT add "activity" or "room" unless they explicitly asked what someone is doing or what is in this room.
+        If the player asks about another person ("that pretty lady over there", "who is she?", "what is she wearing?"), pick the matching categories (e.g. ["clothing"] or ["clothing","relationship"]).
         If the player asks "what's going on in this room?" or "who else is here?", pick ["room"].
         If the player is just making a polite remark or asking for an ordinary item ("can I have an apple?") without inquiring about facts/appearances/past, return [].
 
