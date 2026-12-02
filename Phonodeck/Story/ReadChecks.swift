@@ -664,12 +664,53 @@ enum ReadChecks {
                       "Inquiry.parseCategories must map mission/options to .mission with needsStep2=false")
                 let missionInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.mission], targets: Inquiry.Targets())
                 let missionText = missionInq.sections.joined(separator: "\n")
-                check(missionText.contains("Still unchecked: Sensor Bay (Dr. Emil Sato)") && !missionText.contains("Wearing (exact)"),
-                      "Inquiry.assemble(.mission) should report unchecked Sensor Bay with zero person outfits: \(missionText)")
+                check(missionText.contains("Still unchecked: Sensor Bay (Dr. Emil Sato, via The Bridge)") && !missionText.contains("Wearing (exact)"),
+                      "Inquiry.assemble(.mission) should report unchecked Sensor Bay via The Bridge with zero person outfits: \(missionText)")
                 let awayTalaInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.activity, .relationship], targets: Inquiry.Targets(people: ["Commander Tala Reyes"]))
                 let awayText = awayTalaInq.sections.joined(separator: "\n")
                 check(!awayText.contains("Wearing (exact)") && !awayText.contains("Looks:"),
                       "Inquiry.assemble must NOT leak outfits/looks of an elsewhere character unless .clothing was asked: \(awayText)")
+                // Roster-dump guard: when 4B dumps all 4 crew members for "I look at the bio scans.",
+                // Inquiry.assemble must drop unreferenced cast instead of inflating the prompt.
+                let rosterDump = Inquiry.assemble(
+                    in: orbit,
+                    partner: "Chief Engineer Nadia Koval",
+                    categories: [.activity, .object],
+                    targets: Inquiry.Targets(people: ["Commander Tala Reyes", "Helmsman Oren Pike", "Chief Engineer Nadia Koval", "Dr. Emil Sato"], objects: ["auxiliary deflector console"]),
+                    input: "I look at the bio scans."
+                )
+                let dumpText = rosterDump.sections.joined(separator: "\n")
+                check(!rosterDump.askedAboutOthers.contains("Commander Tala Reyes") && !rosterDump.askedAboutOthers.contains("Helmsman Oren Pike") && !dumpText.contains("Commander Tala Reyes"),
+                      "Inquiry.assemble must filter out 4B full-roster dumps when nobody was named in input: \(rosterDump.askedAboutOthers)")
+                // Engineering Deck briefing must NOT echo static Bridge signpost ("Check Engineering Deck")
+                // and must show door-aware route to Sensor Bay via The Bridge.
+                let engBriefing = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
+                check(engBriefing.contains("Sensor Bay (Dr. Emil Sato, via The Bridge)") && !engBriefing.contains("Check Engineering Deck"),
+                      "Engineering Deck briefing must route Sensor Bay via The Bridge and omit static Bridge signpost: \(engBriefing)")
+                // Room-topology 'connects via' facts must never be filed under an individual character's card.
+                if let nadiaCard = orbit.cast.first(where: { $0.name == "Chief Engineer Nadia Koval" }) {
+                    let nadiaFacts = Cards.facts(about: nadiaCard, in: orbit)
+                    check(!nadiaFacts.contains(where: { $0.localizedCaseInsensitiveContains("connects via") }),
+                          "Cards.facts(about: Nadia) must exclude Bridge room-topology 'connects via' facts: \(nadiaFacts)")
+                }
+                // Person-targeted room travel from Engineering Deck -> Dr. Emil Sato (in Sensor Bay).
+                let engMovePrompt = TurnRouter.movePrompt(in: orbit, input: "I head over to see Sato.", parts: (did: "I head over to see Sato.", said: ""))
+                check(engMovePrompt.contains("ELSEWHERE") && engMovePrompt.contains("Dr. Emil Sato (in Sensor Bay)") && engMovePrompt.contains("looking at a screen/readout/object"),
+                      "TurnRouter.movePrompt in Engineering Deck must list Dr. Emil Sato (in Sensor Bay) under ELSEWHERE and treat reading screens as stay")
+                check(TurnRouter.elsewherePerson(in: #"{"to":"Dr. Emil Sato","about":"none"}"#, adventure: orbit) == "Dr. Emil Sato"
+                      && TurnRouter.elsewherePerson(in: #"{"to":"Chief Engineer Nadia Koval","about":"none"}"#, adventure: orbit) == nil,
+                      "TurnRouter.elsewherePerson must detect elsewhere target Emil and ignore present partner Nadia")
+                if let parsedTrans = StoryEngine.parseSceneTransition(
+                    #"{"move":"return","place":"Sensor Bay (where Dr. Emil Sato is)","type":"","indoors":"","with_you":[],"together":"no"}"#,
+                    currentLocation: "Engineering Deck",
+                    visitedPlaces: ["The Bridge", "Sensor Bay"],
+                    presentPeople: ["Chief Engineer Nadia Koval"]
+                ) {
+                    check(parsedTrans.mode == .returning && parsedTrans.place == "Sensor Bay",
+                          "parseSceneTransition must strip parenthetical occupant note and resolve 'Sensor Bay', got: \(parsedTrans)")
+                } else {
+                    check(false, "parseSceneTransition returned nil for parenthetical Sensor Bay response")
+                }
 
                 _ = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
                 check(b.isReadyForFinale, "Discovering 3/4 leads should activate isReadyForFinale")

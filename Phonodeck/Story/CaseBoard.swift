@@ -157,10 +157,14 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Spoiler-free summary of unchecked rooms and who to see there (e.g. "Sensor Bay (Dr. Emil Sato)").
+    /// When `adventure` is provided and a pending room has no direct door from `room`, notes the connecting
+    /// hub (e.g. "Sensor Bay (Dr. Emil Sato, back via The Bridge)") so NPCs never invent wrong doors.
     /// NEVER reveals any locked `clue.detail` or `clue.title`.
-    func pendingLeadsSummary(excluding room: String = "") -> String {
+    func pendingLeadsSummary(in a: Adventure? = nil, excluding room: String = "") -> String {
         let rooms = pendingRooms(excluding: room)
         guard !rooms.isEmpty else { return "" }
+        let curRoom = a?.rooms.first(where: { $0.name.caseInsensitiveCompare(room) == .orderedSame }) ?? a?.room
+        let directExits = (curRoom?.doors ?? []).map { $0.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return rooms.map { r in
             var holders: [String] = []
             for c in clues where !c.discovered && c.sourceKind == .person && c.room.caseInsensitiveCompare(r) == .orderedSame {
@@ -168,7 +172,16 @@ struct CaseBoard: Codable, Hashable {
                     holders.append(c.sourceName)
                 }
             }
-            return holders.isEmpty ? r : "\(r) (\(holders.joined(separator: ", ")))"
+            var route = ""
+            if !directExits.isEmpty,
+               !directExits.contains(where: { $0.caseInsensitiveCompare(r) == .orderedSame }),
+               let via = directExits.first {
+                route = ", via \(via)"
+            }
+            if holders.isEmpty {
+                return route.isEmpty ? r : "\(r) (\(route.dropFirst(2)))"
+            }
+            return "\(r) (\(holders.joined(separator: ", "))\(route))"
         }.joined(separator: ", ")
     }
 
@@ -327,17 +340,17 @@ struct CaseBoard: Codable, Hashable {
         if resolved {
             out.append("MISSION COMPLETE: The objective has already been accomplished! Let the characters share warm relief, reflection, and quiet celebration—do NOT restart the countdown or ask for another 'Engage' or final command. The player can linger and talk as long as they like.")
         } else if warnEarlyAction {
-            let pending = pendingLeadsSummary(excluding: room)
+            let pending = pendingLeadsSummary(in: a, excluding: room)
             let uncheckedText = pending.isEmpty ? "another room" : pending
             out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly and speak up in their own words—do NOT start a launch countdown or initiate the maneuver yet! Remind the player plainly that \(uncheckedText) still hasn't reported in, and ask once whether they want to check there first or commit right now without that report.")
         } else if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
             out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(who) confirm everything is ready and invite the player's final command or decision plainly.")
         } else {
-            // Natural signposting toward connected rooms that still have clues or crew to check in with.
-            let pending = pendingLeadsSummary(excluding: room)
+            // Natural signposting toward ONLY the remaining unchecked rooms (never repeating the room you're already in).
+            let pending = pendingLeadsSummary(in: a, excluding: room)
             if !pending.isEmpty {
-                out.append("HELPFUL SIGNPOST (mention naturally if the player asks what to do next or pauses): \(pending) still have reports or leads to check." + (signpost.isEmpty ? "" : " \(signpost)"))
+                out.append("HELPFUL SIGNPOST (mention naturally if the player asks what to do next or pauses): \(pending) still have reports or leads to check.")
                 out.append("PACING: Key reports are still pending in \(pending). Do NOT initiate the final rescue/action or invent a seconds-left launch countdown yet—focus on sharing \(who)'s piece of the picture and naturally pointing toward \(pending) when relevant.")
             }
         }
@@ -357,7 +370,7 @@ struct CaseBoard: Codable, Hashable {
         } else if isReadyForFinale {
             lines.append("Status: All key reports are gathered — ready for the player's final decision or command.")
         } else {
-            let pending = pendingLeadsSummary(excluding: a.location)
+            let pending = pendingLeadsSummary(in: a, excluding: a.location)
             if !pending.isEmpty {
                 lines.append("Still unchecked: \(pending) — point the player there clearly if they ask for options or what to do next.")
             }

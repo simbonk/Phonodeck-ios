@@ -222,6 +222,42 @@ enum TurnRouter {
         return out.joined(separator: "; ")
     }
 
+    /// People currently in OTHER rooms along with which room they are in (e.g. "Dr. Emil Sato (in Sensor Bay)").
+    private static func elsewhereLine(in a: Adventure) -> String {
+        let cur = a.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let me = Cards.first(a.playerName).lowercased()
+        let items: [String] = a.whereabouts.compactMap { w in
+            guard w.here == false else { return nil }
+            let first = Cards.first(w.name).lowercased()
+            guard !first.isEmpty, first != me, first != "you" else { return nil }
+            let roomName = (w.leftAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !roomName.isEmpty, roomName.caseInsensitiveCompare(cur) != .orderedSame {
+                return "\(w.name) (in \(roomName))"
+            }
+            return w.name
+        }
+        return items.joined(separator: "; ")
+    }
+
+    /// Returns the canonical name of an ELSEWHERE person if Q2 (`whoRaw`) tried to target someone
+    /// currently in another room (e.g. player said "I head over to see Sato" while in Engineering Deck).
+    static func elsewherePerson(in raw: String, adventure a: Adventure) -> String? {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+        let toRaw = ((m["to"] as? String) ?? (m["target"] as? String) ?? (m["speaking_to"] as? String) ?? "")
+            .trimmingCharacters(in: trim)
+        guard !toRaw.isEmpty, !["both", "everyone", "everybody", "all", "nobody", "none", "no one"].contains(toRaw.lowercased()) else {
+            return nil
+        }
+        // Only counts if they are NOT in the current room AND ARE tracked elsewhere.
+        if resolvePerson(toRaw, in: a, includeElsewhere: false) != nil { return nil }
+        guard let resolved = resolvePerson(toRaw, in: a, includeElsewhere: true) else { return nil }
+        let isElsewhere = a.whereabouts.contains { $0.here == false && $0.name.caseInsensitiveCompare(resolved) == .orderedSame }
+        return isElsewhere ? resolved : nil
+    }
+
     /// Fast, zero-false-negative check for bare pure-speech acknowledgements/commands with no action
     /// ("Yes", "No", "Okay", "Ready", "Engage") that can never be physical locomotion or leaving a room.
     static func isTrivialStaySpeech(input: String, parts: (did: String, said: String)?) -> Bool {
@@ -247,6 +283,7 @@ enum TurnRouter {
         }()
         let peopleHere = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
         let exits = exitsLine(in: a)
+        let elsewhere = elsewhereLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
@@ -261,15 +298,18 @@ enum TurnRouter {
         if !exits.isEmpty {
             prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): \(exits)"
         }
+        if !elsewhere.isEmpty {
+            prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): \(elsewhere)"
+        }
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         Pick ONE value for "move":
-        - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around, nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console", "I take the lead on the maneuver"). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, ALWAYS answer "stay".
-        - "in_room": physically standing up, sitting down, walking across \(place), or approaching another person, seat, table, or bar INSIDE \(place) without leaving \(place).
-        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
+        - "stay": NO physical walk or posture change—pure talking/orders ("Yes", "Engage", "Masked pull green light"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console", "I take the lead on the maneuver"). If ACTION is (none) and SAID does not state that you are walking, moving, sitting, standing, or leaving, ALWAYS answer "stay".
+        - "in_room": physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar INSIDE \(place) without leaving \(place).
+        - "leave_room": heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "head down to engineering", "go to the greenhouse"), heading/going to see ANY person in ELSEWHERE (e.g. "head over to see Sato", "go find Maren"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building.
 
         Output ONLY one JSON object:
         {"move":"stay, in_room, or leave_room"}

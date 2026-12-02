@@ -263,7 +263,7 @@ enum Inquiry {
         lines.append("")
         var rules: [String] = []
         if needsPeople {
-            rules.append("- people: exact name(s) from PEOPLE that the player is asking about (e.g., if they say 'that pretty lady over there', pick the woman in the room; if they ask 'what are you wearing?', pick the person talking with you). [] if none.")
+            rules.append("- people: ONLY exact name(s) from PEOPLE that the player explicitly asked about (e.g., 'that pretty lady over there' -> the woman in the room; 'what are you wearing?' -> the person talking with you). If they asked about an object, screen, or bio-scans without naming anyone, return [].")
         } else {
             rules.append("- people: []")
         }
@@ -339,7 +339,7 @@ enum Inquiry {
 
     /// Builds concrete, POV-honest ground truth sections for the storyteller strictly from what the
     /// app holds in the room grid, character cards, ties, and recalled dialogue.
-    static func assemble(in a: Adventure, partner: String, categories: [Category], targets: Targets, recalledMemories: [String] = []) -> Result {
+    static func assemble(in a: Adventure, partner: String, categories: [Category], targets: Targets, recalledMemories: [String] = [], input: String = "") -> Result {
         var res = Result()
         res.categories = categories
         res.targets = targets
@@ -351,7 +351,23 @@ enum Inquiry {
         // 1. People inquiries (clothing, activity, relationship, backstory).
         let personCats = categories.filter(\.needsPersonTarget)
         if !personCats.isEmpty {
-            let people = targets.people.isEmpty && !partner.isEmpty ? [partner] : targets.people
+            var candidatePeople = targets.people
+            // Guard against 4B roster dumps: if the model returned 3+ people and the player didn't
+            // name them (e.g. "I look at the bio scans."), keep only people explicitly referenced
+            // in the player's input (or fall back to the active conversation partner).
+            if candidatePeople.count >= 3, !input.isEmpty {
+                let lowInput = input.lowercased()
+                let namedInInput = candidatePeople.filter { name in
+                    let tokens = name.lowercased().split(separator: " ").map(String.init).filter { $0.count >= 3 && !["dr.", "chief", "commander", "helmsman", "engineer", "captain"].contains($0) }
+                    return tokens.contains { lowInput.contains($0) }
+                }
+                if !namedInInput.isEmpty {
+                    candidatePeople = namedInInput
+                } else {
+                    candidatePeople = partner.isEmpty ? [] : [partner]
+                }
+            }
+            let people = candidatePeople.isEmpty && !partner.isEmpty ? [partner] : candidatePeople
             let partnerCard = a.cast.first { $0.name.caseInsensitiveCompare(partner) == .orderedSame }
             let partnerThing = a.room.flatMap { r in partner.isEmpty ? nil : r.named(partner) }
 

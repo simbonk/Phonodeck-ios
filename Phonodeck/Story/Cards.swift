@@ -96,9 +96,14 @@ enum Cards {
         return String(f.dropFirst(name.count + 6)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
     }
 
-    /// The facts filed under a person (their pronoun fact aside: the card shows it).
+    /// The facts filed under a person (their pronoun fact and room-layout links aside:
+    /// the card shows pronouns, and room doors/leads carry room topology).
     static func facts(about p: LoreEntry, in a: Adventure) -> [String] {
-        a.facts.filter { !$0.hasPrefix(p.name + " uses ") && mentions(p, in: $0) }
+        a.facts.filter { f in
+            guard !f.hasPrefix(p.name + " uses ") else { return false }
+            guard !f.localizedCaseInsensitiveContains("connects via") else { return false }
+            return mentions(p, in: f)
+        }
     }
 
     /// The card a whereabouts line belongs to.

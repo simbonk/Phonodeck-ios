@@ -860,7 +860,7 @@ enum PrebuiltWorlds {
                 CaseClue(
                     id: "orbital_decay",
                     title: "18-minute orbital window & non-interference",
-                    detail: "The primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart, and the non-interference charter strictly forbids letting the people of Caldera IV see a starship. Both Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) have reports ready.",
+                    detail: "The primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart, and the non-interference charter strictly forbids letting the people of Caldera IV see a starship. Both Chief Nadia Koval in Engineering Deck and Dr. Emil Sato in Sensor Bay have reports ready.",
                     hint: "Give the captain a clear briefing on the 18-minute window and recommend checking Engineering Deck (Nadia) and the Sensor Bay (Emil).",
                     sourceKind: .person, sourceName: tala.name, room: bridgeName, gateKind: .open
                 ),
@@ -908,7 +908,7 @@ enum PrebuiltWorlds {
             player: player,
             location: bridgeName,
             placeDesc: setup.place,
-            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm and is losing stability fast. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval via the north lift), and the Sensor Bay (Dr. Emil Sato via the west door) to gather clear reports and command a rescue that saves the pilot without revealing your ship.",
+            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm and is losing stability fast. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval, north lift off The Bridge), and the Sensor Bay (Dr. Emil Sato, west door off The Bridge) to gather clear reports and command a rescue that saves the pilot without revealing your ship.",
             clock: 21 * 60 + 15,
             eraDate: "Ship's Night Watch (21:15), 2342",
             spot: "in the captain's command chair on The Bridge",
@@ -1068,7 +1068,7 @@ enum PrebuiltWorlds {
                 CaseClue(
                     id: "morning_errands",
                     title: "Otto's spiced tea & two morning stops",
-                    detail: "Pip tells you Otto fell fast asleep right after sipping his spiced festival tea, and earlier this morning he spoke with Old Maren at The Herbalist's Greenhouse (east door) and Soren at The Clockmaker's Workshop (west door).",
+                    detail: "Pip tells you Otto fell fast asleep right after sipping his spiced festival tea, and earlier this morning he spoke with Old Maren at The Herbalist's Greenhouse and Soren at The Clockmaker's Workshop.",
                     hint: "Tell the healer about Otto's teacup and point them clearly to Old Maren at The Herbalist's Greenhouse and Soren at The Clockmaker's Workshop.",
                     sourceKind: .person, sourceName: pip.name, room: bakeryName, gateKind: .open
                 ),
@@ -1116,7 +1116,7 @@ enum PrebuiltWorlds {
             player: player,
             location: bakeryName,
             placeDesc: setup.place,
-            bible: "A golden autumn morning in the whimsical hilltop village of Brackenhollow just before the Harvest Festival. Kindly Master Baker Otto has fallen into a peaceful enchanted sleep in his armchair at The Sunlit Bakery. As the village healer, talk with Pip, visit Old Maren at The Herbalist's Greenhouse (east door) and Soren at The Clockmaker's Workshop (west door), uncover what accidentally went into Otto's morning tea, and bring the waking cure back to the bakery.",
+            bible: "A golden autumn morning in the whimsical hilltop village of Brackenhollow just before the Harvest Festival. Kindly Master Baker Otto has fallen into a peaceful enchanted sleep in his armchair at The Sunlit Bakery. As the village healer, talk with Pip, visit Old Maren at The Herbalist's Greenhouse (east door off The Sunlit Bakery) and Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery), uncover what accidentally went into Otto's morning tea, and bring the waking cure back to the bakery.",
             clock: 9 * 60 + 10,
             eraDate: "Golden autumn morning (about 9:10 AM), Harvest Festival Day",
             spot: "standing in the warm sunlit bakery beside the oak counter",

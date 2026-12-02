@@ -71,14 +71,14 @@ enum TestScenarios {
 ? mentions Sensor Bay|Emil|Sato
 ? no-mentions slate-blue jumpsuit|navy command tunic
 ? max-qs 8
-> I head back to the bridge. ||
-? in-room The Bridge
-? here @Commander Tala Reyes
-? max-qs 9
-> I go into the sensor bay. ||
+> I head over to see Sato. ||
 ? in-room Sensor Bay
 ? clue pilot_motive
 ? here @Dr. Emil Sato
+? max-qs 8
+> I look at the bio scans. ||
+? stayed
+? no-mentions slate-blue jumpsuit|navy command tunic
 ? max-qs 8
 > || Nadia can mask a tractor pull inside an ion flare. Can we talk to the pilot on their shortwave radio?
 ? stayed

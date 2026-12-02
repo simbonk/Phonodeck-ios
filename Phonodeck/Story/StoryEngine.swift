@@ -1642,7 +1642,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-01-guided-adventures-v2"
+    static let build = "build 2026-12-01-guided-adventures-v3"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1762,6 +1762,9 @@ final class StoryEngine {
         }
         let trim = CharacterSet(charactersIn: " .,\"'\n")
         var place = JSONExtract.text(m["place"]).trimmingCharacters(in: trim)
+        if let paren = place.range(of: " (") {
+            place = String(place[..<paren.lowerBound]).trimmingCharacters(in: trim)
+        }
         let junkPlaces: Set<String> = ["", "stay", "stays", "staying", "here", "none", "no", "empty", "n/a", "somewhere new", "current", "current scene"]
         if junkPlaces.contains(place.lowercased()) || Self.echoesPrompt(place) { place = "" }
 
@@ -2118,6 +2121,11 @@ final class StoryEngine {
             decision.to = who.to
             decision.alsoTo = who.alsoTo
             decision.about = who.about
+            // If the player moved ("I head over to see Sato") and Q2 targeted someone in ANOTHER room,
+            // that is always leaving the current room—never an in-room walk beside the current partner.
+            if decision.move == .inRoom, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
+                decision.move = .leaveRoom
+            }
         }
 
         // Q3: Inquiry & specialist flags check (isolated from movement and targeting).
@@ -2237,7 +2245,13 @@ final class StoryEngine {
                   !visited.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) else { continue }
             visited.append(clean)
         }
-        let visitedLine = visited.isEmpty ? "(none)" : visited.joined(separator: "; ")
+        let visitedAnnotated: [String] = visited.map { placeName in
+            let occupants = a.whereabouts.filter {
+                $0.here == false && ($0.leftAt ?? "").caseInsensitiveCompare(placeName) == .orderedSame
+            }.map(\.name)
+            return occupants.isEmpty ? placeName : "\(placeName) (where \(occupants.joined(separator: ", ")) is)"
+        }
+        let visitedLine = visitedAnnotated.isEmpty ? "(none)" : visitedAnnotated.joined(separator: "; ")
         let recentGM = a.transcript.last(where: { $0.role == .gm })?.text ?? ""
         let recentBlock = recentGM.isEmpty ? "" : "\nRECENT STORY:\n" + String(recentGM.suffix(650))
 
@@ -2247,13 +2261,13 @@ final class StoryEngine {
         CURRENT SCENE: \(a.location)
         CURRENTLY TALKING WITH: \(talkingLine)
         IN THE BACKGROUND (ALREADY HERE in \(a.location), just not in your conversation yet): \(backgroundLine)
-        CONNECTED & VISITED PLACES (pick "return" to go to ANY of these existing rooms): \(visitedLine)\(recentBlock)
+        CONNECTED & VISITED PLACES (pick "return" to go to ANY of these existing rooms; use the room name before any parenthesis): \(visitedLine)\(recentBlock)
 
         THE PLAYER NOW SAYS: \(clip(input, 360))
 
         QUESTION: Where does the next moment take place?
         - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
-        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES (e.g. heading down to Engineering Deck, stepping into the Sensor Bay, visiting the Herbalist's Greenhouse, or returning to a previous room). Copy its EXACT name from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
+        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES—OR goes to see a person listed in one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay", "head down to engineering" -> "Engineering Deck"). Copy ONLY the room name (without the parenthesis) from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
         - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES. Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
 
         Also decide:
@@ -2263,7 +2277,7 @@ final class StoryEngine {
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
         Output ONLY one JSON object:
-        {"move":"stay, return, or new","place":"exact name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
+        {"move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
         The form:
         """
         let q0 = Date()
@@ -2339,7 +2353,7 @@ final class StoryEngine {
             recalled = found.filter { m in !shut.contains { m.lowercased().hasPrefix($0) } }.prefix(3).map { clip($0, 220) }
         }
 
-        return Inquiry.assemble(in: a, partner: partner, categories: categories, targets: targets, recalledMemories: recalled)
+        return Inquiry.assemble(in: a, partner: partner, categories: categories, targets: targets, recalledMemories: recalled, input: input)
     }
 
     /// Settles the scene before the reply is written: who the player is talking with, and (when the
@@ -3863,7 +3877,7 @@ final class StoryEngine {
         } else if going {
             notes.append("THE PLAYER IS MOVING: show them going where they said and what they find when they arrive. Nobody left behind comes along.")
         }
-        if playerAsks { notes.append("THE PLAYER ASKED A QUESTION: answer it in the opening lines, plainly and concretely.") }
+        if playerAsks { notes.append("THE PLAYER ASKED A QUESTION: answer it plainly and concretely through their reaction and spoken quotes.") }
         // "What was that?" right after the player told something happening ("A dog barks outside."):
         // what they told is what happened, so the answer is about that, not a new cause.
         if playerAsks, input.hasPrefix("I say:"),
