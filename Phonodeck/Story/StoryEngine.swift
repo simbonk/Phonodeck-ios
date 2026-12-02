@@ -1486,7 +1486,7 @@ final class StoryEngine {
         if !a.setup.goal.isEmpty { out.append("Goal: " + a.setup.goal) }
         out.append("Foveated story (read, yes/no pass, paint, lean rebuild) · " + Self.build)
         let modelLabel = (llm.loadedID ?? UserDefaults.standard.string(forKey: "selectedModel") ?? "none").components(separatedBy: "/").last ?? "none"
-        out.append("Model: \(modelLabel) · Voice: \(narrator.voiceSummary) · Character voices: \(VoiceCast.enabled ? "on" : "off")")
+        out.append("Model: \(modelLabel) · Voice: \(narrator.voiceSummary) · Read aloud: \(narrate ? "on" : "off") · Character voices: \(VoiceCast.enabled ? "on" : "off")")
         let qs: [String] = questionLogFor == a.id ? questionLog : []
         if !qs.isEmpty {
             var perTurn: [String: Int] = [:]
@@ -1524,6 +1524,7 @@ final class StoryEngine {
         if !a.carrying.isEmpty { out.append("- You have: " + a.carrying.joined(separator: "; ")) }
         if !a.feels.isEmpty { out.append("- You feel: " + a.feels) }
         if !a.progress.isEmpty { out.append("- Toward the goal: " + a.progress.joined(separator: " · ")) }
+        if !a.activeThreads.isEmpty { out.append("- Active threads: " + a.activeThreads.joined(separator: " · ")) }
         let here = Cards.props(a)
         if !here.isEmpty { out.append("- Props here: " + here.joined(separator: "; ")) }
         if !a.facts.isEmpty { out += ["", "## Facts on file (\(a.facts.count); each reply gets only the ones it needs)"] + a.facts.map { "- " + $0 } }
@@ -1650,7 +1651,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-think-first-v7"
+    static let build = "build 2026-12-02-gravity-wells-v8"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3413,6 +3414,8 @@ final class StoryEngine {
                     warnEarlyAction: warnEarlyActionThisTurn,
                     missionInInquiry: missionInInquiry
                 )
+            } else if !a.activeThreads.isEmpty {
+                events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
             }
             // Room background chores: only generate in open-ended Experience Simulator scenes
             // (never during guided CaseBoard missions, intimate 1-on-1 talks, or arrivals).
@@ -4203,8 +4206,16 @@ final class StoryEngine {
             let hands: [String] = ["you: " + (start.carrying.isEmpty ? "nothing" : start.carrying.joined(separator: ", "))]
                 + room.people.filter { $0.kind == .person }.map { $0.name + ": " + ($0.holding.isEmpty ? "nothing" : $0.holding.joined(separator: ", ")) }
             let was = start.whereabouts.first { Cards.first($0.name).lowercased() == Cards.first(focus).lowercased() }?.doing ?? ""
+            let activeThreadsHeader: String = (start.caseBoard == nil && !start.activeThreads.isEmpty)
+                ? "\nACTIVE THREADS BEFORE: " + start.activeThreads.joined(separator: "; ")
+                : ""
+            let threadSchema: String = start.caseBoard == nil
+                ? "\"new_thread\":\"ONLY if the player clearly committed to a new concrete plan, errand, or investigation in this turn, one short phrase (at most 10 words); usually empty\","
+                  + "\"closed_thread\":\"ONLY if one of ACTIVE THREADS BEFORE was just fulfilled or clearly dropped in this turn, repeat its short phrase; usually empty\"}"
+                : "\"new_thread\":\"always empty\",\"closed_thread\":\"always empty\"}"
             let q = "IN HAND BEFORE: " + hands.joined(separator: "; ")
                 + "\n" + focus + " WAS: " + (was.isEmpty ? "nothing in particular" : clip(was, 80))
+                + activeThreadsHeader
                 + "\nFill in this form about the moment, only from what THE PLAYER and THE STORY plainly say. Output ONLY one JSON object:\n"
                 + "{\"passed\":\"how long the moment took: " + steps.prefix(4).joined(separator: ", ") + "…\","
                 + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
@@ -4216,12 +4227,13 @@ final class StoryEngine {
                 + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
                 + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
                 + "\"npc_left\":\"exact name ONLY if a character plainly walked out of the room in this reply; otherwise empty\","
-                + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\"}\n"
+                + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
+                + threadSchema + "\n"
                 + "moved is [] unless a thing plainly changed hands to another person or was set down on a surface (clipping/pocketing one's own item at their hip or belt is NOT a transfer—leave moved []). facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
             rebuildStep = "What changed?"
             let t0 = Date()
             let raw = (try? await llm.complete(system: nil, prompt: base + q,
-                                               options: .init(maxTokens: 320, temperature: 0.2, repetitionPenalty: 1.1,
+                                               options: .init(maxTokens: 380, temperature: 0.2, repetitionPenalty: 1.1,
                                                               grammar: JSONGrammar.stateDiff(steps: steps, holders: holders)))) ?? ""
             noteQ("rebuild", "What changed?", raw, since: t0)
             times.append("What changed? " + String(format: "%.1fs", Date().timeIntervalSince(t0)))
@@ -4317,6 +4329,41 @@ final class StoryEngine {
                            reply.localizedCaseInsensitiveContains(Cards.first(givenName)) {
                             now.lore[i].known = true
                             filed.append(givenName + " gave their name")
+                        }
+                    }
+                }
+                // Dynamic player-initiated gravity threads for open-ended Experience Simulator (0 ms wait).
+                if start.caseBoard == nil {
+                    let closedThread = JSONExtract.text(m["closed_thread"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                    if closedThread.count > 4, !["nothing", "none", "n/a", "empty", "always empty"].contains(closedThread.lowercased()) {
+                        commit { now in
+                            let before = now.activeThreads.count
+                            now.activeThreads.removeAll {
+                                Self.similar($0, closedThread)
+                                    || Continuity.grounded(closedThread, in: Continuity.wordSet($0), share: 0.5)
+                                    || Continuity.grounded($0, in: Continuity.wordSet(closedThread), share: 0.5)
+                            }
+                            if now.activeThreads.count < before {
+                                filed.append("Thread closed: " + closedThread)
+                            }
+                        }
+                    }
+                    let newThread = JSONExtract.text(m["new_thread"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                    if newThread.count > 6, !Self.echoesPrompt(newThread),
+                       !newThread.contains("?"), !newThread.contains("\""), !newThread.contains("“"),
+                       !["nothing", "none", "n/a", "empty", "always empty"].contains(newThread.lowercased()),
+                       Continuity.grounded(newThread, in: Continuity.wordSet(playerSaid + " " + reply + " you your " + focus), share: 0.45) {
+                        commit { now in
+                            if !now.activeThreads.contains(where: {
+                                Self.similar($0, newThread)
+                                    || Continuity.grounded(newThread, in: Continuity.wordSet($0), share: 0.55)
+                            }) {
+                                now.activeThreads.append(clip(newThread, 90))
+                                if now.activeThreads.count > 2 {
+                                    now.activeThreads = Array(now.activeThreads.suffix(2))
+                                }
+                                filed.append("Active thread: " + newThread)
+                            }
                         }
                     }
                 }

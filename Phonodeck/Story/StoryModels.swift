@@ -403,6 +403,9 @@ struct Adventure: Codable, Identifiable, Hashable {
     var roomID: UUID?
     /// Optional guided-adventure clue & objective tracker (nil for open sandbox stories).
     var caseBoard: CaseBoard? = nil
+    /// Organic player-initiated intentions / active threads in open Experience Simulator stories
+    /// (empty during pure presence; created only when the player probes or commits to acting on a hint).
+    var activeThreads: [String] = []
 
     var playerTurns: Int { transcript.filter { $0.role == .player }.count }
     var isShort: Bool { minutes <= 15 }
@@ -418,7 +421,7 @@ struct Adventure: Codable, Identifiable, Hashable {
              summarisedTurns, goalProgress, mood, transcript, minutes, elapsed, lastSendAt, turnTimes, left, ended, report, lastDirector,
              notes, notesTurn, notesStale, bibleTurn, places, links, sequelOf, link, facts, fixes, nextMove, scene,
              storyTime, timeline, whereabouts, gmWait, clock, carrying, things, placeThings, nameless, checks, frames, placeSeen,
-             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard
+             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard, activeThreads
     }
 
     /// Tolerant: stories saved by an older version (with "cast" instead of "lore") still open.
@@ -456,6 +459,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         placeClock = v(.placeClock, [String: Int]()); between = v(.between, [String: [String]]())
         rooms = v(.rooms, [Room]()); roomID = try? c.decodeIfPresent(UUID.self, forKey: .roomID)
         caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
+        activeThreads = v(.activeThreads, [String]())
         talkSummary = v(.talkSummary, [String: String]()); talkSummarised = v(.talkSummarised, [String: Int]())
         opened = v(.opened, [String: Int]()); openedAt = v(.openedAt, [String: Int]())
     }
@@ -484,6 +488,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         try c.encode(placeClock, forKey: .placeClock); try c.encode(between, forKey: .between)
         try c.encode(rooms, forKey: .rooms); try c.encodeIfPresent(roomID, forKey: .roomID)
         try c.encodeIfPresent(caseBoard, forKey: .caseBoard)
+        try c.encode(activeThreads, forKey: .activeThreads)
         try c.encode(talkSummary, forKey: .talkSummary); try c.encode(talkSummarised, forKey: .talkSummarised)
         try c.encode(opened, forKey: .opened); try c.encode(openedAt, forKey: .openedAt)
         try c.encode(places, forKey: .places); try c.encode(links, forKey: .links)

@@ -598,17 +598,26 @@ enum ReadChecks {
             let mp = TurnRouter.movePrompt(in: orbit, input: "We head down to engineering together.", parts: nil)
             check(mp.contains("EXITS / OTHER ROOMS") && mp.contains("Engineering Deck") && mp.contains("Sensor Bay"),
                   "TurnRouter.movePrompt must list connected rooms under EXITS / OTHER ROOMS so going to Engineering Deck returns leave_room")
-            // Anti-spoiler: locked radio_channel detail must NOT appear in Emil's briefing before tractor_flare is discovered.
+            // v8: Opening scene must keep "18 minutes" inside the 280-char Fovea.clip window so opening never invents "seconds to intercept".
+            check(Fovea.clip(orbit.scene, 280).contains("18 minutes"),
+                  "Quiet Orbit Fovea.clip(scene, 280) must contain '18 minutes': \(Fovea.clip(orbit.scene, 280))")
+            // Anti-spoiler & presence-first: locked radio_channel detail must NOT appear in Emil's briefing before tractor_flare is discovered,
+            // and before any clue is discovered the briefing gives quiet presence space instead of a meta-objective checklist.
             if let b0 = orbit.caseBoard {
+                check(b0.clues.allSatisfy { !$0.pull.isEmpty },
+                      "All Quiet Orbit CaseClues should define a dynamic gravity pull")
+                let bridgeQuiet = b0.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
+                check(!bridgeQuiet.contains("MISSION OBJECTIVE:") && bridgeQuiet.contains("PRESENCE & GRAVITY") && bridgeQuiet.contains("SURFACE RIPPLE FOR COMMANDER TALA REYES"),
+                      "Fresh CaseBoard (0 clues) must be presence-first without loud MISSION OBJECTIVE checklist: \(bridgeQuiet)")
                 let preLines = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
                 check(!preLines.contains("pretending to be a distant island weather tower"),
                       "CaseBoard leaked locked radio_channel detail before unlock!")
                 check(b0.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay").isEmpty,
                       "radio_channel must NOT be eligible before tractor_flare is discovered")
-                // Room-scoping: Emil's Sensor Bay behavioural cue must NEVER leak into Engineering Deck.
+                // Room-scoping: Emil's Sensor Bay surface ripple must NEVER leak into Engineering Deck.
                 let wrongRoom = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(!wrongRoom.contains("BEHAVIOURAL CUE FOR DR. EMIL SATO"),
-                      "CaseBoard leaked Dr. Emil Sato's Sensor Bay cue into Engineering Deck!")
+                check(!wrongRoom.contains("SURFACE RIPPLE FOR DR. EMIL SATO"),
+                      "CaseBoard leaked Dr. Emil Sato's Sensor Bay surface ripple into Engineering Deck!")
             }
             // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval, clears stale addressee from previous room, and unlocks tractor_flare.
             orbit.location = "Engineering Deck"
@@ -623,6 +632,9 @@ enum ReadChecks {
             if var b = orbit.caseBoard {
                 let openedBridge = b.unlockOpen(room: "The Bridge", talkingTo: "Commander Tala Reyes", inspectedObjects: [])
                 check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Talking to Tala on Bridge should unlock orbital_decay")
+                let pullLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: openedBridge).joined(separator: "\n")
+                check(pullLines.contains("GRAVITY PULL") && pullLines.contains("NEVER tell the player to stay seated"),
+                      "Post-clue briefing must emit dynamic GRAVITY PULL and anti-sideline guardrail: \(pullLines)")
                 let openedEng = b.unlockOpen(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval", inspectedObjects: [])
                 check(openedEng.contains(where: { $0.id == "tractor_flare" }), "Talking to Nadia in Engineering should unlock tractor_flare")
                 check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Engineering Deck").isEmpty,
@@ -880,6 +892,7 @@ enum ReadChecks {
         if var cure = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(cure.rooms.count == 3, "The Apothecary's Cure should have 3 prebuilt rooms, got \(cure.rooms.count)")
             check(cure.caseBoard?.clues.count == 4, "The Apothecary's Cure should have 4 clues")
+            check(cure.caseBoard?.clues.allSatisfy({ !$0.pull.isEmpty }) == true, "All Apothecary's Cure clues should define a dynamic gravity pull")
             // Visiting Herbalist's Greenhouse rejoins Old Maren and unlocks moonleaf_gift, making Soren's botched_charm eligible.
             cure.location = "The Herbalist's Greenhouse"
             let rejoinedGreen = StoryEngine.rejoin(&cure)
@@ -897,11 +910,20 @@ enum ReadChecks {
             if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
                let openArc = arcs.first(where: { $0.id == "exp-living-session" }),
                let orbitWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
-               let speakeasyWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+               var speakeasyWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
                 check(orbitArc.matches(orbitWorld) && !orbitArc.matches(cure) && !orbitArc.matches(speakeasyWorld),
                       "orbit-full must match ONLY The Quiet Orbit")
                 check(openArc.matches(speakeasyWorld) && !openArc.matches(orbitWorld) && !openArc.matches(cure),
                       "exp-living-session must match ONLY open-ended Experience Simulator worlds")
+                // v8: Adventure.activeThreads Codable round-trip + backward compatibility when missing.
+                speakeasyWorld.activeThreads = ["Find out why Walter keeps glancing at the back door"]
+                if let encoded = try? JSONEncoder().encode(speakeasyWorld),
+                   let decoded = try? JSONDecoder().decode(Adventure.self, from: encoded) {
+                    check(decoded.activeThreads == speakeasyWorld.activeThreads,
+                          "Adventure.activeThreads must survive Codable round-trip: \(decoded.activeThreads)")
+                } else {
+                    check(false, "Adventure with activeThreads failed Codable round-trip")
+                }
                 let badReply = "Nadia gestures toward the console. \"Nadia's already capped the stabilizers.\""
                 let goodReply = "Tala taps her datapad. \"Nadia is monitoring the ion-flare right now.\""
                 check(TestRunner.hasSelfThirdPerson(reply: badReply, adventure: orbitWorld, focus: "Chief Engineer Nadia Koval") != nil,

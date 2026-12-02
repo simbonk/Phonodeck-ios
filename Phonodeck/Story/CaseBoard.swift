@@ -40,6 +40,8 @@ struct CaseClue: Codable, Hashable, Identifiable {
     var gateTarget: String = ""
     /// Natural-language topics/triggers for `.requiresClue` checks (falls back to `title` if empty).
     var trigger: String = ""
+    /// Dynamic gravity pull that activates ONLY once this clue is discovered (guides next organic step without spoilers).
+    var pull: String = ""
     var discovered: Bool = false
 
     init(
@@ -53,6 +55,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateKind: GateKind,
         gateTarget: String = "",
         trigger: String = "",
+        pull: String = "",
         discovered: Bool = false
     ) {
         self.id = id
@@ -65,11 +68,12 @@ struct CaseClue: Codable, Hashable, Identifiable {
         self.gateKind = gateKind
         self.gateTarget = gateTarget
         self.trigger = trigger
+        self.pull = pull
         self.discovered = discovered
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, discovered
+        case id, title, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, pull, discovered
     }
 
     init(from decoder: Decoder) throws {
@@ -84,6 +88,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateKind = try c.decode(GateKind.self, forKey: .gateKind)
         gateTarget = try c.decodeIfPresent(String.self, forKey: .gateTarget) ?? ""
         trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
+        pull = try c.decodeIfPresent(String.self, forKey: .pull) ?? ""
         discovered = try c.decodeIfPresent(Bool.self, forKey: .discovered) ?? false
     }
 }
@@ -309,7 +314,9 @@ struct CaseBoard: Codable, Hashable {
             return out
         }
 
-        if !missionInInquiry {
+        // Presence-first: before the player has uncovered any lead, give the scene room to breathe
+        // (no loud meta-objective checklist) while keeping anti-wreck guardrails and subtle surface ripples.
+        if !missionInInquiry, (discoveredCount > 0 || !newlyUnlocked.isEmpty || isReadyForFinale) {
             out.append("MISSION OBJECTIVE: \(objective)")
         }
 
@@ -335,7 +342,7 @@ struct CaseBoard: Codable, Hashable {
                     && !$0.hint.isEmpty
             }
             for c in lockedForPartner {
-                out.append("BEHAVIOURAL CUE FOR \(partner.uppercased()) (do NOT spoil their hidden secret yet): \(c.hint)")
+                out.append("SURFACE RIPPLE FOR \(partner.uppercased()) (secret gravity well — do NOT spoil unless they probe): \(c.hint)")
             }
         }
 
@@ -344,16 +351,25 @@ struct CaseBoard: Codable, Hashable {
         } else if warnEarlyAction {
             let pending = pendingLeadsSummary(in: a, excluding: room)
             let uncheckedText = pending.isEmpty ? "another room" : pending
-            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly and speak up in their own words—do NOT start a launch countdown or initiate the maneuver yet! Remind the player plainly that \(uncheckedText) still hasn't reported in, and ask once whether they want to check there first or commit right now without that report.")
+            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly and speak up in their own words—do NOT start a launch countdown or initiate the maneuver yet! Remind the player plainly that \(uncheckedText) still hasn't reported in, and ask once whether they want to check there in person first or commit right now without that report.")
         } else if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
             out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(who) confirm everything is ready and invite the player's final command or decision plainly.")
+        } else if discoveredCount == 0 && newlyUnlocked.isEmpty {
+            // Pure presence space before the player starts probing: never nag with a checklist,
+            // and never make suggestions that wreck or sideline the story.
+            out.append("PRESENCE & GRAVITY: Let the player soak in the room and talk naturally—do NOT dump a checklist of rooms or objectives until they probe or ask. Never invent fake errands or tell the player to stay put while you handle things remotely.")
         } else {
-            // Natural signposting toward ONLY the remaining unchecked rooms (never repeating the room you're already in).
+            // Active Gravity Well: pull the story organically toward remaining unchecked leads in person,
+            // never wrecking the story with fake delays or sidelining the player in their chair.
             let pending = pendingLeadsSummary(in: a, excluding: room)
+            let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
             if !pending.isEmpty {
-                out.append("HELPFUL SIGNPOST (mention naturally if the player asks what to do next or pauses): \(pending) still have reports or leads to check.")
-                out.append("PACING: Key reports are still pending in \(pending). Do NOT initiate the final rescue/action or invent a seconds-left launch countdown yet—focus on sharing \(who)'s piece of the picture and naturally pointing toward \(pending) when relevant.")
+                let pullHint = latestPull.isEmpty ? "Invite the player in person to check \(pending)." : latestPull
+                out.append("GRAVITY PULL (natural story momentum—never nag, never invent fake side-errands or tell the player to stay put while \(who) handles things remotely): \(pullHint) Remaining unchecked leads: \(pending).")
+                out.append("PACING: Key reports are still pending in \(pending). Do NOT initiate the final rescue/action or invent a seconds-left countdown yet—and NEVER tell the player to stay seated while \(who) coordinates them over comms. If the player agrees or asks what to do next, warmly encourage them to head to \(pending) in person.")
+            } else if !latestPull.isEmpty {
+                out.append("GRAVITY PULL: \(latestPull)")
             }
         }
         return out
