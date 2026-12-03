@@ -93,10 +93,10 @@ enum CuratedExperiences {
                     id: "orbital_decay",
                     title: "The Bridge Briefing",
                     hook: "A tiny wooden glider from uncontacted Caldera IV has 18 minutes before upper-atmosphere shear tears it apart, and the non-interference charter forbids exposing the Meridian.",
-                    detail: "A direct rescue or raw tractor beam would expose the Meridian and break the non-interference charter. Both Chief Nadia Koval in Engineering Deck (north lift) and Dr. Emil Sato in Sensor Bay (west door) have critical pieces waiting.",
+                    detail: "A direct rescue or raw tractor beam would expose the Meridian and break the non-interference charter—so before anything else, you need Chief Engineer Nadia Koval down in Engineering Deck (north lift) to figure out a hidden way to stabilize the glider.",
                     sourceKind: .person, sourceName: "Commander Tala Reyes", room: "The Bridge", gateKind: .collaborate,
                     trigger: "Ask Tala for options, about using a tractor beam, or what to do next",
-                    pull: "Head in person to Engineering Deck (north lift) to work out a hidden rescue rig with Nadia, and Sensor Bay (west door) to check Emil's bio-scans.",
+                    pull: "Head down in person to Engineering Deck (north lift) to work out a hidden stabilizer rig with Chief Engineer Nadia Koval.",
                     objectKeywords: ["datapad", "viewscreen", "tactical"],
                     nextPoles: ["tractor_flare"]
                 ),
@@ -107,7 +107,7 @@ enum CuratedExperiences {
                     detail: "You and Nadia work out a hidden fix: route a gentle stabilizing deflector pull inside the storm's natural upper-atmosphere ion flare so people below see only a faint aurora—and she starts charging the deflector capacitors on your order.",
                     sourceKind: .person, sourceName: "Chief Engineer Nadia Koval", room: "Engineering Deck", gateKind: .collaborate,
                     trigger: "Ask Nadia what to do, how to pull or steady the glider unseen, or check the deflector console",
-                    pull: "Now that the masked deflector is charging, head to Dr. Emil Sato in Sensor Bay (via The Bridge) to check the bio-scans before pulling blind—no need to hike back down to Engineering afterward.",
+                    pull: "Now that the masked deflector is charging, head to Dr. Emil Sato in Sensor Bay (via The Bridge, west door) to check the bio-scans before pulling blind—no need to hike back down to Engineering afterward.",
                     objectKeywords: ["deflector", "console", "relay"],
                     nextPoles: ["pilot_motive"]
                 ),
@@ -124,7 +124,7 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Nadia's aurora-masked deflector pull is charged and Emil's open coastal weather channel is ready! Confirm plainly that the crew is standing by for the Captain's final rescue order (masked pull + talking the pilot down as a distant weather tower to the island clinic), and the moment the Captain gives the order, play out the complete, triumphant rescue!",
-            signpost: "Check Engineering Deck (north lift) for Nadia and Sensor Bay (west door) for Emil."
+            signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (north lift) for Nadia, then Sensor Bay (west door) for Emil."
         )
     }
 
@@ -136,10 +136,10 @@ enum CuratedExperiences {
                     id: "morning_errands",
                     title: "The Bakery: Otto's Slumber",
                     hook: "Master Baker Otto is fast asleep in his armchair just before the Harvest Festival and young apprentice Pip can't wake him.",
-                    detail: "Otto fell asleep right after sipping his spiced festival tea—and earlier this morning he spoke with Old Maren at The Herbalist's Greenhouse (east door) and Soren at The Clockmaker's Workshop (west door).",
+                    detail: "Otto fell asleep right after sipping his spiced festival tea—there is a strange sweet herb scent lingering in the cup that only Old Maren at The Herbalist's Greenhouse (east door) would recognize.",
                     sourceKind: .person, sourceName: "Pip", room: "The Sunlit Bakery", gateKind: .collaborate,
                     trigger: "Ask Pip what happened to Otto or check the half-drunk spiced teacup",
-                    pull: "Visit Old Maren in The Herbalist's Greenhouse (east door) to check the herb scent, and Soren in The Clockmaker's Workshop (west door).",
+                    pull: "Head east in person to Old Maren at The Herbalist's Greenhouse (east door) to identify the strange herb scent in Otto's tea.",
                     objectKeywords: ["teacup", "cup", "tea"],
                     nextPoles: ["moonleaf_gift"]
                 ),
@@ -150,7 +150,7 @@ enum CuratedExperiences {
                     detail: "Old Maren recognizes the sweet scent of sleepy silver-poppy, snips you a glowing moonleaf sprig for the waking draught, and mentions Soren stopped by yesterday asking for a calming herb and whispered with Otto this morning.",
                     sourceKind: .person, sourceName: "Old Maren", room: "The Herbalist's Greenhouse", gateKind: .collaborate,
                     trigger: "Ask Old Maren about Otto's enchanted sleep, the spiced tea, or waking herbs",
-                    pull: "Head over to Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery) to ask kindly about Otto's morning tea.",
+                    pull: "Now head over to Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery) to ask kindly about Otto's morning tea.",
                     objectKeywords: ["moonleaf", "pot", "bench", "herb"],
                     nextPoles: ["botched_charm"]
                 ),
@@ -167,7 +167,7 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "You have both Old Maren's moonleaf sprig and Soren's amber counter-tincture! Return to The Sunlit Bakery and brew the waking draught to play out a joyful finale as Master Baker Otto yawns awake just as the Harvest Festival bells chime!",
-            signpost: "Visit Old Maren in The Herbalist's Greenhouse (east door) and Soren in The Clockmaker's Workshop (west door), then return to The Sunlit Bakery."
+            signpost: "Start with Pip in The Sunlit Bakery, then visit Old Maren in The Herbalist's Greenhouse (east door), then Soren in The Clockmaker's Workshop (west door), and return to The Sunlit Bakery."
         )
     }
 

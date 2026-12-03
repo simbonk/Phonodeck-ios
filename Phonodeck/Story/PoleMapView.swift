@@ -127,22 +127,23 @@ struct PoleMapView: View {
             Divider()
             ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
                 let isHere = !currentRoom.isEmpty && clue.room.caseInsensitiveCompare(currentRoom) == .orderedSame
+                let isNext = board.nextClue?.id == clue.id
                 HStack(alignment: .top, spacing: 8) {
                     Text("\(idx + 1)")
                         .font(.caption2.bold().monospacedDigit())
                         .frame(width: 20, height: 20)
                         .background(
-                            (clue.discovered ? Color.green : (clue.stage == .hooked ? Theme.accent : Theme.fg.opacity(0.12))).opacity(clue.discovered || clue.stage == .hooked ? 0.22 : 1),
+                            (clue.discovered ? Color.green : (isNext ? Theme.accent : Theme.fg.opacity(0.12))).opacity(clue.discovered || isNext ? 0.22 : 1),
                             in: Circle()
                         )
-                        .foregroundStyle(clue.discovered ? .green : (clue.stage == .hooked ? Theme.accent : Theme.dim))
+                        .foregroundStyle(clue.discovered ? .green : (isNext ? Theme.accent : Theme.dim))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(clue.title)
                                 .font(.caption.bold())
-                                .foregroundStyle(clue.discovered || isHere ? Theme.fg : Theme.dim)
-                            if isHere && !clue.discovered {
-                                Text("HERE")
+                                .foregroundStyle(clue.discovered || isNext ? Theme.fg : Theme.dim)
+                            if isNext && !clue.discovered {
+                                Text(isHere ? "HERE" : "NEXT")
                                     .font(.caption2.bold())
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(Theme.accent.opacity(0.22), in: Capsule())
@@ -157,10 +158,14 @@ struct PoleMapView: View {
                             Text("Something hidden to uncover with \(clue.sourceName) here.")
                                 .font(.caption)
                                 .foregroundStyle(Theme.accent)
-                        } else {
+                        } else if isNext {
                             Text("\(clue.room.isEmpty ? "Explore" : clue.room) · \(clue.sourceName)")
                                 .font(.caption)
-                                .foregroundStyle(Theme.dim.opacity(0.8))
+                                .foregroundStyle(Theme.fg.opacity(0.85))
+                        } else {
+                            Text("\(clue.room.isEmpty ? "Later" : clue.room) · \(clue.sourceName)")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dim.opacity(0.7))
                         }
                     }
                 }

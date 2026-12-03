@@ -915,10 +915,10 @@ final class TestRunner {
         let here = a.whereabouts.filter { $0.here != false }.map(\.name).joined(separator: ", ")
         let missionLine: String = {
             guard let b = a.caseBoard else { return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone somewhere." }
-            let pending = b.pendingLeadsSummary(excluding: a.location)
+            let nextStep = b.nextStepLead(in: a, from: a.location)
             if b.resolved { return "Mission complete! Congratulate the crew warmly." }
             if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear, decisive final command now!" }
-            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) leads gathered). Goal: \(b.objective)" + (pending.isEmpty ? "" : " Unchecked rooms: \(pending).")
+            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)" + (nextStep.isEmpty ? "" : " Next step: \(nextStep).")
         }()
         let prompt = """
         You are a real human voice player playing an interactive audio story on your phone (turn \(turnInSession)).

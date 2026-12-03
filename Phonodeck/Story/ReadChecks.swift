@@ -631,12 +631,31 @@ enum ReadChecks {
             check(arr.to == "Chief Engineer Nadia Koval" && arr.autoEngageIndex != nil,
                   "resolveArrivalAddressee must drop stale previous-room addressee 'Dr. Emil Sato' and engage Nadia: \(arr)")
             if var b = orbit.caseBoard {
-                // Plot Point 1 on Bridge: resolving orbital_decay emits DISCOVERY UNLOCKED and NEXT STEP.
+                // Plot Point 1 on Bridge: resolving orbital_decay emits DISCOVERY UNLOCKED and NEXT STEP
+                // pointing strictly to Engineering Deck (ONLY one option — never Sensor Bay or Emil yet!).
                 let openedBridge = [b.discover(id: "orbital_decay")].compactMap { $0 }
                 check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Resolving orbital_decay on Bridge should mark it resolved")
                 let pullLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: openedBridge).joined(separator: "\n")
-                check(pullLines.contains("DISCOVERY UNLOCKED") && pullLines.contains("NEXT STEP:") && pullLines.contains("stay seated"),
-                      "Post-discovery briefing must emit DISCOVERY UNLOCKED, NEXT STEP, and anti-sideline guardrail: \(pullLines)")
+                check(pullLines.contains("DISCOVERY UNLOCKED") && pullLines.contains("NEXT STEP:") && pullLines.contains("stay seated")
+                      && pullLines.contains("Engineering Deck") && !pullLines.contains("Sensor Bay") && !pullLines.contains("Emil"),
+                      "Bridge Beat 1 must point ONLY to Engineering Deck (no two options / no Sensor Bay): \(pullLines)")
+                var bridgeAdv = orbit
+                bridgeAdv.location = "The Bridge"
+                bridgeAdv.caseBoard = b
+                let bridgeStatus = b.statusSummary(in: bridgeAdv)
+                check(bridgeStatus.contains("Next step: Engineering Deck (Chief Engineer Nadia Koval)")
+                      && !bridgeStatus.contains("Sensor Bay") && !bridgeStatus.contains("Other rooms:"),
+                      "Bridge statusSummary after Beat 1 must show ONLY Engineering Deck as next step: \(bridgeStatus)")
+                // Out-of-order guard: visiting Sensor Bay before Engineering Deck must NOT hook pilot_motive
+                // and must redirect ONLY to Engineering Deck first (zero Sensor Bay spoilers).
+                let earlySensorHook = b.hookLocal(room: "Sensor Bay", talkingTo: "Dr. Emil Sato")
+                check(earlySensorHook.isEmpty && b.activeLocalPole(room: "Sensor Bay", talkingTo: "Dr. Emil Sato") == nil,
+                      "Visiting Sensor Bay out of order before Engineering Deck must NOT hook or activate pilot_motive")
+                let earlySensorLines = b.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
+                check(earlySensorLines.contains("NEXT STEP FIRST:") && earlySensorLines.contains("Engineering Deck (Chief Engineer Nadia Koval, via The Bridge)")
+                      && !earlySensorLines.contains("feverish child") && !earlySensorLines.contains("weather channel"),
+                      "Early Sensor Bay visit must redirect cleanly to Engineering Deck first without spoilers: \(earlySensorLines)")
+
                 // Plot Point 2 in Engineering Deck: silent arrival hooks tractor_flare WITHOUT solving it or pushing to Sensor Bay!
                 let hookedEng = b.hookLocal(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval")
                 check(hookedEng.contains(where: { $0.id == "tractor_flare" && $0.stage == .hooked && !$0.discovered }),
@@ -677,12 +696,12 @@ enum ReadChecks {
                 check(CaseBoard.shouldCheckCommit(board: b, arrivedNow: false, spokeOnArrival: false, input: "I say: \"Masked pull green light\""),
                       "CaseBoard.shouldCheckCommit should check non-question command once 2 leads are in")
                 let warnLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], warnEarlyAction: true).joined(separator: "\n")
-                check(warnLines.contains("EARLY COMMAND — WARN ONCE IN CHARACTER") && warnLines.contains("Sensor Bay (Dr. Emil Sato)"),
-                      "warnEarlyAction briefing must warn in character about unchecked Sensor Bay (Dr. Emil Sato)")
+                check(warnLines.contains("EARLY COMMAND — WARN ONCE IN CHARACTER") && warnLines.contains("Sensor Bay (Dr. Emil Sato, via The Bridge)"),
+                      "warnEarlyAction briefing must warn in character about next step Sensor Bay (Dr. Emil Sato, via The Bridge): \(warnLines)")
                 check(!warnLines.contains("feverish child") && !warnLines.contains("shortwave"),
                       "warnEarlyAction briefing must NEVER leak locked clue details")
                 let exploreLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(exploreLines.contains("NEXT STEP:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato)"),
+                check(exploreLines.contains("NEXT STEP:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato, via The Bridge)"),
                       "Exploration briefing must include NEXT STEP pointing to Sensor Bay: \(exploreLines)")
                 let partialExec = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
                 check(partialExec.contains("EXECUTE FINALE NOW") && partialExec.contains("some reports were never checked"),
@@ -698,8 +717,8 @@ enum ReadChecks {
                       "Inquiry.parseCategories must map mission/options to .mission with needsStep2=false")
                 let missionInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.mission], targets: Inquiry.Targets())
                 let missionText = missionInq.sections.joined(separator: "\n")
-                check(missionText.contains("Still unchecked: Sensor Bay (Dr. Emil Sato, via The Bridge)") && !missionText.contains("Wearing (exact)"),
-                      "Inquiry.assemble(.mission) should report unchecked Sensor Bay via The Bridge with zero person outfits: \(missionText)")
+                check(missionText.contains("Next step: Sensor Bay (Dr. Emil Sato, via The Bridge)") && !missionText.contains("Other rooms:") && !missionText.contains("Wearing (exact)"),
+                      "Inquiry.assemble(.mission) should report single Next step Sensor Bay via The Bridge with zero person outfits: \(missionText)")
                 let awayTalaInq = Inquiry.assemble(in: orbit, partner: "Chief Engineer Nadia Koval", categories: [.activity, .relationship], targets: Inquiry.Targets(people: ["Commander Tala Reyes"]))
                 let awayText = awayTalaInq.sections.joined(separator: "\n")
                 check(!awayText.contains("Wearing (exact)") && !awayText.contains("Looks:"),
@@ -928,14 +947,21 @@ enum ReadChecks {
                 check(!sorenCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("counter-tincture"),
                       "Soren's depths must NOT spoil the counter-tincture before discovery")
             }
-            // Visiting Herbalist's Greenhouse rejoins Old Maren and hooks moonleaf_gift.
+            // Visiting Herbalist's Greenhouse rejoins Old Maren; sequential order enforces Beat 1 -> Beat 2 -> Beat 3.
             cure.location = "The Herbalist's Greenhouse"
             let rejoinedGreen = StoryEngine.rejoin(&cure)
             check(rejoinedGreen.contains("Old Maren"), "Moving to Herbalist's Greenhouse should rejoin Old Maren: \(rejoinedGreen)")
             if var b = cure.caseBoard {
+                // Out-of-order guard: visiting Greenhouse before Beat 1 (Bakery) must NOT hook moonleaf_gift yet.
+                check(b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren").isEmpty,
+                      "Visiting Greenhouse before Bakery Beat 1 must NOT hook moonleaf_gift out of order")
+                let openedBakery = [b.discover(id: "morning_errands")].compactMap { $0 }
+                let bakeryBrief = b.briefingLines(in: cure, partner: "Pip", room: "The Sunlit Bakery", newlyUnlocked: openedBakery).joined(separator: "\n")
+                check(bakeryBrief.contains("The Herbalist's Greenhouse") && !bakeryBrief.contains("Soren") && !bakeryBrief.contains("Clockmaker"),
+                      "Bakery Beat 1 must point ONLY to Old Maren's Greenhouse (no Soren / two options): \(bakeryBrief)")
                 let hookedGreen = b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren")
                 check(hookedGreen.contains(where: { $0.id == "moonleaf_gift" && $0.stage == .hooked }),
-                      "Silent arrival at Greenhouse must hook moonleaf_gift")
+                      "Silent arrival at Greenhouse after Beat 1 must hook moonleaf_gift")
                 let openedGreen = [b.discover(id: "moonleaf_gift")].compactMap { $0 }
                 check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Collaborating with Old Maren should resolve moonleaf_gift")
                 // Portable .phonodeck Blueprint export, resetForExport, numbered blueprintMarkdown, & custom-story parseBlueprint.

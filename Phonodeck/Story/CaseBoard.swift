@@ -252,6 +252,16 @@ struct CaseBoard: Codable, Hashable {
         return copy
     }
 
+    /// The single active plot point in strict blueprint order (1 → 2 → 3 → Finale).
+    /// Returns `nil` once all plot points are discovered (ready for Finale).
+    var nextClueIndex: Int? {
+        clues.firstIndex { !$0.discovered }
+    }
+
+    var nextClue: CaseClue? {
+        nextClueIndex.map { clues[$0] }
+    }
+
     /// Plot points currently waiting on discovery in this room (`.hooked`).
     func hookedClues(in room: String = "") -> [CaseClue] {
         clues.filter { c in
@@ -259,162 +269,145 @@ struct CaseBoard: Codable, Hashable {
         }
     }
 
-    /// Active `.collaborate` plot point held by `partner` in `room` that is not yet resolved
-    /// (either `.unseen` or `.hooked`, and whose optional prerequisite `gateTarget` is satisfied).
+    /// Active `.collaborate` plot point held by `partner` in `room` — strictly the single
+    /// `nextClue` in blueprint order so plot points always happen in sequence (1 → 2 → 3 → Finale).
     func activeLocalPole(room: String, talkingTo partner: String) -> CaseClue? {
-        guard !partner.isEmpty else { return nil }
-        return clues.first { c in
-            c.stage != .resolved
+        guard !partner.isEmpty, let c = nextClue else { return nil }
+        guard c.stage != .resolved
                 && c.gateKind == .collaborate
                 && c.sourceKind == .person
                 && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
                 && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
                 && (c.gateTarget.isEmpty || clue(id: c.gateTarget)?.discovered == true)
-        }
+        else { return nil }
+        return c
     }
 
-    /// Marks matching `.unseen` `.collaborate` plot points in `room` as `.hooked` (present in room,
-    /// hidden discovery not yet triggered)—used on silent arrivals or off-topic banter.
+    /// Marks the active `.unseen` `.collaborate` plot point (`nextClue`) in `room` as `.hooked`
+    /// (present in room, hidden discovery not yet triggered)—used on silent arrivals or off-topic banter.
     @discardableResult
     mutating func hookLocal(room: String, talkingTo partner: String) -> [CaseClue] {
-        guard !partner.isEmpty else { return [] }
-        var hooked: [CaseClue] = []
-        for i in clues.indices where clues[i].stage == .unseen && clues[i].gateKind == .collaborate {
-            let c = clues[i]
-            let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
-            let prereqOK = c.gateTarget.isEmpty || (clue(id: c.gateTarget)?.discovered == true)
-            guard inRoom && prereqOK && c.sourceKind == .person else { continue }
-            if c.sourceName.caseInsensitiveCompare(partner) == .orderedSame {
-                clues[i].stage = .hooked
-                hooked.append(clues[i])
-            }
-        }
-        return hooked
+        guard !partner.isEmpty, let i = nextClueIndex else { return [] }
+        let c = clues[i]
+        guard c.stage == .unseen && c.gateKind == .collaborate && c.sourceKind == .person else { return [] }
+        let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
+        let prereqOK = c.gateTarget.isEmpty || (clue(id: c.gateTarget)?.discovered == true)
+        guard inRoom && prereqOK && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame else { return [] }
+        clues[i].stage = .hooked
+        return [clues[i]]
     }
 
-    /// Spoiler-free list of other rooms that still hold undiscovered plot points.
+    /// Spoiler-free single next room in strict blueprint order (at most 1 room, never two options).
     func pendingRooms(excluding room: String = "") -> [String] {
-        var seen: [String] = []
-        for c in clues where !c.discovered && !c.room.isEmpty {
-            if !room.isEmpty, c.room.caseInsensitiveCompare(room) == .orderedSame { continue }
-            if !seen.contains(where: { $0.caseInsensitiveCompare(c.room) == .orderedSame }) {
-                seen.append(c.room)
-            }
-        }
-        return seen
+        guard let next = nextClue, !next.room.isEmpty else { return [] }
+        if !room.isEmpty, next.room.caseInsensitiveCompare(room) == .orderedSame { return [] }
+        return [next.room]
     }
 
-    /// Spoiler-free summary of unchecked rooms and who to see there (e.g. "Sensor Bay (Dr. Emil Sato, via The Bridge)").
-    /// NEVER reveals any hidden discovery text.
-    func pendingLeadsSummary(in a: Adventure? = nil, excluding room: String = "") -> String {
-        let rooms = pendingRooms(excluding: room)
-        guard !rooms.isEmpty else { return "" }
+    /// Spoiler-free single next step destination (e.g. "Engineering Deck (Chief Engineer Nadia Koval)"
+    /// or "Sensor Bay (Dr. Emil Sato, via The Bridge)"). NEVER lists two options or leaks hidden details.
+    func nextStepLead(in a: Adventure? = nil, from room: String = "") -> String {
+        guard let next = nextClue, !next.room.isEmpty else { return "" }
+        if !room.isEmpty, next.room.caseInsensitiveCompare(room) == .orderedSame { return "" }
+        let r = next.room
         let curRoom = a?.rooms.first(where: { $0.name.caseInsensitiveCompare(room) == .orderedSame }) ?? a?.room
         let directExits = (curRoom?.doors ?? []).map { $0.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return rooms.map { r in
-            var holders: [String] = []
-            for c in clues where !c.discovered && c.sourceKind == .person && c.room.caseInsensitiveCompare(r) == .orderedSame {
-                if !holders.contains(where: { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }) {
-                    holders.append(c.sourceName)
-                }
-            }
-            var route = ""
-            if !directExits.isEmpty,
-               !directExits.contains(where: { $0.caseInsensitiveCompare(r) == .orderedSame }),
-               let via = directExits.first {
-                route = ", via \(via)"
-            }
-            if holders.isEmpty {
-                return route.isEmpty ? r : "\(r) (\(route.dropFirst(2)))"
-            }
-            return "\(r) (\(holders.joined(separator: ", "))\(route))"
-        }.joined(separator: ", ")
+        var route = ""
+        if !directExits.isEmpty,
+           !directExits.contains(where: { $0.caseInsensitiveCompare(r) == .orderedSame }),
+           let via = directExits.first {
+            route = ", via \(via)"
+        }
+        if next.sourceKind == .person, !next.sourceName.isEmpty {
+            return "\(r) (\(next.sourceName)\(route))"
+        }
+        return route.isEmpty ? r : "\(r) (\(route.dropFirst(2)))"
     }
 
-    /// Plot points held by `partner` (in `room`, if specified) gated by `.requiresClue` whose prerequisite is resolved.
+    /// Spoiler-free summary of the single next room & person in order (alias for `nextStepLead`).
+    func pendingLeadsSummary(in a: Adventure? = nil, excluding room: String = "") -> String {
+        nextStepLead(in: a, from: room)
+    }
+
+    /// Active `.requiresClue` plot point held by `partner` (strictly `nextClue` in order).
     func eligibleConfrontations(talkingTo partner: String, room: String = "") -> [CaseClue] {
-        guard !partner.isEmpty else { return [] }
-        return clues.filter { c in
-            !c.discovered
+        guard !partner.isEmpty, let c = nextClue else { return [] }
+        guard !c.discovered
                 && c.sourceKind == .person
                 && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
                 && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
                 && c.gateKind == .requiresClue
-                && (clue(id: c.gateTarget)?.discovered == true)
-        }
+                && (c.gateTarget.isEmpty || clue(id: c.gateTarget)?.discovered == true)
+        else { return [] }
+        return [c]
     }
 
-    /// Unlocks `.open` clues when talking directly to their holder or inspecting their object.
+    /// Unlocks `.open` plot point when it is the active `nextClue` in order.
     @discardableResult
     mutating func unlockOpen(room: String, talkingTo partner: String, inspectedObjects: [String]) -> [CaseClue] {
-        var unlocked: [CaseClue] = []
-        for i in clues.indices where !clues[i].discovered && clues[i].gateKind == .open {
-            let c = clues[i]
-            let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
-            guard inRoom else { continue }
-            switch c.sourceKind {
-            case .person:
-                if !partner.isEmpty, c.sourceName.caseInsensitiveCompare(partner) == .orderedSame {
-                    clues[i].stage = .resolved
-                    unlocked.append(clues[i])
-                }
-            case .object:
-                let objMatch = inspectedObjects.contains {
-                    $0.localizedCaseInsensitiveContains(c.sourceName) || c.sourceName.localizedCaseInsensitiveContains($0)
-                }
-                if objMatch {
-                    clues[i].stage = .resolved
-                    unlocked.append(clues[i])
-                }
-            case .item:
-                break
+        guard let i = nextClueIndex else { return [] }
+        let c = clues[i]
+        guard !c.discovered && c.gateKind == .open else { return [] }
+        let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
+        guard inRoom else { return [] }
+        switch c.sourceKind {
+        case .person:
+            if !partner.isEmpty, c.sourceName.caseInsensitiveCompare(partner) == .orderedSame {
+                clues[i].stage = .resolved
+                return [clues[i]]
             }
+        case .object:
+            let objMatch = inspectedObjects.contains {
+                $0.localizedCaseInsensitiveContains(c.sourceName) || c.sourceName.localizedCaseInsensitiveContains($0)
+            }
+            if objMatch {
+                clues[i].stage = .resolved
+                return [clues[i]]
+            }
+        case .item:
+            break
         }
-        return unlocked
+        return []
     }
 
-    /// Unlocks clues gated by `.trust` when `person` warms up in `rebuild`.
+    /// Unlocks `.trust` plot point when it is the active `nextClue` and `person` warms up in `rebuild`.
     @discardableResult
     mutating func unlockByTrust(person: String) -> [CaseClue] {
-        guard !person.isEmpty else { return [] }
-        var unlocked: [CaseClue] = []
-        for i in clues.indices where !clues[i].discovered && clues[i].gateKind == .trust {
-            let target = clues[i].gateTarget.isEmpty ? clues[i].sourceName : clues[i].gateTarget
-            if target.caseInsensitiveCompare(person) == .orderedSame {
-                clues[i].stage = .resolved
-                unlocked.append(clues[i])
-            }
+        guard !person.isEmpty, let i = nextClueIndex else { return [] }
+        let c = clues[i]
+        guard !c.discovered && c.gateKind == .trust else { return [] }
+        let target = c.gateTarget.isEmpty ? c.sourceName : c.gateTarget
+        if target.caseInsensitiveCompare(person) == .orderedSame {
+            clues[i].stage = .resolved
+            return [clues[i]]
         }
-        return unlocked
+        return []
     }
 
-    /// Unlocks clues gated by `.requiresItem` (or `.item` source) when the player takes or hands over `item`.
+    /// Unlocks `.requiresItem` (or `.item` source) plot point when it is the active `nextClue`.
     @discardableResult
     mutating func unlockByItem(_ item: String, recipient: String = "") -> [CaseClue] {
         let low = item.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !low.isEmpty else { return [] }
-        var unlocked: [CaseClue] = []
-        for i in clues.indices where !clues[i].discovered {
-            let c = clues[i]
-            if c.sourceKind == .item {
-                let target = c.sourceName.lowercased()
-                if low.contains(target) || target.contains(low) {
-                    clues[i].stage = .resolved
-                    unlocked.append(clues[i])
-                    continue
-                }
-            }
-            if c.gateKind == .requiresItem {
-                let target = c.gateTarget.lowercased()
-                let itemMatch = !target.isEmpty && (low.contains(target) || target.contains(low))
-                let recMatch = recipient.isEmpty || c.sourceKind != .person || c.sourceName.caseInsensitiveCompare(recipient) == .orderedSame
-                if itemMatch && recMatch {
-                    clues[i].stage = .resolved
-                    unlocked.append(clues[i])
-                }
+        guard !low.isEmpty, let i = nextClueIndex else { return [] }
+        let c = clues[i]
+        guard !c.discovered else { return [] }
+        if c.sourceKind == .item {
+            let target = c.sourceName.lowercased()
+            if low.contains(target) || target.contains(low) {
+                clues[i].stage = .resolved
+                return [clues[i]]
             }
         }
-        return unlocked
+        if c.gateKind == .requiresItem {
+            let target = c.gateTarget.lowercased()
+            let itemMatch = !target.isEmpty && (low.contains(target) || target.contains(low))
+            let recMatch = recipient.isEmpty || c.sourceKind != .person || c.sourceName.caseInsensitiveCompare(recipient) == .orderedSame
+            if itemMatch && recMatch {
+                clues[i].stage = .resolved
+                return [clues[i]]
+            }
+        }
+        return []
     }
 
     /// Marks a plot point's hidden discovery as uncovered by ID.
@@ -515,41 +508,49 @@ struct CaseBoard: Codable, Hashable {
             out.append("ALREADY UNCOVERED: \(lines)")
         }
 
-        // 4. Optional subtle cue for secret `.requiresClue` beats in this room.
-        if !partner.isEmpty {
-            let lockedSecrets = clues.filter {
-                !$0.discovered
-                    && $0.gateKind == .requiresClue
-                    && $0.sourceKind == .person
-                    && $0.sourceName.caseInsensitiveCompare(partner) == .orderedSame
-                    && ($0.room.isEmpty || $0.room.caseInsensitiveCompare(room) == .orderedSame)
-                    && !$0.hint.isEmpty
-            }
-            for c in lockedSecrets {
-                out.append("SUBTLE CUE FOR \(who.uppercased()) (do NOT spoil unless asked): \(c.hint)")
-            }
+        // 4. Optional subtle cue for the active `.requiresClue` beat in this room (only if it is `nextClue`).
+        if !partner.isEmpty, let c = nextClue,
+           !c.discovered,
+           c.gateKind == .requiresClue,
+           c.sourceKind == .person,
+           c.sourceName.caseInsensitiveCompare(partner) == .orderedSame,
+           (c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame),
+           !c.hint.isEmpty {
+            out.append("SUBTLE CUE FOR \(who.uppercased()) (do NOT spoil unless asked): \(c.hint)")
         }
 
-        // 5. Next step / Finale / Quiet presence.
+        // 5. Next step / Finale / Quiet presence (strictly ONE step in order — never two options).
         if isReadyForFinale, !finalePrompt.isEmpty {
             out.append("READY FOR FINALE: \(finalePrompt)")
             out.append("PACING: Everything is ready—do NOT invent extra errands or waiting steps; invite the player's final command plainly.")
-        } else if discoveredCount == 0 && newlyUnlocked.isEmpty {
-            out.append("PRESENCE FIRST: Let the player soak in the room and talk naturally—do NOT dump a checklist of rooms until they ask, and never tell them to stay put while you handle things remotely.")
-        } else {
-            let pending = pendingLeadsSummary(in: a, excluding: room)
-            let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
-            if !pending.isEmpty {
-                let nextLine = latestPull.isEmpty ? "Encourage the player in person to check \(pending)." : latestPull
-                out.append("NEXT STEP: \(nextLine) (Still unchecked: \(pending) — never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
-            } else if !latestPull.isEmpty {
-                out.append("NEXT STEP: \(latestPull)")
+        } else if let next = nextClue {
+            let nextInThisRoom = next.room.isEmpty || next.room.caseInsensitiveCompare(room) == .orderedSame
+            if nextInThisRoom {
+                out.append("PRESENCE FIRST: Let the player soak in the room and talk naturally—do NOT dump a list of rooms or choices until they ask, and never tell them to stay put while you handle things remotely.")
+            } else {
+                let nextLead = nextStepLead(in: a, from: room)
+                let isLaterBeatRoom = newlyUnlocked.isEmpty && clues.contains {
+                    !$0.discovered && $0.id != next.id && !$0.room.isEmpty
+                        && $0.room.caseInsensitiveCompare(room) == .orderedSame
+                }
+                if isLaterBeatRoom, !nextLead.isEmpty {
+                    out.append("NEXT STEP FIRST: The player came here early before completing \(nextLead). Have \(who) greet them naturally, say things on their end aren't ready yet (do NOT reveal or invent any findings here), and send them ONLY to \(nextLead) first. Never offer two options or split up.")
+                } else {
+                    let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
+                    if !nextLead.isEmpty {
+                        let nextLine = latestPull.isEmpty ? "Encourage the player in person to head to \(nextLead) next." : latestPull
+                        out.append("NEXT STEP: \(nextLine) (Go ONLY to \(nextLead) next — focus on this single step in order, never present two options or split up, never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
+                    } else if !latestPull.isEmpty {
+                        out.append("NEXT STEP: \(latestPull)")
+                    }
+                }
             }
         }
         return out
     }
 
-    /// Spoiler-free status summary for `Inquiry`. NEVER prints locked beat titles or hidden details.
+    /// Spoiler-free status summary for `Inquiry`. NEVER prints locked beat titles, hidden details,
+    /// or multiple parallel room options—only the single next step in order.
     func statusSummary(in a: Adventure) -> String {
         var lines: [String] = ["Goal: \(objective)"]
         if discoveredClues.isEmpty {
@@ -557,23 +558,20 @@ struct CaseBoard: Codable, Hashable {
         } else {
             lines.append("Discovered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) — \($0.detail)" }.joined(separator: "; "))
         }
-        let hereHooked = hookedClues(in: a.location)
-        if !hereHooked.isEmpty {
-            lines.append("Still unresolved right here in \(a.location) — work it out with the person here before moving on.")
-        }
         if resolved {
             lines.append("Status: Complete!")
         } else if isReadyForFinale {
             lines.append("Status: All key discoveries are in — ready for the player's final command.")
-        } else if hereHooked.isEmpty {
-            let pending = pendingLeadsSummary(in: a, excluding: a.location)
-            if !pending.isEmpty {
-                lines.append("Still unchecked: \(pending).")
+        } else if let next = nextClue {
+            let nextInThisRoom = next.room.isEmpty || next.room.caseInsensitiveCompare(a.location) == .orderedSame
+            if nextInThisRoom {
+                lines.append("Current step: right here in \(a.location) with \(next.sourceName) — work this out here before moving on.")
+            } else {
+                let nextLead = nextStepLead(in: a, from: a.location)
+                if !nextLead.isEmpty {
+                    lines.append("Next step: \(nextLead).")
+                }
             }
-        }
-        let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
-        if !connected.isEmpty {
-            lines.append("Other rooms: \(connected.joined(separator: ", ")).")
         }
         return lines.joined(separator: " ")
     }
@@ -711,8 +709,9 @@ struct CaseBoard: Codable, Hashable {
         }
         let goal = a.setup.goal.isEmpty ? (a.setup.hook.isEmpty ? a.setup.describe : a.setup.hook) : a.setup.goal
         return """
-        Design a simple 4-Plot-Point blueprint (3 hidden discoveries + 1 finale) for this interactive audio story.
-        Keep each plot point crystal clear in plain English: what's on the surface, the ONE hidden thing to discover there, and what triggers moving on to the next plot point.
+        Design a simple, strictly sequential 4-Plot-Point blueprint (3 hidden discoveries in order + 1 finale) for this interactive audio story.
+        Everything happens in strict order: Plot Point 1 → Plot Point 2 → Plot Point 3 → Finale.
+        Keep each plot point crystal clear in plain English: what's on the surface, the ONE hidden thing to discover there, and what triggers moving on to ONLY the single next plot point (never offer two rooms or parallel options at once).
 
         TITLE: \(a.title)
         PREMISE: \(Fovea.clip(a.bible, 380))
@@ -722,7 +721,7 @@ struct CaseBoard: Codable, Hashable {
         \(castLines)
 
         Output ONLY one JSON object matching this exact schema:
-        {"objective":"one clear sentence summarizing the story","poles":[{"id":"short_id","title":"spoiler-free short title","room":"exact place name","holder":"exact character name from CAST","scene":"what is on the surface before discovery","hidden":"the hidden truth or breakthrough discovered here","trigger":"what the player asks or checks to uncover it","next_step":"where this naturally sends the player next","next":["next_id"]}],"finale":"what happens once all discoveries are in and the player makes their final call"}
+        {"objective":"one clear sentence summarizing the story","poles":[{"id":"short_id","title":"spoiler-free short title","room":"exact place name","holder":"exact character name from CAST","scene":"what is on the surface before discovery","hidden":"the hidden truth or breakthrough discovered here","trigger":"what the player asks or checks to uncover it","next_step":"sends the player to ONLY the single next room/person in order (never two options)","next":["next_id"]}],"finale":"what happens once all discoveries are in and the player makes their final call"}
         The form:
         """
     }
@@ -777,9 +776,6 @@ struct CaseBoard: Codable, Hashable {
             let nextStep = JSONExtract.text(pm["next_step"]).isEmpty
                 ? JSONExtract.text(pm["pull"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 : JSONExtract.text(pm["next_step"]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let nextIDs = ((pm["next"] as? [Any]) ?? []).map {
-                JSONExtract.text($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            }.filter { !$0.isEmpty && $0 != id }
 
             clues.append(CaseClue(
                 id: id,
@@ -794,20 +790,15 @@ struct CaseBoard: Codable, Hashable {
                 gateTarget: isSecret ? requiresRaw : "",
                 trigger: Fovea.clip(trigger.isEmpty ? title : trigger, 160),
                 pull: Fovea.clip(nextStep, 220),
-                nextPoles: nextIDs
+                nextPoles: []
             ))
             seenIDs.insert(id)
         }
 
         guard clues.count >= 2 else { return nil }
-        let validIDs = Set(clues.map(\.id))
+        // Wire strictly linear order (1 → 2 → 3 → Finale): never branching or parallel options.
         for i in clues.indices {
-            clues[i].nextPoles = clues[i].nextPoles.filter { validIDs.contains($0) }
-        }
-        if clues.allSatisfy({ $0.nextPoles.isEmpty }) {
-            for i in 0..<(clues.count - 1) {
-                clues[i].nextPoles = [clues[i + 1].id]
-            }
+            clues[i].nextPoles = (i + 1 < clues.count) ? [clues[i + 1].id] : []
         }
 
         let finaleText = finale.isEmpty

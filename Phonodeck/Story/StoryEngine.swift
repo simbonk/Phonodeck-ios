@@ -1675,7 +1675,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-simple-beats-v10"
+    static let build = "build 2026-12-02-ordered-beats-v11"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3472,6 +3472,9 @@ final class StoryEngine {
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
+                if let mIdx = inquiryResult.sections.firstIndex(where: { $0.hasPrefix("Mission & clues status") }) {
+                    inquiryResult.sections[mIdx] = "Mission & clues status (ground truth):\n  - " + board.statusSummary(in: a)
+                }
                 let missionInInquiry = inquiryResult.sections.contains(where: { $0.hasPrefix("Mission & clues status") })
                 events += board.briefingLines(
                     in: a,
