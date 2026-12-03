@@ -98,7 +98,19 @@ struct StoryView: View {
                             .lineLimit(1)
                     }
                 }
-                Text(a.title).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(a.title).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
+                    if let board = a.caseBoard {
+                        let done = board.resolved
+                        let ready = board.isReadyForFinale && !done
+                        Text(done ? "Complete ✓" : (ready ? "Ready" : "\(board.discoveredCount)/\(board.clues.count)"))
+                            .font(.caption2.bold().monospacedDigit())
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background((done || ready ? Color.green : Theme.accent).opacity(0.16), in: Capsule())
+                            .foregroundStyle(done || ready ? .green : Theme.accent)
+                            .fixedSize()
+                    }
+                }
             }
             Spacer(minLength: 6)
             if hasAudio {
@@ -277,6 +289,9 @@ struct StoryView: View {
                         Text("The story hasn't started yet. Go back and build it again.").foregroundStyle(Theme.dim).italic()
                             .frame(maxWidth: .infinity)
                     }
+                    if a.caseBoard?.resolved == true && !a.ended {
+                        missionCompleteCard
+                    }
                     if a.ended {
                         Button { continuing = a } label: {
                             Text("The adventure is complete. Tap Continue for the next part.").italic()
@@ -310,6 +325,9 @@ struct StoryView: View {
             .onChange(of: a.transcript.count) {
                 if a.transcript.last?.role != .gm { follow = true }   // the player just spoke: show what comes next
                 if follow { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            }
+            .onChange(of: a.caseBoard?.resolved == true) { _, done in
+                if done, follow { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: engine.pendingInput) {
                 if engine.pendingInput != nil { follow = true; withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
@@ -635,17 +653,57 @@ struct StoryView: View {
         .padding(.vertical, 2)
     }
 
-    private func endedBar(_ a: Adventure) -> some View {
-        // One button: Continue sets up the next part, linked to this one, at whatever length you pick.
-        Button { continuing = a } label: {
-            Label("Continue", systemImage: "arrow.right")
-                .bold().lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
+    private var missionCompleteCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "trophy.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.green)
+                Text("Mission Complete")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.green)
+                Spacer()
+            }
+            Text("You pulled it off! Keep chatting in the epilogue as long as you like, or wrap up and put the mission away.")
+                .font(.footnote)
+                .foregroundStyle(Theme.fg.opacity(0.9))
+            Button {
+                engine.completeAndClose()
+            } label: {
+                Label("Complete & Return Home", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 38)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .foregroundStyle(.black)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(Theme.accent)
-        .foregroundStyle(Theme.onAccent)
-        .disabled(engine.busy)
-        .accessibilityHint("Starts the next part of the story with the same cast and world")
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.green.opacity(0.45)))
+    }
+
+    private func endedBar(_ a: Adventure) -> some View {
+        HStack(spacing: 10) {
+            Button { engine.close() } label: {
+                Label("Done", systemImage: "checkmark")
+                    .bold().lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(.bordered)
+            .disabled(engine.busy)
+            .accessibilityHint("Closes the finished story and returns to the home screen")
+
+            Button { continuing = a } label: {
+                Label("Continue", systemImage: "arrow.right")
+                    .bold().lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .foregroundStyle(Theme.onAccent)
+            .disabled(engine.busy)
+            .accessibilityHint("Starts the next part of the story with the same cast and world")
+        }
         .padding(12)
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity)

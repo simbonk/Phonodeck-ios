@@ -268,6 +268,8 @@ final class StoryEngine {
     private var pickedThisTurn = ""
     /// Set when executingFinale ran on this turn; verified in background rebuild before marking `board.resolved = true`.
     private var pendingFinaleResolutionThisTurn = false
+    /// IDs of CaseBoard plot points unlocked this turn, checked in background rebuild so stalled "stand by" replies auto-redeliver.
+    private var pendingDeliveryClueIDsThisTurn: [String] = []
 
     /// Read replies aloud as they are written.
     var narrate: Bool { didSet { UserDefaults.standard.set(narrate, forKey: "narrate") } }
@@ -1634,17 +1636,40 @@ final class StoryEngine {
         }
     }
 
-    /// Asks the Game Master to wrap up now, with a final reply.
+    /// Asks the Game Master to wrap up now, with a final reply (or marks complete immediately if the guided mission already resolved).
     func endNow() {
         guard var a = adventure, !a.ended, !busy else { return }
         a.minutes = max(1, Int(a.elapsed / 60))
         a.left = 0
+        if a.caseBoard?.resolved == true {
+            stopAll()
+            a.ended = true
+            adventure = a
+            library.save(a)
+            return
+        }
         adventure = a
         busy = true
         currentTask = Task {
             defer { busy = false }
             await runTurn(input: "(The player wants to end the story now. Bring it to its ending in this reply.)", hidden: false, forceFinal: true)
         }
+    }
+
+    /// Marks a resolved guided mission as finished, saves it to the Library, and returns cleanly to Home.
+    func completeAndClose() {
+        memoryJob?.cancel()
+        stopAll()
+        AmbientSoundscape.shared.stop()
+        handsFree = false
+        if var a = adventure {
+            a.minutes = max(1, Int(a.elapsed / 60))
+            a.left = 0
+            a.ended = true
+            if a.caseBoard != nil { a.caseBoard?.resolved = true }
+            library.save(a)
+        }
+        adventure = nil
     }
 
     func undo() {
@@ -1675,7 +1700,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-ordered-beats-v11"
+    static let build = "build 2026-12-02-climax-polish-v12"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2698,6 +2723,7 @@ final class StoryEngine {
         castActionThisTurn = TurnRouter.CastAction()
         pickedThisTurn = ""
         pendingFinaleResolutionThisTurn = false
+        pendingDeliveryClueIDsThisTurn = []
         arrivedThisTurn = false
         arrivedTogetherThisTurn = false
         arrivedHintType = nil
@@ -2973,10 +2999,19 @@ final class StoryEngine {
                 if let tr = transition {
                     switch tr.mode {
                     case .stay:
+                        routedThisTurn?.move = .stay
+                        let engagedHere = a.whereabouts.filter { $0.here != false && $0.engaged == true }
                         if var r = read {
                             r.going = ""
                             r.newPlace = ""
+                            if r.to.isEmpty, let first = engagedHere.first {
+                                r.to = first.name
+                                routedThisTurn?.to = first.name
+                            }
                             read = r
+                        }
+                        if routedThisTurn?.inquiry == false, Inquiry.shouldRun(input: input, parts: partsThisTurn) {
+                            routedThisTurn?.inquiry = true
                         }
                         step("Where does the next scene take place? → staying in " + a.location)
                     case .returning:
@@ -3159,7 +3194,7 @@ final class StoryEngine {
         }
 
         // 3. Paint.
-        let going = arrivedNow || routedThisTurn?.move == .leaveRoom
+        let going = arrivedNow
         var notes = groundedNotes(a, input: input, going: going, opening: opening, playerNarrates: playerNarrates, playerAsks: playerAsks)
         if arrivedNow {
             let publicPatronHint = a.caseBoard == nil
@@ -3373,6 +3408,7 @@ final class StoryEngine {
                 var newlyHooked: [CaseClue] = []
                 let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if !(arrivedNow && !spokeOnArrival) {
+                    newlyUnlocked += board.takeUndelivered(room: a.location, talkingTo: partnerNow)
                     newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
                 } else if !inquiryResult.targets.objects.isEmpty {
                     newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: "", inspectedObjects: inquiryResult.targets.objects)
@@ -3433,6 +3469,7 @@ final class StoryEngine {
                     }
                 }
                 unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
+                pendingDeliveryClueIDsThisTurn = newlyUnlocked.map(\.id)
                 for c in newlyHooked {
                     step("Story pole [Stage A] → " + c.title)
                 }
@@ -3458,7 +3495,13 @@ final class StoryEngine {
                         if board.isReadyForFinale || board.warnedEarlyAction {
                             executingFinaleThisTurn = true
                             pendingFinaleResolutionThisTurn = true
-                            maxOut = max(maxOut, 620)
+                            board.finaleAttempts += 1
+                            maxOut = max(maxOut, 650)
+                            events.removeAll {
+                                $0.hasPrefix("THE PLAYER ASKED A QUESTION:")
+                                    || $0.hasPrefix("THE PLAYER IS MOVING:")
+                                    || $0.hasPrefix("The player asks about ")
+                            }
                             step("Mission finale → executing resolution")
                         } else {
                             warnEarlyActionThisTurn = true
@@ -3572,7 +3615,7 @@ final class StoryEngine {
                                               events: events, kept: kept, talkTo: talk ? (read?.to ?? "") : nil,
                                               also: alsoTo, reach: physicalThisTurn,
                                               inquirySections: inquiryResult.sections)
-            system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk)
+            system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk, executingFinale: executingFinaleThisTurn)
                 + "\n\n" + sceneCtx
             lead = Fovea.playerTurn(
                 input: input,
@@ -4165,9 +4208,9 @@ final class StoryEngine {
             adventure = now
         }
 
-        // Post-verified mission resolution (runs ONLY on the 1 turn where executingFinale fired,
-        // in background rebuild with 0 ms player wait): confirms the story actually finished the
-        // objective before locking `board.resolved = true`, so a false positive can never brick a run.
+        // Post-verified mission resolution (runs ONLY on the turn where executingFinale fired,
+        // in background rebuild with 0 ms player wait): confirms the story carried out the objective,
+        // and guarantees resolution on a 2nd finale order (`finaleAttempts >= 2`) so no run ever loops forever.
         if pendingFinaleResolutionThisTurn {
             pendingFinaleResolutionThisTurn = false
             if let board = (adventure ?? start).caseBoard, !board.resolved, !reply.isEmpty {
@@ -4181,12 +4224,46 @@ final class StoryEngine {
                 )) ?? ""
                 noteQ("rebuild", "Did the mission resolve?", vraw, since: v0)
                 guard !Task.isCancelled else { return }
-                let didResolve = CaseBoard.parseResolutionCheck(vraw)
-                asked.append("Did the mission resolve? → " + (didResolve ? "yes" : "no (still active)"))
+                let verified = CaseBoard.parseResolutionCheck(vraw)
+                let didResolve = verified || board.finaleAttempts >= 2
+                asked.append("Did the mission resolve? → " + (didResolve ? (verified ? "yes" : "yes (confirmed on 2nd finale command)") : "no (still active)"))
                 if didResolve {
                     commit { now in
                         now.caseBoard?.resolved = true
-                        filed.append("Mission resolved (verified in reply)")
+                        filed.append("Mission resolved")
+                    }
+                    if let saved = adventure { library.save(saved) }
+                }
+            }
+        }
+
+        // Background discovery-delivery safety net (0 ms player wait): if an NPC dramatized
+        // "Please stand by / running scan now" without actually revealing an unlocked discovery,
+        // flag `needsRedelivery` so their very next reply delivers it automatically without prodding.
+        if !pendingDeliveryClueIDsThisTurn.isEmpty {
+            let checkIDs = pendingDeliveryClueIDsThisTurn
+            pendingDeliveryClueIDsThisTurn = []
+            if let board = (adventure ?? start).caseBoard, !board.resolved, !reply.isEmpty {
+                for cid in checkIDs {
+                    guard let clue = board.clue(id: cid) else { continue }
+                    let dq = CaseBoard.verifyDeliveryPrompt(clue: clue, reply: reply)
+                    let d0 = Date()
+                    rebuildStep = "Was \(clue.title) shared?"
+                    let draw = (try? await llm.complete(
+                        system: nil,
+                        prompt: dq,
+                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.deliveryCheck)
+                    )) ?? ""
+                    noteQ("rebuild", "Was \(clue.title) shared?", draw, since: d0)
+                    guard !Task.isCancelled else { return }
+                    let delivered = CaseBoard.parseDeliveryCheck(draw)
+                    asked.append("Was \(clue.title) shared? → " + (delivered ? "yes" : "not yet (queued for next reply)"))
+                    if !delivered {
+                        commit { now in
+                            if let idx = now.caseBoard?.clues.firstIndex(where: { $0.id == cid }) {
+                                now.caseBoard?.clues[idx].needsRedelivery = true
+                            }
+                        }
                     }
                 }
             }
@@ -4234,17 +4311,17 @@ final class StoryEngine {
                 let q = "You keep a short running summary of a conversation in an audio story, between the player (\"you\") and " + c.name + roleOf(c) + "."
                     + "\nTHE SUMMARY SO FAR: " + (old.isEmpty ? "(nothing yet)" : old)
                     + "\nWHAT CAME NEXT:\n" + lines
-                    + "\nQUESTION: Rewrite the summary so it takes in what came next, in at most 80 words. Keep what matters later: what each asked and answered, what " + Cards.first(c.name) + " told about themselves or hinted at, anything promised or left hanging, and how things stand between you. Only what the lines say. Call the player \"you\" (\"you asked about...\"). When it runs long, drop small talk first.\nOutput ONLY one JSON object:\n{\"summary\":\"at most 80 words\"}\nThe form:"
+                    + "\nQUESTION: Rewrite the summary using ONLY facts and words explicitly present in THE SUMMARY SO FAR and WHAT CAME NEXT (1 to 3 short sentences, at most 70 words). NEVER invent topics, numbers, fuel, warnings, or questions not written above. Call the player \"you\".\nOutput ONLY one JSON object:\n{\"summary\":\"at most 70 words\"}\nThe form:"
                 let q0 = Date()
                 rebuildStep = label
-                let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 170, temperature: 0.2, repetitionPenalty: 1.1,
-                                                                                     grammar: JSONGrammar.text("summary", chars: 560)))) ?? ""
+                let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 150, temperature: 0.1, repetitionPenalty: 1.1,
+                                                                                     grammar: JSONGrammar.text("summary", chars: 520)))) ?? ""
                 noteQ("rebuild", label, raw, since: q0)
                 guard !Task.isCancelled else { return }
                 var sum = JSONExtract.text(JSONExtract.plainKeys(JSONExtract.object(raw) ?? Self.salvageJSON(raw))["summary"])
-                sum = sum.split(separator: " ").prefix(90).joined(separator: " ")
+                sum = sum.split(separator: " ").prefix(80).joined(separator: " ")
                 let source = Continuity.wordSet(old + " " + lines + " you your yourself " + c.name + " " + c.role)
-                if sum.count > 20, !Self.echoesPrompt(sum), Continuity.grounded(sum, in: source, share: 0.5) {
+                if sum.count > 20, !Self.echoesPrompt(sum), Continuity.grounded(sum, in: source, share: 0.68) {
                     asked.append(label + " → " + sum)
                     commit { now in
                         now.talkSummary[key] = sum
@@ -5664,9 +5741,10 @@ final class StoryEngine {
 
         // If you moved alone up to a booth/bar/spot right beside another NPC, engage them automatically—
         // EXCEPT when you explicitly turned to face your current partner (e.g. sitting in the captain's chair facing Tala).
-        let keepsTargetFacing: Bool = !targetName.isEmpty && !arr.facing.isEmpty && (
-            arr.facing.caseInsensitiveCompare(targetName) == .orderedSame
-            || Cards.first(arr.facing).caseInsensitiveCompare(Cards.first(targetName)) == .orderedSame
+        let effectiveTarget = !targetName.isEmpty ? targetName : (engagedCompanions.first?.name ?? "")
+        let keepsTargetFacing: Bool = !effectiveTarget.isEmpty && !arr.facing.isEmpty && (
+            arr.facing.caseInsensitiveCompare(effectiveTarget) == .orderedSame
+            || Cards.first(arr.facing).caseInsensitiveCompare(Cards.first(effectiveTarget)) == .orderedSame
         )
         if engagedPerson == nil, !keepsTargetFacing, !arr.companionComes, relocated, let meNow = afterMeCheck {
             let approached = r.people
@@ -6493,9 +6571,9 @@ final class StoryEngine {
         t = t.replacingOccurrences(of: #"(?m)^\s*(#+ .*|\*\*?(Game Master|GM|Narrator)\*?\*?:?\s*)$"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"^(Game Master|GM|Narrator):\s*"#, with: "", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\[GAME MASTER BRIEFING[\s\S]*?END OF BRIEFING\]"#, with: "", options: .regularExpression)
-        // Strip inline markdown emphasis (*clink*, **softly**) so audio prose never shows raw asterisks.
-        t = t.replacingOccurrences(of: #"\*\*([^*\n]{1,80})\*\*"#, with: "$1", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"\*([^*\n]{1,80})\*"#, with: "$1", options: .regularExpression)
+        // Strip inline markdown emphasis (*clink*, **softly**, *'Operation Silent Glide...'*) so audio prose never shows raw asterisks.
+        t = t.replacingOccurrences(of: #"\*\*([^*\n]{1,400})\*\*"#, with: "$1", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\*([^*\n]{1,400})\*"#, with: "$1", options: .regularExpression)
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
         // If generation ever hits maxTokens mid-sentence, trim back cleanly to the last finished sentence
         // (balancing any open quote) so audio narration never cuts off mid-word.
@@ -6952,7 +7030,14 @@ final class StoryEngine {
         guard let brace = text.firstIndex(of: "{") else { return [:] }
         let c = Array(text[brace...])
         var out: [String: Any] = [:]
-        func readString(_ i: inout Int) -> String? {   // c[i] is the opening quote
+        func isQuote(_ ch: Character) -> Bool { ch == "\"" || ch == "'" }
+        func nextSignificant(_ from: Int) -> Character? {
+            var k = from
+            while k < c.count, c[k].isWhitespace { k += 1 }
+            return k < c.count ? c[k] : nil
+        }
+        func readString(_ i: inout Int) -> String? {   // c[i] is the opening quote (" or ')
+            let open = c[i]
             var j = i + 1, buf = ""
             while j < c.count {
                 if c[j] == "\\", j + 1 < c.count {
@@ -6961,7 +7046,22 @@ final class StoryEngine {
                     j += 2
                     continue
                 }
-                if c[j] == "\"" { i = j + 1; return buf }
+                if open == "\"" {
+                    if c[j] == "\"" { i = j + 1; return buf }
+                    if c[j] == "'", let nx = nextSignificant(j + 1), nx == ":" {
+                        i = j + 1
+                        return buf
+                    }
+                } else {
+                    if c[j] == "'", let nx = nextSignificant(j + 1), [":", ",", "}", "]"].contains(nx) {
+                        i = j + 1
+                        return buf
+                    }
+                    if c[j] == "\"", let nx = nextSignificant(j + 1), [":", ",", "}", "]"].contains(nx) {
+                        i = j + 1
+                        return buf
+                    }
+                }
                 buf.append(c[j]); j += 1
             }
             return nil
@@ -7001,13 +7101,13 @@ final class StoryEngine {
             guard i < c.count else { break }
             if c[i] == "}" { break }
             if c[i] == "," { i += 1; continue }
-            guard c[i] == "\"", let key = readString(&i) else { break }
+            guard isQuote(c[i]), let key = readString(&i) else { break }
             skipSpace(&i)
             guard i < c.count, c[i] == ":" else { break }
             i += 1
             skipSpace(&i)
             guard i < c.count else { break }
-            if c[i] == "\"" {
+            if isQuote(c[i]) {
                 guard let v = readString(&i) else { break }
                 out[key] = v
             } else if c[i] == "[" {
@@ -7019,7 +7119,7 @@ final class StoryEngine {
                     guard i < c.count else { break }
                     if c[i] == "]" { i += 1; closed = true; break }
                     if c[i] == "," { i += 1; continue }
-                    if c[i] == "\"" {
+                    if isQuote(c[i]) {
                         if let v = readString(&i) { items.append(v); continue }
                         break
                     }

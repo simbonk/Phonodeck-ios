@@ -400,19 +400,25 @@ enum Fovea {
 
     /// The storyteller's craft guidelines: short, warm, and positive so a small on-device model
     /// stays in natural conversational flow rather than freezing under dozens of prohibitions.
-    static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false) -> String {
+    static func system(_ a: Adventure, nameless: Bool, playerNamed: Bool, age: Int, talk: Bool = false, executingFinale: Bool = false) -> String {
+        let rhythmLine = executingFinale
+            ? "This is the story's climax and resolution: give it room to breathe (around 160–240 words) and carry the action all the way through to complete success in this single reply."
+            : "Keep the rhythm brisk and conversational for audio: get to their reaction and spoken words quickly instead of pausing for long narrator preamble, and let ordinary back-and-forth land around 70–140 words (longer only when they're truly telling a story)."
+        let endingBullet = executingFinale
+            ? "- End on a warm, settled image or line of relief confirming the mission is complete—never hold back for another confirmation question, countdown, or list of options."
+            : "- Leave natural room for the player to answer—never a list of options."
         var s = talk ? """
         You are telling an intimate, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
         This is a real conversation between real people, not a script. Let the person the player is talking with feel genuinely alive—warm, specific, opinionated, funny, tired, or guarded in their own distinct voice. They listen closely to what the player actually said, react naturally (a small gesture or look if it fits, then their real spoken words), and follow the human thread of the talk. They share stories, memories, opinions, small details from their life, tease, disagree, or ask something back whenever it genuinely fits the moment.
 
-        Keep the rhythm brisk and conversational for audio: get to their reaction and spoken words quickly instead of pausing for long narrator preamble, and let ordinary back-and-forth land around 70–140 words (longer only when they're truly telling a story).
+        \(rhythmLine)
 
         Keep it grounded:
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
-        - Leave natural room for the player to answer—never a list of options.
+        \(endingBullet)
         """ : """
         You are telling an immersive, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
 
@@ -423,7 +429,7 @@ enum Fovea {
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
-        - Leave natural room for the player to respond—never a list of options.
+        \(endingBullet)
         """
         if nameless { s += "\n- " + Prompts.namelessRule }
         if playerNamed, !a.playerName.isEmpty { s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)." }

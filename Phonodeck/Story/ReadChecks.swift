@@ -778,19 +778,46 @@ enum ReadChecks {
                       "statusSummary must NEVER leak hidden Sensor Bay discovery while hooked: \(hookedSummary)")
                 let unlockedSensor = [b.discover(id: "pilot_motive")].compactMap { $0 }
                 check(b.isReadyForFinale, "Resolving 3/3 discoveries should activate isReadyForFinale")
+                // 3rd discovery turn itself must highlight DISCOVERY UNLOCKED + NEXT STEP without burying it under READY FOR FINALE.
+                let sensorUnlockLines = b.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: unlockedSensor).joined(separator: "\n")
+                check(sensorUnlockLines.contains("DISCOVERY UNLOCKED") && sensorUnlockLines.contains("NEVER stall") && sensorUnlockLines.contains("NEXT STEP:")
+                      && !sensorUnlockLines.contains("READY FOR FINALE:"),
+                      "3rd discovery turn must spotlight DISCOVERY UNLOCKED without stacking READY FOR FINALE: \(sensorUnlockLines)")
+                // Undelivered discovery safety net: if rebuild marks needsRedelivery=true, takeUndelivered re-queues it once.
+                if let sIdx = b.clues.firstIndex(where: { $0.id == "pilot_motive" }) {
+                    b.clues[sIdx].needsRedelivery = true
+                }
+                let redelivered = b.takeUndelivered(room: "Sensor Bay", talkingTo: "Dr. Emil Sato")
+                check(redelivered.count == 1 && redelivered.first?.id == "pilot_motive"
+                      && b.takeUndelivered(room: "Sensor Bay", talkingTo: "Dr. Emil Sato").isEmpty,
+                      "takeUndelivered must return stalled discovery once and clear needsRedelivery")
+                check(CaseBoard.parseDeliveryCheck(#"{"why":"Emil revealed the mother, feverish child, and coastal weather channel.","delivered":"yes"}"#)
+                      && !CaseBoard.parseDeliveryCheck(#"{"why":"Emil only said please stand by, running bio-scan now.","delivered":"no"}"#),
+                      "parseDeliveryCheck must distinguish delivered discovery from 'stand by' stall")
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: unlockedSensor.count, input: "I say: \"Let's do this\""),
                       "CaseBoard.shouldCheckCommit must skip turns that just unlocked a new mission lead")
                 let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(readyLines.contains("READY FOR FINALE:") && readyLines.contains("PACING:"),
-                      "Once ready for finale, briefingLines must emit READY FOR FINALE and PACING: \(readyLines)")
+                check(readyLines.contains("READY FOR FINALE:") && readyLines.contains("PACING:") && readyLines.contains("coastal weather channel"),
+                      "Once ready for finale, briefingLines must emit READY FOR FINALE, PACING, and unclipped coastal weather channel: \(readyLines)")
                 check(CaseBoard.parseConfrontation(#"{"asked":"yes"}"#) && !CaseBoard.parseConfrontation(#"{"asked":"no"}"#),
                       "CaseBoard.parseConfrontation failed")
                 check(CaseBoard.parseFinaleCommand(#"{"execute":"yes"}"#) && !CaseBoard.parseFinaleCommand(#"{"execute":"no"}"#),
                       "CaseBoard.parseFinaleCommand failed")
                 let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(execLines.contains("EXECUTE FINALE NOW:") && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:"),
-                      "Executing finale briefing must instruct complete resolution without pre-decision text")
+                check(execLines.contains("CLIMAX PAYOFF:") && execLines.contains("EXECUTE FINALE NOW:")
+                      && execLines.contains("coastal weather channel")
+                      && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:"),
+                      "Executing finale briefing must include CLIMAX PAYOFF, unclipped discoveries, and EXECUTE FINALE NOW without pre-decision text: \(execLines)")
+                let finaleSys = Fovea.system(orbit, nameless: false, playerNamed: false, age: 0, talk: true, executingFinale: true)
+                check(finaleSys.contains("160–240 words") && !finaleSys.contains("Leave natural room for the player to answer"),
+                      "Fovea.system(executingFinale: true) must switch to climax resolution pacing without leaving an open prompt")
+                let longFinaleReply = String(repeating: "The aurora-masked cushion holds steady across the storm clouds. ", count: 22) + "The glider touches down safely beside the island clinic lanterns."
+                let longVq = CaseBoard.verifyResolutionPrompt(objective: b.objective, reply: longFinaleReply)
+                check(longVq.contains("island clinic lanterns"),
+                      "verifyResolutionPrompt must NOT clip 1500-char finale replies before their ending")
+                b.finaleAttempts = 2
                 b.resolved = true
+                check(b.resetForExport().finaleAttempts == 0, "resetForExport must reset finaleAttempts to 0")
                 let doneLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
                 check(doneLines.contains("MISSION COMPLETE:") && !doneLines.contains("READY FOR FINALE:"),
                       "Resolved CaseBoard briefing must switch to MISSION COMPLETE epilogue")
@@ -817,7 +844,7 @@ enum ReadChecks {
                 check(nadiaItem.contains("at Engineering Deck") && !nadiaItem.contains("beside you"),
                       "Fovea.items must use leftAt for elsewhere characters, never 'beside you': \(nadiaItem)")
             }
-            // Sitting in the captain's command chair while facing Tala must NOT hijack focus to Oren.
+            // Sitting in the captain's command chair while facing Tala must NOT hijack focus to Oren (even when silent move leaves targetName empty!).
             if var bridgeOrbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
                 if var br = bridgeOrbit.room, let pi = br.things.firstIndex(where: { $0.kind == .player }) {
                     br.things[pi].x = 1; br.things[pi].y = 3; br.things[pi].on = nil
@@ -827,10 +854,20 @@ enum ReadChecks {
                     moves: true, whereText: "on the captain's command chair", posture: .sitting,
                     companionComes: false, companionPosture: .stays, facing: "Commander Tala Reyes"
                 )
-                let satBridge = StoryEngine.applyRoomArrangement(&bridgeOrbit, sitChair, targetName: "Commander Tala Reyes")
-                check(satBridge.engagedPerson == nil,
-                      "Sitting in captain's chair while facing Commander Tala Reyes must NOT hijack focus to Oren, got: \(String(describing: satBridge.engagedPerson))")
+                let satBridge = StoryEngine.applyRoomArrangement(&bridgeOrbit, sitChair, targetName: "")
+                check(satBridge.engagedPerson == nil && bridgeOrbit.whereabouts.first(where: { $0.name == "Commander Tala Reyes" })?.engaged == true,
+                      "Silent sit in captain's chair (targetName=='') while facing Commander Tala Reyes must NOT hijack focus to Oren, got: \(String(describing: satBridge.engagedPerson))")
             }
+            // Long markdown italics stripping (>80 chars) & mixed/single-quote JSON salvage with apostrophes.
+            let rawItalics = "She types: *'Operation Silent Glide complete. No detected interference. Glider has stabilized trajectory toward safe zone. Blessings upon your journey home.'*"
+            let tidied = StoryEngine.tidy(rawItalics)
+            check(!tidied.contains("*") && tidied.contains("Operation Silent Glide complete"),
+                  "StoryEngine.tidy must strip asterisks around multi-sentence >80-char emphasis: \(tidied)")
+            let mixedQuoteJSON = #"{"passed":"a moment","mood':'attentive and calm','between':'You acknowledged the Captain's work, and he offered next steps','facts':[]}"#
+            let salvagedMixed = StoryEngine.salvageJSON(mixedQuoteJSON)
+            check((salvagedMixed["mood"] as? String) == "attentive and calm"
+                  && (salvagedMixed["between"] as? String)?.contains("Captain's work") == true,
+                  "StoryEngine.salvageJSON must recover mixed/single-quoted fields without breaking on apostrophes: \(salvagedMixed)")
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
             check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor voice typos"),
                   "TurnRouter.movePrompt must use think-first why + stay-first schema and cover spoken voice-mode room travel")

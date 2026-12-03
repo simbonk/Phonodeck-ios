@@ -999,6 +999,17 @@ enum JSONGrammar {
         capped("s110", 110),
         common,
     ].joined(separator: "\n")
+
+    /// Think-first yes/no grammar for post-reply check that a newly unlocked discovery was actually shared aloud.
+    static let deliveryCheck: String = [
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("delivered") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        capped("s110", 110),
+        common,
+    ].joined(separator: "\n")
 }
 
 
