@@ -218,7 +218,9 @@ enum TestReport {
             if chosenArcs.count >= 6 { break }
             if !chosenArcs.contains(where: { $0.block == low.block }) { chosenArcs.append(low) }
         }
-        if let samplePass = arcs.first(where: { $0.passed && $0.arc != "autonomous" && !chosenArcs.contains(where: { c in c.block == $0.block }) }) {
+        if let samplePass = arcs.first(where: { candidate in
+            candidate.passed && candidate.arc != "autonomous" && !chosenArcs.contains(where: { $0.block == candidate.block })
+        }) {
             chosenArcs.append(samplePass)
         }
         if !chosenArcs.isEmpty {
