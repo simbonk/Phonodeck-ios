@@ -27,8 +27,8 @@ enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .auto: "Automatic (Recommended)"
-        case .individual: "Individual questions (MLX accurate)"
-        case .combined: "Unified Director (Fast / GGUF)"
+        case .individual: "Step-by-step (MLX)"
+        case .combined: "Single pass (Fast / GGUF)"
         }
     }
 }
@@ -297,7 +297,7 @@ enum TurnRouter {
         PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: "; "))
         """
         if !exits.isEmpty {
-            prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): \(exits)"
+            prompt += "\nKNOWN EXITS / OTHER ROOMS: \(exits) (you can ALSO leave for ANY unlisted room, deck, galley, quarters, shop, or outdoor place)"
         }
         if !elsewhere.isEmpty {
             prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): \(elsewhere)"
@@ -311,11 +311,11 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         Pick ONE value for "move":
-        - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking a question about where to go next ("Where do I go next? Engineering or the bridge?"), ordering OTHER people/crew to go somewhere while you stay ("Crew, head down to engineering"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console"). If ACTION is (none) and SAID does not state that YOU yourself are walking, moving, sitting, standing, or leaving right now, ALWAYS answer "stay".
-        - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if the player is heading/going to another room or exit (that is ALWAYS "leave_room").
-        - "leave_room": YOU yourself heading/walking/going to ANY room in EXITS / OTHER ROOMS (e.g. "I head down to engineering", "I'll head to the bridge"), heading/going to see ANY person in ELSEWHERE (e.g. "head over to see Sato", "go find Maren"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building. This INCLUDES spoken statements/agreements in SAID that YOU are going there right now ("Let's go to the bridge", "We can go to the bridge", "I'm gonna head over to the sensor bay", even with minor voice typos like "goto" or "sensor bed")—NEVER questions asking where to go or orders sending someone else.
+        - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking a question about where to go next ("Where do I go next? Engineering or the bridge?"), sending OTHER people somewhere WITHOUT you ("Crew, head down to engineering while I hold the bridge"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console"). If ACTION is (none) and SAID does not state that YOU yourself are walking, moving, sitting, standing, or leaving right now, ALWAYS answer "stay".
+        - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar ALREADY INSIDE \(place) without leaving \(place). NEVER pick "in_room" if the player heads/walks/goes to another room, deck, galley, quarters, shop, or outdoor place—even if they ALSO mention sitting down or ordering a drink once they get there (that is ALWAYS "leave_room").
+        - "leave_room": YOU yourself heading/walking/going to ANY other room, deck, galley, mess hall, quarters, shop, building, or outdoor place—WHETHER listed in KNOWN EXITS OR a brand-new unlisted place (e.g. "I head down to the galley and order a scotch", "go to the captain's quarters", "walk into the café")—OR going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or going outside. This INCLUDES spoken statements or group rallying orders in SAID where YOU go too ("Let's go to the bridge", "Everyone to the galley, let's go have drinks!", "We can go to the sensor bay", even with minor voice typos like "goto" or "sensor bed")—"let's go" / "we're going" ALWAYS includes YOU and is ALWAYS "leave_room"!
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" checking whether the player is heading to another room/exit/elsewhere person, moving inside this room, or staying put, THEN set "move":
+        Output ONLY one JSON object — first write 1 short sentence in "why" checking whether the player is heading to another room (listed or unlisted)/elsewhere person, moving inside this room, or staying put, THEN set "move":
         {"why":"one short sentence","move":"stay, in_room, or leave_room"}
         The form:
         """
@@ -524,7 +524,7 @@ enum TurnRouter {
         PEOPLE HERE:
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
         """
-        if !exits.isEmpty { prompt += "\nEXITS / OTHER ROOMS (going to ANY of these is ALWAYS \"leave_room\"): " + exits }
+        if !exits.isEmpty { prompt += "\nKNOWN EXITS / OTHER ROOMS: " + exits + " (you can ALSO leave for ANY unlisted room, deck, galley, quarters, shop, or outdoor place)" }
         if !elsewhere.isEmpty { prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): " + elsewhere }
         if !a.carrying.isEmpty { prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ") }
         if !recentTail.isEmpty { prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)" }
@@ -535,9 +535,9 @@ enum TurnRouter {
         prompt += """
         FIELDS (think briefly in "why" first, then decide in this exact order):
         1. move:
-           - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking where to go next ("Where do I go next?"), ordering OTHER people/crew to go somewhere while you stay, looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating controls/consoles in front of you. If ACTION is (none) and SAID does not state that YOU yourself are walking, sitting, standing, or leaving, ALWAYS answer "stay".
-           - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat/table/bar INSIDE \(place) without leaving \(place). NEVER pick "in_room" if going to another room or exit (that is ALWAYS "leave_room").
-           - "leave_room": YOU yourself heading/walking/going to ANY room in EXITS / OTHER ROOMS, going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or exiting \(place) to go outside or to another room/building. This INCLUDES spoken statements/agreements in SAID that YOU are going there right now ("Let's go to the bridge", "We can go to the bridge", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed")—NEVER questions asking where to go or orders sending someone else.
+           - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking where to go next ("Where do I go next?"), sending OTHER people somewhere WITHOUT you, looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating controls/consoles in front of you. If ACTION is (none) and SAID does not state that YOU yourself are walking, sitting, standing, or leaving, ALWAYS answer "stay".
+           - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place). NEVER pick "in_room" if going to another room, deck, galley, shop, or outdoor place—even if also ordering a drink or sitting down there (that is ALWAYS "leave_room").
+           - "leave_room": YOU yourself heading/walking/going to ANY other room, deck, galley, quarters, shop, or outdoor place (WHETHER listed in KNOWN EXITS OR a brand-new unlisted place!), going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or going outside. This INCLUDES spoken statements or group rallying orders in SAID where YOU go too ("Let's go to the bridge", "Everyone to the galley, let's go have drinks!", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed")—"let's go" ALWAYS includes YOU and is ALWAYS "leave_room"!
         2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.
         3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
         4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you hold, earlier dialogue\(missionHint), OR inspecting/searching for clues; "no" for walking, greetings, bare orders ("Engage", "Yes"), or ordinary chat.

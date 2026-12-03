@@ -164,7 +164,7 @@ private struct ThinkingModels: View {
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Custom MLX model active").font(.subheadline.bold())
-                            Text("Fine-tuned or uncensored MLX models don't enforce strict JSON grammars and can miss multi-part forms. Keep Turn questions set to Individual questions (Settings → Gameplay) for reliable movement and item tracking, or switch to the recommended Qwen3.5 4B MLX.")
+                            Text("Fine-tuned MLX models don't enforce strict JSON grammars. Keep Turn routing on Automatic or Step-by-step (Settings → Gameplay) for reliable movement and item tracking, or switch to Qwen3.5 4B MLX.")
                                 .font(.footnote)
                                 .foregroundStyle(Theme.dim)
                         }
@@ -175,11 +175,11 @@ private struct ThinkingModels: View {
             panel {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("How MLX and GGUF models differ").font(.subheadline.bold())
-                    Text("• Official MLX models (like Qwen3.5 4B) run fastest on Apple Silicon, though MLX ignores strict JSON grammars — Phonodeck defaults to Individual questions so movement, targeting, and items stay accurate.")
+                    Text("• Official MLX models (like Qwen3.5 4B) run fastest on Apple Silicon. Because MLX ignores strict JSON grammars, Automatic routing uses step-by-step questions so movement, targeting, and items stay accurate.")
                         .font(.footnote).foregroundStyle(Theme.dim)
-                    Text("• Custom / uncensored MLX fine-tunes can drift on bundled multi-field prompts; always keep Individual questions enabled in Settings.")
+                    Text("• Custom MLX fine-tunes can drift on multi-field prompts; leave Turn routing on Automatic or Step-by-step in Settings.")
                         .font(.footnote).foregroundStyle(Theme.dim)
-                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively and can safely use Combined or Automatic routing for slightly faster turns.")
+                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively, so Automatic routing uses a single pass for slightly faster turns.")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
             }

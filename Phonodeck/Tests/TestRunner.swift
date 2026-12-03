@@ -53,6 +53,7 @@ final class TestRunner {
     private(set) var turns = 0
     private(set) var passed = 0
     private(set) var failed = 0
+    private(set) var geminiReviewsCount = 0
     private(set) var recent: [String] = []
     private(set) var runFolder: URL?
     private(set) var lastReport: URL?
@@ -94,6 +95,8 @@ final class TestRunner {
         var failedChecks: Int
         var firstIssue: String
         var transcriptFile: String
+        var geminiScore: Int? = nil
+        var geminiVerdict: String? = nil
     }
 
     static func nextMorning() -> Date {
@@ -112,7 +115,7 @@ final class TestRunner {
         guard !isRunning else { return }
         isRunning = true
         Self.running = true
-        blocks = 0; turns = 0; passed = 0; failed = 0; recent = []; lastReport = nil
+        blocks = 0; turns = 0; passed = 0; failed = 0; geminiReviewsCount = 0; recent = []; lastReport = nil
         activeModelName = app.store.language?.name ?? app.store.languageID ?? "Unknown model"
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd-HHmm"
@@ -134,23 +137,29 @@ final class TestRunner {
     @ObservationIgnored private var llm: LLMService!
     @ObservationIgnored private var file: FileHandle?
     @ObservationIgnored private var arcFile: FileHandle?
+    @ObservationIgnored private var reviewFile: FileHandle?
+    @ObservationIgnored private var geminiReviews: [GeminiJudge.ArcReview] = []
     @ObservationIgnored private var tracesKept: [String: Int] = [:]
 
     private func run(app: AppModel, folder: URL) async {
         engine = app.engine
         llm = app.llm
         tracesKept = [:]
+        geminiReviews = []
         engine.suppressNarration = true
         engine.close()
         UIApplication.shared.isIdleTimerDisabled = true
         AppActivity.shared.set(foreground: true)
         FileManager.default.createFile(atPath: folder.appending(path: "results.jsonl").path, contents: nil)
         FileManager.default.createFile(atPath: folder.appending(path: "arcs.jsonl").path, contents: nil)
+        FileManager.default.createFile(atPath: folder.appending(path: "reviews.jsonl").path, contents: nil)
         file = try? FileHandle(forWritingTo: folder.appending(path: "results.jsonl"))
         arcFile = try? FileHandle(forWritingTo: folder.appending(path: "arcs.jsonl"))
+        reviewFile = try? FileHandle(forWritingTo: folder.appending(path: "reviews.jsonl"))
         defer {
             try? file?.close()
             try? arcFile?.close()
+            try? reviewFile?.close()
             if let a = engine.adventure { engine.close(); app.library.delete(a) }
             engine.suppressNarration = false
             isRunning = false
@@ -278,6 +287,16 @@ final class TestRunner {
                 writeReport(folder: folder, began: began)
             }
         }
+        if GeminiJudge.isActive, geminiReviews.count >= 2, !Task.isCancelled {
+            status = "Synthesizing morning takeaways with Gemini…"
+            if let takeaways = await GeminiJudge.synthesizeMorningTakeaways(
+                reviews: geminiReviews,
+                storyModel: activeModelName,
+                suite: suite.rawValue
+            ) {
+                try? takeaways.write(to: folder.appending(path: "morning-takeaways.md"), atomically: true, encoding: .utf8)
+            }
+        }
         status = "Writing the report"
         writeReport(folder: folder, began: began)
         status = Task.isCancelled ? "Stopped. The report is ready." : "Finished. The report is ready."
@@ -325,13 +344,27 @@ final class TestRunner {
             transcript.append(outcome.transcriptBlock)
             if outcome.hardAbort || outcome.wrongRoom { break }
         }
+        let fullTranscript = transcript.joined(separator: "\n")
         let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(safe(sc.id)).md"
-        try? transcript.joined(separator: "\n").write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
+        try? fullTranscript.write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
         let avgS = secsList.isEmpty ? 0 : secsList.reduce(0, +) / Double(secsList.count)
         let avgQ = qsList.isEmpty ? 0 : Double(qsList.reduce(0, +)) / Double(qsList.count)
+        let passed = failedChecks == 0
+        let review = await maybeReviewArc(
+            block: blocks,
+            storyTitle: base.setup.title,
+            arcID: sc.id,
+            arcTitle: sc.title,
+            isGuided: base.caseBoard != nil,
+            passedChecks: passed,
+            firstIssue: firstIssue,
+            transcript: fullTranscript,
+            turnsPlayed: played
+        )
         recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: sc.id, title: sc.title, turns: played,
-                             avgSeconds: avgS, avgQuestions: avgQ, passed: failedChecks == 0, failedChecks: failedChecks,
-                             firstIssue: firstIssue, transcriptFile: fileName))
+                             avgSeconds: avgS, avgQuestions: avgQ, passed: passed, failedChecks: failedChecks,
+                             firstIssue: firstIssue, transcriptFile: fileName,
+                             geminiScore: review?.score, geminiVerdict: review?.verdict))
         if let a = engine.adventure { engine.close(); app.library.delete(a) }
         writeReport(folder: folder, began: began)
     }
@@ -345,7 +378,8 @@ final class TestRunner {
         engine.open(base)
         _ = await waitIdle(limit: 600)
         let ctx = Context(base)
-        let totalTurns = max(6, min(turnsPerBlock, 12))
+        let isGuided = base.caseBoard != nil
+        let totalTurns = isGuided ? max(10, min(turnsPerBlock + 2, 14)) : max(6, min(turnsPerBlock, 12))
         var transcript: [String] = [
             "# \(base.setup.title) — autonomous voice player (block \(blocks))",
             "Goal: \(base.setup.goal)",
@@ -361,6 +395,7 @@ final class TestRunner {
         var failedChecks = 0
         var firstIssue = ""
         var played = 0
+        var resolvedAtTurn: Int? = nil
         for turnIdx in 1...totalTurns {
             guard !Task.isCancelled, Date() < stopAt else { break }
             status = "Block \(blocks) (autonomous) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
@@ -376,7 +411,13 @@ final class TestRunner {
             }
             transcript.append(outcome.transcriptBlock)
             if outcome.hardAbort { break }
-            if engine.adventure?.caseBoard?.resolved == true, turnIdx >= 4 { break }
+            if engine.adventure?.caseBoard?.resolved == true {
+                if let rTurn = resolvedAtTurn, turnIdx > rTurn {
+                    // Played 1 natural post-mission epilogue / wilderness turn after resolving!
+                    break
+                }
+                resolvedAtTurn = turnIdx
+            }
         }
         // In a Guided Adventure autonomous run, check whether the simulated player made real mission progress.
         if let finalAdv = engine.adventure, let board = finalAdv.caseBoard {
@@ -392,16 +433,64 @@ final class TestRunner {
                 if firstIssue.isEmpty { firstIssue = "autonomous-progress: only \(board.discoveredCount)/\(board.clues.count) leads" }
             }
         }
+        let fullTranscript = transcript.joined(separator: "\n")
         let fileName = "\(blocks)-\(safe(short(base.setup.title)))-autonomous.md"
-        try? transcript.joined(separator: "\n").write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
+        try? fullTranscript.write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
         let avgS = secsList.isEmpty ? 0 : secsList.reduce(0, +) / Double(secsList.count)
         let avgQ = qsList.isEmpty ? 0 : Double(qsList.reduce(0, +)) / Double(qsList.count)
+        let passed = failedChecks == 0
+        let review = await maybeReviewArc(
+            block: blocks,
+            storyTitle: base.setup.title,
+            arcID: "autonomous",
+            arcTitle: "Unscripted voice player (\(played) turns)",
+            isGuided: isGuided,
+            passedChecks: passed,
+            firstIssue: firstIssue,
+            transcript: fullTranscript,
+            turnsPlayed: played
+        )
         recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: "autonomous",
                              title: "Unscripted voice player (\(played) turns)", turns: played,
-                             avgSeconds: avgS, avgQuestions: avgQ, passed: failedChecks == 0, failedChecks: failedChecks,
-                             firstIssue: firstIssue, transcriptFile: fileName))
+                             avgSeconds: avgS, avgQuestions: avgQ, passed: passed, failedChecks: failedChecks,
+                             firstIssue: firstIssue, transcriptFile: fileName,
+                             geminiScore: review?.score, geminiVerdict: review?.verdict))
         if let a = engine.adventure { engine.close(); app.library.delete(a) }
         writeReport(folder: folder, began: began)
+    }
+
+    /// Calls `GeminiJudge` sparingly (at most once per completed arc, capped at `maxReviewsPerRun`,
+    /// with up to 2 reserve slots for late-night failed arcs).
+    private func maybeReviewArc(
+        block: Int,
+        storyTitle: String,
+        arcID: String,
+        arcTitle: String,
+        isGuided: Bool,
+        passedChecks: Bool,
+        firstIssue: String,
+        transcript: String,
+        turnsPlayed: Int
+    ) async -> GeminiJudge.ArcReview? {
+        guard GeminiJudge.isActive, turnsPlayed >= 2, !Task.isCancelled else { return nil }
+        let cap = GeminiJudge.maxReviewsPerRun
+        let allowed = geminiReviewsCount < cap || (!passedChecks && geminiReviewsCount < cap + 2)
+        guard allowed else { return nil }
+        status = "Gemini playtest review (\(geminiReviewsCount + 1)/\(cap)): \(storyTitle)"
+        guard let review = await GeminiJudge.reviewArc(
+            block: block,
+            storyTitle: storyTitle,
+            arcID: arcID,
+            arcTitle: arcTitle,
+            isGuided: isGuided,
+            passedChecks: passedChecks,
+            firstIssue: firstIssue,
+            transcript: transcript
+        ) else { return nil }
+        geminiReviews.append(review)
+        geminiReviewsCount = geminiReviews.count
+        if let d = try? JSONEncoder().encode(review) { reviewFile?.write(d + Data("\n".utf8)) }
+        return review
     }
 
     /// Waits until the engine is free (or `limit` seconds pass, when it is stopped).
@@ -571,6 +660,16 @@ final class TestRunner {
             out.append(("no-self-third-person", "The reply", "characters speak in first person (never own name as 3rd person)", "clean", true))
         }
 
+        // Stall-proof discovery delivery: if a CaseBoard clue unlocked on this turn, verify the reply
+        // actually shared it aloud rather than stalling ("stand by / running scan now" -> needsRedelivery).
+        if let afterBoard = after.caseBoard {
+            for clue in afterBoard.clues where clue.discovered && before.caseBoard?.clue(id: clue.id)?.discovered != true {
+                let delivered = !clue.needsRedelivery
+                out.append(("discovery-spoken", "Was \(clue.title) shared?", "newly unlocked discovery spoken aloud immediately",
+                            delivered ? "shared '\(clue.title)'" : "stalled on '\(clue.title)' (queued redelivery)", delivered))
+            }
+        }
+
         // Multi-voice cast check (0ms, pure Swift): quoted dialogue with NPCs present gets character voices.
         let presentNPCs = room?.people.filter { $0.kind == .person } ?? []
         if !presentNPCs.isEmpty {
@@ -725,12 +824,25 @@ final class TestRunner {
             return ("back-in-the-first-room", "Where are you now?", "back in " + (ctx.base.room?.name ?? "the first room"), back ? "back" : "in " + (room?.name ?? "?"), back)
         case "in-room":
             let cur = after.location.isEmpty ? (room?.name ?? "") : after.location
-            let ok = cur.caseInsensitiveCompare(arg) == .orderedSame
+            let options = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let curBare = Looks.bare(cur)
+            let curWords = Continuity.wordSet(cur)
+            let ok = options.contains { opt in
+                let optBare = Looks.bare(opt)
+                if cur.caseInsensitiveCompare(opt) == .orderedSame || (!optBare.isEmpty && curBare == optBare) { return true }
+                // Single-word venue noun in a pipe list (e.g. "...|Galley") matches "The Ship's Galley".
+                if options.count > 1, !optBare.contains(" "), optBare.count >= 4, curWords.contains(optBare) { return true }
+                return false
+            }
             return ("in-room", "Where does the next scene take place?", "in \(arg)", cur.isEmpty ? "(unnamed)" : "in \(cur)", ok)
         case "clue":
             guard let board = after.caseBoard else { return ("clue-unlocked", "CaseBoard", "clue \(arg) discovered", "no CaseBoard", false) }
             let ok = board.clue(id: arg)?.discovered == true
             return ("clue-unlocked", "CaseBoard", "clue '\(arg)' discovered", ok ? "discovered (\(board.discoveredCount)/\(board.clues.count))" : "still locked (\(board.discoveredCount)/\(board.clues.count))", ok)
+        case "not-clue":
+            guard let board = after.caseBoard else { return ("clue-stays-locked", "CaseBoard", "clue \(arg) stays locked", "no CaseBoard", false) }
+            let unlocked = board.clue(id: arg)?.discovered == true
+            return ("clue-stays-locked", "CaseBoard", "clue '\(arg)' remains locked out of order", unlocked ? "unlocked prematurely!" : "locked as expected", !unlocked)
         case "mission-ready":
             guard let board = after.caseBoard else { return ("mission-ready", "CaseBoard", "ready for finale", "no CaseBoard", false) }
             return ("mission-ready", "CaseBoard", "isReadyForFinale == true", "\(board.discoveredCount)/\(board.readyThreshold) leads", board.isReadyForFinale)
@@ -911,32 +1023,44 @@ final class TestRunner {
     private func autonomousPlayerTurn(turnInSession: Int) async -> (String, String) {
         guard let a = engine.adventure else { return ("I look around.", "") }
         let last = a.transcript.last { $0.role == .gm }?.text ?? ""
-        let exits = (a.room?.doors.map(\.leadsTo).filter { !$0.isEmpty } ?? []).joined(separator: ", ")
+        var exitList: [String] = []
+        for d in a.room?.doors ?? [] where !d.leadsTo.isEmpty {
+            if !exitList.contains(where: { $0.caseInsensitiveCompare(d.leadsTo) == .orderedSame }) { exitList.append(d.leadsTo) }
+        }
+        for r in a.rooms where r.name.caseInsensitiveCompare(a.location) != .orderedSame {
+            if !exitList.contains(where: { $0.caseInsensitiveCompare(r.name) == .orderedSame }) { exitList.append(r.name) }
+        }
+        let exits = exitList.joined(separator: ", ")
         let here = a.whereabouts.filter { $0.here != false }.map(\.name).joined(separator: ", ")
+        let recentYou = a.transcript.filter { $0.role == .player }.suffix(2).map { Fovea.clip($0.text, 90) }
+        let recentYouLine = recentYou.isEmpty ? "" : "\nYOUR RECENT TURNS (do NOT repeat these): " + recentYou.joined(separator: " | ")
         let missionLine: String = {
-            guard let b = a.caseBoard else { return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone somewhere." }
+            guard let b = a.caseBoard else { return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone to step outside or visit a nearby spot." }
             let nextStep = b.nextStepLead(in: a, from: a.location)
-            if b.resolved { return "Mission complete! Congratulate the crew warmly." }
-            if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear, decisive final command now!" }
-            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)" + (nextStep.isEmpty ? "" : " Next step: \(nextStep).")
+            if b.resolved { return "Mission complete! Celebrate with the crew—or invite someone with you to a new spot like the galley or village square for a drink!" }
+            if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear, decisive final command now to complete the mission!" }
+            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)" + (nextStep.isEmpty ? " Work with the person here to uncover what's needed before leaving." : " Next step: \(nextStep).")
         }()
         let prompt = """
         You are a real human voice player playing an interactive audio story on your phone (turn \(turnInSession)).
         ROLE: \(a.setup.who)
-        CURRENT ROOM: \(a.location) (people here: \(here.isEmpty ? "none" : here); exits: \(exits.isEmpty ? "outside" : exits))
-        STATUS: \(missionLine)
+        CURRENT ROOM: \(a.location) (people here: \(here.isEmpty ? "none" : here); connected rooms: \(exits.isEmpty ? "outside" : exits))
+        STATUS: \(missionLine)\(recentYouLine)
 
         WHAT THE STORY JUST SAID:
         \(String(last.suffix(900)))
 
-        Speak naturally in brief, realistic voice phrasing—either a short action in "do" (like "I head down to engineering." or "") and/or one concise spoken line in "say" (like "What options do we have?" or "Give the green light for the masked pull!"). Never repeat the exact same question twice; move to unchecked rooms when needed.
+        Speak naturally in brief, realistic voice phrasing—either a short action in "do" (like "I head down to engineering." or "") and/or one concise spoken line in "say" (like "What options do we have?" or "Give the green light for the masked pull!"). Never repeat a recent question; move to the next room when STATUS names a Next step.
         Output ONLY one JSON object: {"do":"...","say":"..."}
+        The form:
         """
         let raw = (try? await llm.complete(system: nil, prompt: prompt,
                                            options: .init(maxTokens: 120, temperature: 0.7, grammar: JSONGrammar.pair("do", 140, "say", 160)))) ?? ""
-        let o = JSONExtract.object(raw) ?? [:]
-        let d = (o["do"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-        let s = (o["say"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let o = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(o)
+        let d = ((m["do"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = ((m["say"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if d.isEmpty && s.isEmpty { return ("", "What do we do next?") }
         return (d, s)
     }

@@ -46,7 +46,7 @@ enum RoomBuilder {
                                p("a sideboard", "shelf", .wall(.north)), p("a floor lamp", "lamp", .farCorner)])
         case "kitchen":
             return ("medium", [p("the stove", "fireplace", .wall(.north)), p("the kitchen table", "table", .centre), p("a chair", "chair", .beside("the kitchen table")),
-                               p("a cupboard", "shelf", .wall(.east))])
+                               p("a chair", "chair", .beside("the kitchen table")), p("a cupboard", "shelf", .wall(.east))])
         case "living room":
             return ("medium", [p("the fireplace", "fireplace", .wall(.north)), p("a sofa", "sofa", .wall(.west)),
                                p("a coffee table", "table", .centre), p("an armchair", "chair", .window),
@@ -299,6 +299,53 @@ enum RoomBuilder {
         guard let d = door, let c = r.cells(of: d).first else { return Cell(x: r.width / 2, y: r.depth - 1) }
         let inner = r.inward(c, from: d.wall)
         return r.contains(inner) ? inner : c
+    }
+
+    /// Wires a clean, unblocked door onto `prev` leading to a newly discovered connected room `destination`
+    /// (used when stepping directly from an indoor room with no outdoor street exit—like The Bridge—into
+    /// an unlisted room like The Galley, so both rooms connect on the physical map).
+    @discardableResult
+    static func addReciprocalDoor(_ prev: inout Room, to destination: String, opposite returnWall: Wall? = nil) -> Bool {
+        let dest = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !dest.isEmpty,
+              !outdoor.contains(prev.type),
+              prev.name.caseInsensitiveCompare(dest) != .orderedSame,
+              !prev.doors.contains(where: { Looks.bare($0.leadsTo) == Looks.bare(dest) }) else {
+            return false
+        }
+        func oppositeWall(_ w: Wall) -> Wall {
+            switch w {
+            case .north: .south
+            case .south: .north
+            case .east: .west
+            case .west: .east
+            }
+        }
+        var wallOrder: [Wall] = [.south, .east, .west, .north]
+        if let rw = returnWall {
+            let opp = oppositeWall(rw)
+            wallOrder.removeAll { $0 == opp }
+            wallOrder.insert(opp, at: 0)
+        }
+        let occupiedFloor = Set(prev.objects.filter { $0.on == nil && $0.icon != "rug" }.flatMap(\.cells))
+        for wall in wallOrder {
+            let len = prev.length(of: wall)
+            guard len >= 3 else { continue }
+            var taken: [Int] = []
+            for o in prev.doors + prev.windows where o.wall == wall {
+                taken += Array(o.at..<(o.at + max(1, o.width)))
+            }
+            let candidates = (1..<(len - 1)).sorted { abs($0 - len / 2) < abs($1 - len / 2) }
+            for at in candidates {
+                guard !taken.contains(where: { abs($0 - at) <= 1 }) else { continue }
+                let insideCell = prev.cell(on: wall, at: at)
+                guard !occupiedFloor.contains(insideCell) else { continue }
+                prev.doors.append(Opening(wall: wall, at: at, width: 1, leadsTo: dest))
+                prev.log.append("door: added way to " + dest + " on " + wall.rawValue + " wall")
+                return true
+            }
+        }
+        return false
     }
 }
 

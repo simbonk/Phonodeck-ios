@@ -1036,17 +1036,73 @@ enum ReadChecks {
                 }
             }
 
-            // Playtest suite world-matching & 3rd-person self-reference detection.
+            // Playtest suite world-matching, v13 open-wilderness transitions, reciprocal doors, & GeminiJudge parsing.
             let arcs = TestScenarios.playthroughScenarios
-            check(arcs.count == 5, "TestScenarios.playthroughScenarios should contain 5 arcs, got \(arcs.count)")
+            check(arcs.count == 6, "TestScenarios.playthroughScenarios should contain 6 arcs, got \(arcs.count)")
             if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
+               let galleyArc = arcs.first(where: { $0.id == "orbit-order-and-galley" }),
                let openArc = arcs.first(where: { $0.id == "exp-living-session" }),
-               let orbitWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
+               var orbitWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
                var speakeasyWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
-                check(orbitArc.matches(orbitWorld) && !orbitArc.matches(cure) && !orbitArc.matches(speakeasyWorld),
-                      "orbit-full must match ONLY The Quiet Orbit")
+                check(orbitArc.matches(orbitWorld) && galleyArc.matches(orbitWorld) && !orbitArc.matches(cure) && !orbitArc.matches(speakeasyWorld),
+                      "orbit-full and orbit-order-and-galley must match ONLY The Quiet Orbit")
                 check(openArc.matches(speakeasyWorld) && !openArc.matches(orbitWorld) && !openArc.matches(cure),
                       "exp-living-session must match ONLY open-ended Experience Simulator worlds")
+
+                // v13: TurnRouter.movePrompt & routePrompt must explicitly teach unlisted rooms (like galley) & "let's go" as leave_room.
+                let moveP = TurnRouter.movePrompt(
+                    in: orbitWorld,
+                    input: "I head down to the galley and order a scotch on the rocks. My commanding officer joins me.",
+                    parts: (did: "I head down to the galley and order a scotch on the rocks. My commanding officer joins me.", said: "")
+                )
+                check(moveP.contains("unlisted") && moveP.contains("galley"),
+                      "TurnRouter.movePrompt must explicitly guide unlisted room destinations like the galley to leave_room")
+
+                // v13: parseSceneTransition resolves unlisted room ("The Galley") + rank/role ("my commanding officer", "your First Officer") + group ("everyone").
+                let bridgePresent = ["Commander Tala Reyes", "Helmsman Oren Pike"]
+                let galleyWithXO = StoryEngine.parseSceneTransition(
+                    #"{"why":"Heading to the unlisted galley with Tala.","move":"new","place":"The Galley","type":"bar","indoors":"yes","with_you":["my commanding officer"],"together":"yes"}"#,
+                    currentLocation: "The Bridge",
+                    visitedPlaces: ["Engineering Deck", "Sensor Bay"],
+                    presentPeople: bridgePresent,
+                    cast: orbitWorld.cast
+                )
+                check(galleyWithXO?.mode == .newPlace
+                      && galleyWithXO?.place == "The Galley"
+                      && galleyWithXO?.companions == ["Commander Tala Reyes"]
+                      && galleyWithXO?.together == true,
+                      "parseSceneTransition should resolve unlisted Galley + 'my commanding officer' to Commander Tala Reyes: \(String(describing: galleyWithXO))")
+
+                let galleyEveryone = StoryEngine.parseSceneTransition(
+                    #"{"why":"Everyone heads to the galley for drinks.","move":"new","place":"The Galley","type":"dining room","indoors":"yes","with_you":["everyone"],"together":"yes"}"#,
+                    currentLocation: "The Bridge",
+                    visitedPlaces: ["Engineering Deck", "Sensor Bay"],
+                    presentPeople: bridgePresent,
+                    cast: orbitWorld.cast
+                )
+                check(galleyEveryone?.companions == bridgePresent && galleyEveryone?.together == true,
+                      "parseSceneTransition should expand 'everyone' to all present bridge officers: \(String(describing: galleyEveryone))")
+
+                // v13: Kitchen/galley template has >=2 chairs, and addReciprocalDoor wires a clean unblocked door onto The Bridge.
+                let galleyChairs = RoomBuilder.template("kitchen").pieces.filter { $0.icon == "chair" }.count
+                check(galleyChairs >= 2, "kitchen/galley template should include at least 2 chairs so a companion can sit with you (got \(galleyChairs))")
+                if var bridgeRoom = orbitWorld.room {
+                    let addedDoor = RoomBuilder.addReciprocalDoor(&bridgeRoom, to: "The Galley", opposite: .north)
+                    check(addedDoor && bridgeRoom.doors.contains(where: { $0.leadsTo == "The Galley" }),
+                          "RoomBuilder.addReciprocalDoor should wire a clean door to The Galley onto The Bridge: \(bridgeRoom.doors)")
+                    orbitWorld.rooms[0] = bridgeRoom
+                }
+
+                // v13: GeminiJudge.parseReview handles markdown fences and structured fields cleanly.
+                let fencedReview = """
+                ```json
+                {"score":4,"verdict":"smooth","summary":"Natural pacing and crisp climax.","went_right":"Characters felt warm and distinct.","felt_off":"None","top_fix":"None needed"}
+                ```
+                """
+                let parsedRev = GeminiJudge.parseReview(fencedReview, block: 1, story: "The Quiet Orbit", arc: "orbit-full", model: "gemini-2.5-flash")
+                check(parsedRev?.score == 4 && parsedRev?.verdict == "smooth" && parsedRev?.summary == "Natural pacing and crisp climax.",
+                      "GeminiJudge.parseReview failed on fenced JSON: \(String(describing: parsedRev))")
+
                 // v8: Adventure.activeThreads Codable round-trip + backward compatibility when missing.
                 speakeasyWorld.activeThreads = ["Find out why Walter keeps glancing at the back door"]
                 if let encoded = try? JSONEncoder().encode(speakeasyWorld),

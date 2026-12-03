@@ -1700,7 +1700,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-climax-polish-v12"
+    static let build = "build 2026-12-03-wilderness-and-judge-v13"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1796,7 +1796,7 @@ final class StoryEngine {
     /// Parses the AI scene-transition director's JSON flexibly (MLX ignores GBNF grammars) and
     /// enforces hard invariants: never move to the room you're already in, never let a "return"
     /// invent an unvisited room (promote to `.newPlace`), and map `with_you` to real present cast.
-    static func parseSceneTransition(_ raw: String, currentLocation: String, visitedPlaces: [String], presentPeople: [String]) -> SceneTransition? {
+    static func parseSceneTransition(_ raw: String, currentLocation: String, visitedPlaces: [String], presentPeople: [String], cast: [LoreEntry] = []) -> SceneTransition? {
         guard let obj = JSONExtract.object(raw) ?? {
             let s = Self.salvageJSON(raw)
             return s.isEmpty ? nil : s
@@ -1887,6 +1887,39 @@ final class StoryEngine {
             }
         }
 
+        let presentCast = cast.filter { c in
+            !c.isPlayer && presentPeople.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame })
+        }
+        func resolveCompanion(_ rawEntry: String) -> [String] {
+            let clean = (rawEntry.components(separatedBy: "(").first ?? rawEntry).trimmingCharacters(in: trim)
+            let low = clean.lowercased()
+                .replacingOccurrences(of: #"^(?:the|a|an|my|your|our)\s+"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !low.isEmpty, !["nobody", "none", "alone", "no one", "n/a", "null", "empty"].contains(low) else { return [] }
+            if ["everyone", "everybody", "all", "all of us", "all of you", "both", "both of you", "crew", "whole crew"].contains(low) {
+                return presentPeople
+            }
+            let byName = Looks.person(clean, in: presentPeople)
+            if !byName.isEmpty { return [byName] }
+            if !presentCast.isEmpty, low.count >= 2 {
+                let roleHits = presentCast.filter { c in
+                    let role = Continuity.roleLabel(c.role).lowercased()
+                        .replacingOccurrences(of: #"^(?:the|a|an|my|your|our)\s+"#, with: "", options: .regularExpression)
+                    let roleHead = role.split(separator: " ").last.map(String.init) ?? ""
+                    return (!role.isEmpty && (role == low || role.contains(low) || low.contains(role)))
+                        || (roleHead.count >= 4 && (low == roleHead || low.hasSuffix(" " + roleHead)))
+                }
+                if roleHits.count == 1 { return [roleHits[0].name] }
+                if low.contains("commanding officer") || low.contains("first officer") || low == "commander" || low == "xo" {
+                    let officerHits = presentCast.filter { c in
+                        c.name.lowercased().contains("commander") || c.role.lowercased().contains("first officer")
+                    }
+                    if let first = officerHits.first { return [first.name] }
+                }
+            }
+            return []
+        }
+
         var companions: [String] = []
         let rawList: [String]
         if let arr = m["with_you"] as? [Any] {
@@ -1895,9 +1928,8 @@ final class StoryEngine {
             let single = JSONExtract.text(m["with_you"])
             rawList = single.isEmpty ? [] : single.components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.trimmingCharacters(in: trim) }
         }
-        for entry in rawList where !entry.isEmpty && !["nobody", "none", "alone", "no one"].contains(entry.lowercased()) {
-            let matched = Looks.person(entry, in: presentPeople)
-            if !matched.isEmpty, !companions.contains(where: { $0.caseInsensitiveCompare(matched) == .orderedSame }) {
+        for entry in rawList {
+            for matched in resolveCompanion(entry) where !companions.contains(where: { $0.caseInsensitiveCompare(matched) == .orderedSame }) {
                 companions.append(matched)
             }
         }
@@ -2337,15 +2369,15 @@ final class StoryEngine {
         QUESTION: Where does the next moment take place?
         - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
         - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES—OR goes to see a person listed in one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay", "head down to engineering" -> "Engineering Deck"). Copy ONLY the room name (without the parenthesis) from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
-        - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES. Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
+        - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, captain's quarters, observation lounge, village tavern, café, or street). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
 
         Also decide:
-        - "with_you": Who leaves \(a.location) WITH the player right now? If the player says "we", "together", "let's go", "come with me", or takes someone's hand while talking with a person in CURRENTLY TALKING WITH, ALWAYS include that person's exact name in "with_you" (and set "together":"yes"). Only return [] if the player goes alone ("I go to...", "I head down...") or stays. Someone IN THE BACKGROUND stays behind in \(a.location) UNLESS the player explicitly invites or names them (e.g. "both of you", "all of us", "come along too", or calling them by name/role).
-        - "together": "yes" if the player and companion(s) are leaving together ("we", "together", holding hands, walking together); otherwise "no".
+        - "with_you": Exact full names from CURRENTLY TALKING WITH or IN THE BACKGROUND who leave \(a.location) WITH the player right now. If the player says someone "joins me", "comes with me", "with me", "we", "together", "let's go", or takes someone's hand, ALWAYS include that person's exact full name in "with_you" (note: rank/role phrases like "my commanding officer", "Commander", or "my First Officer" refer to the matching officer here). If the player invites or rallies everyone ("everyone to the galley, let's go", "both of you", "all of us"), include ALL names from CURRENTLY TALKING WITH and IN THE BACKGROUND. Return [] ONLY if the player goes alone ("I head down..." with nobody joining) or stays.
+        - "together": "yes" if the player and companion(s) are leaving together ("we", "together", "joins me", "let's go", holding hands, walking together); otherwise "no".
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room and whether anyone in CURRENTLY TALKING WITH comes along, THEN fill in the fields:
+        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room and whether anyone in CURRENTLY TALKING WITH or IN THE BACKGROUND comes along, THEN fill in the fields:
         {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
         The form:
         """
@@ -2362,7 +2394,7 @@ final class StoryEngine {
         )) ?? ""
         noteQ("turn", "Where does the next scene take place?", raw, since: q0)
         guard !Task.isCancelled else { return nil }
-        return Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames)
+        return Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: presentCards)
     }
 
     /// Guided 2-step AI Inquiry Mode: lets the on-device model pick from concrete categories
@@ -2539,7 +2571,7 @@ final class StoryEngine {
     private func momentText(_ a: Adventure, read: PlayerRead, input: String) -> String {
         let said = Continuity.wordSet(input)
         let me = a.playerName.lowercased().split(separator: " ").first.map(String.init) ?? ""
-        let leaving = !read.going.isEmpty && (Continuity.leavesPlace(input) || a.location.isEmpty || !read.newPlace.isEmpty)
+        let leaving = !read.going.isEmpty && (arrivedThisTurn || Continuity.leavesPlace(input) || a.location.isEmpty || !read.newPlace.isEmpty)
         let others = a.whereabouts.filter { w in
             let first = w.name.lowercased().split(separator: " ").first.map(String.init) ?? ""
             return first != me && first != "you"
@@ -4563,8 +4595,10 @@ final class StoryEngine {
                 let loc = Self.placeName(placeSaid, known: now.lore.filter { $0.kind == .place }.map(\.name) + now.places)
                 // A new place counts when the player is on the move (code cleared the place), when no
                 // place is known yet, or when the AI router signaled leaving and the reply moved there.
+                let explicitPlayerGo = !playerSaid.isEmpty && Self.goesTo(loc, in: playerSaid)
                 let missed = !now.location.isEmpty && loc.caseInsensitiveCompare(now.location) != .orderedSame
-                    && routedThisTurn?.move == .leaveRoom && Continuity.mentions(place: loc, in: reply)
+                    && (routedThisTurn?.move == .leaveRoom || (routedThisTurn?.move == .inRoom && explicitPlayerGo))
+                    && Continuity.mentions(place: loc, in: reply)
                 guard now.location.isEmpty || missed else { return }
                 // On the way somewhere unnamed, a place already on the map counts only when the
                 // exchange names it; otherwise the small model is reaching for the last name it knows.
@@ -7782,6 +7816,10 @@ extension StoryEngine {
         let who: [String] = ["nobody", "you"] + a0.cast.filter { !$0.isPlayer }.map(\.name)
         var base = "You update the top-down map of a scene in an audio story so it matches what the story just described."
         base += "\n\nTHE NEW SCENE: " + r.name + " (" + r.type + ", \(r.width) by \(r.depth) metres)"
+        let redrawWorld = a0.setup.world.isEmpty ? clip(a0.bible, 180) : clip(a0.setup.world, 180)
+        if !redrawWorld.isEmpty {
+            base += "\nTHE WORLD (stay true to this setting and era): " + redrawWorld
+        }
         if !isOpening, !from.isEmpty {
             base += "\nFOCUS RULE: The story may begin with leaving " + from + " and traveling here. Focus ONLY on " + r.name + " and where the scene ENDS — ignore objects, exits, or actions left behind in " + from + "."
         }
@@ -8243,7 +8281,8 @@ extension StoryEngine {
         }
         // The set-up's place, premise, and workplace facts belong to the opening room only: a room
         // further on (like stepping outside to a gravel parking lot) must never clone the starting room.
-        let world = [a0.setup.world, previous == nil ? a0.setup.place : ""].filter { !$0.isEmpty }.joined(separator: ". ")
+        let baseWorld = a0.setup.world.isEmpty ? clip(a0.bible, 180) : a0.setup.world
+        let world = [baseWorld, previous == nil ? a0.setup.place : ""].filter { !$0.isEmpty }.joined(separator: ". ")
         if !world.isEmpty { base += "\nTHE WORLD: " + clip(world, 200) }
         if previous == nil {
             base += "\nTHE PREMISE (keep to it): " + clip(Cards.premise(a0), 400)
@@ -8341,6 +8380,15 @@ extension StoryEngine {
             }
         }
         r.doors = doors
+        // If stepping directly from an indoor hub (like The Bridge or The Sunlit Bakery) into a newly
+        // built unlisted room with no outdoor street in between, wire a reciprocal door on the hub map too.
+        if wayIn == nil, wayOut == nil, let prevID = previous?.id, var a = adventure,
+           let pi = a.rooms.firstIndex(where: { $0.id == prevID }) {
+            let retWall = r.doors.first(where: { $0.leadsTo.caseInsensitiveCompare(from) == .orderedSame })?.wall
+            if RoomBuilder.addReciprocalDoor(&a.rooms[pi], to: placeName, opposite: retWall) {
+                adventure = a
+            }
+        }
         var windows: [Opening] = []
         if !RoomBuilder.outdoor.contains(type) {
             // Only actual ceiling/skylight views are excluded — a normal wall window can look out at "stormy sky" or "stars".

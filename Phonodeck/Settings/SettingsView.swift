@@ -46,123 +46,137 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Gameplay: you in stories, reading and hands-free
+    // MARK: Gameplay: you in stories, voice & reading, controls, and advanced
 
     @ViewBuilder
     private func gameplay(_ engine: StoryEngine) -> some View {
-                Section {
-                    profileRow("Gender", "Your own words", $playerGender)
-                    profileRow("Attracted to", "Anyone", $playerInterest)
-                } header: {
-                    Text("You in stories (optional)")
-                } footer: {
-                    Text("All optional and can be made up. Your name is set inside each story instead: say it to a character, or type it under the globe. Gender shapes how characters see and address you; Attracted to tells the story who your romantic interests might be.")
-                }
+        Section {
+            profileRow("Gender", "Your own words", $playerGender)
+            profileRow("Attracted to", "Anyone", $playerInterest)
+        } header: {
+            Text("You in stories (optional)")
+        } footer: {
+            Text("Optional; shapes how characters address you and who romantic interests may be. Your name is set inside each story instead—say it to a character, or type it on the World tab.")
+        }
 
-                Section {
-                    Toggle("Read replies aloud", isOn: Binding(get: { engine.narrate }, set: { on in
-                        engine.narrate = on
-                        if !on { app.chat.stopReading(); app.narrator.stop() }
-                    }))
-                    Toggle("Character voices", isOn: $multiVoiceCast)
-                    if AmbientSoundscape.hasBundledAudio {
-                        Toggle("Ambient soundscape", isOn: $ambientSoundscape)
-                            .onChange(of: ambientSoundscape) { _, on in
-                                if !on { AmbientSoundscape.shared.stop() }
-                                else if let a = engine.adventure { AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a)) }
-                            }
+        Section {
+            Toggle("Read replies aloud", isOn: Binding(get: { engine.narrate }, set: { on in
+                engine.narrate = on
+                if !on { app.chat.stopReading(); app.narrator.stop() }
+            }))
+            Toggle("Character voices", isOn: $multiVoiceCast)
+            if AmbientSoundscape.hasBundledAudio {
+                Toggle("Ambient soundscape", isOn: $ambientSoundscape)
+                    .onChange(of: ambientSoundscape) { _, on in
+                        if !on { AmbientSoundscape.shared.stop() }
+                        else if let a = engine.adventure { AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a)) }
                     }
-                    Stepper(value: $textSize, in: Reading.minTextSize...Reading.maxTextSize, step: 1) {
-                        LabeledContent("Text size", value: "\(Int(textSize)) pt")
+            }
+            Stepper(value: $textSize, in: Reading.minTextSize...Reading.maxTextSize, step: 1) {
+                LabeledContent("Text size", value: "\(Int(textSize)) pt")
+            }
+            Text("The rain eases. Somewhere below, a door opens.")
+                .font(.system(size: textSize, design: .serif))
+                .foregroundStyle(Theme.dim)
+        } header: {
+            Text("Voice & Reading")
+        } footer: {
+            Text("Character voices gives each person a distinct voice from the narrator. Tap any passage in a story to hear it again or stop reading.")
+        }
+
+        Section {
+            Toggle("Two-step turns (Do, then say)", isOn: $doThenSay)
+            LabeledContent("Hands-free send phrase") {
+                HStack(spacing: 8) {
+                    TextField("make it so", text: $sendPhrase)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !sendPhrase.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button("Reset") { sendPhrase = "" }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
                     }
-                    Text("The rain eases. Somewhere below, a door opens.")
-                        .font(.system(size: textSize, design: .serif))
-                        .foregroundStyle(Theme.dim)
-                } header: {
-                    Text("Reading & Audio")
-                } footer: {
-                    Text("Character voices casts each person in a story with their own voice distinct from the narrator. Tap any reply to hear it again, or to stop the voice.")
                 }
+            }
+            Toggle("Microphone sound cues", isOn: $computerSounds)
+                .onChange(of: computerSounds) { _, on in if !on { ComputerSounds.shared.stopHum() } }
+        } header: {
+            Text("Controls & Hands-free")
+        } footer: {
+            Text("Two-step turns splits each turn into what you do followed by what you say (typed or spoken; say \"nothing\" or press return on an empty box to skip either step).\n\nIn hands-free mode, say \"\(Dictation.sendPhrase)\" to send your turn. Sound cues play a soft chirp when listening starts, when \"\(Dictation.sendPhrase)\" is heard, and while Phonodeck thinks.")
+        }
 
-                Section {
-                    LabeledContent("Say this to send") {
-                        TextField("make it so", text: $sendPhrase)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
+        Section {
+            Picker("Turn routing", selection: Binding(
+                get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
+                set: { turnRoutingMode = $0.rawValue }
+            )) {
+                ForEach(TurnRouter.RoutingMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            NavigationLink {
+                TestRunView()
+            } label: {
+                HStack {
+                    Text("Overnight playtests")
+                    Spacer()
+                    if TestRunner.shared.isRunning {
+                        Text("Running…").font(.caption).foregroundStyle(Theme.accent)
+                    } else if GeminiJudge.isActive {
+                        Text("Gemini on").font(.caption).foregroundStyle(.secondary)
                     }
-                    Toggle("Sound cues", isOn: $computerSounds)
-                        .onChange(of: computerSounds) { _, on in if !on { ComputerSounds.shared.stopHum() } }
-                    Toggle("Do, then say", isOn: $doThenSay)
-                } header: {
-                    Text("Hands-free")
-                } footer: {
-                    Text("Sound cues: a chirp when the microphone opens, another when it hears \"\(Dictation.sendPhrase)\", and a soft hum while the Phonodeck thinks.\n\nDo, then say: in a story, each turn is two parts, typed or spoken. Typing, write what you do and press return, then what you say and press return; an empty step is skipped. Hands-free, after the first chirp, say what you do (\"I walk over to the bar\"), then \"\(Dictation.sendPhrase)\". After the two-note chirp, say your words (\"What's your name?\"), then \"\(Dictation.sendPhrase)\". Say \"nothing\" to skip either part.")
                 }
-
-                Section {
-                    Picker("Turn questions", selection: Binding(
-                        get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
-                        set: { turnRoutingMode = $0.rawValue }
-                    )) {
-                        ForEach(TurnRouter.RoutingMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                } header: {
-                    Text("Storyteller & Routing")
-                } footer: {
-                    Text("Individual questions (recommended) asks three short, separate questions per turn so movement, character switching, and items stay accurate on MLX and custom models (which don't enforce strict JSON grammars).\n\nCombined asks one compact 5-field question (~1–2s faster) and works best on GGUF models or official Qwen3.5 4B MLX. Automatic uses Individual on MLX models and Combined on GGUF models.")
-                }
-
-                Section {
-                    NavigationLink("Overnight tests") { TestRunView() }
-                } footer: {
-                    Text("Lets Phonodeck play its sample stories by itself for hours and report what went wrong.")
-                }
-
+            }
+        } header: {
+            Text("Advanced & Playtesting")
+        } footer: {
+            Text("Automatic (recommended) uses step-by-step questions on MLX models for accurate movement, targeting, and items, and a single pass on GGUF models for speed. Overnight playtests run automated sessions across Phonodeck's worlds and generate a morning report.")
+        }
     }
 
     // MARK: Privacy: the lock, and where to find help
 
     @ViewBuilder
     private var privacy: some View {
-                lockSection
+        lockSection
 
-                Section {
-                    CrisisLine()
-                    NavigationLink("Take a break and find support") { SupportView() }
-                    NavigationLink("A note for parents and guardians") { ParentNoteView() }
-                } header: {
-                    Text("If you're struggling")
-                } footer: {
-                    Text("Phonodeck's characters are fiction made up by an AI. They aren't a therapist or a friend who can help in a crisis; a real person can.")
-                }
-
+        Section {
+            CrisisLine()
+            NavigationLink("Take a break and find support") { SupportView() }
+            NavigationLink("A note for parents and guardians") { ParentNoteView() }
+        } header: {
+            Text("If you're struggling")
+        } footer: {
+            Text("Phonodeck's characters are fiction made up by an AI. They aren't a therapist or a friend who can help in a crisis; a real person can.")
+        }
     }
 
-    // MARK: About: what Phonodeck is and how it works (to be expanded)
+    // MARK: About: what Phonodeck is and how it works
 
     @ViewBuilder
     private var about: some View {
         Section {
-            Text("Phonodeck is interactive stories you play with your voice. You pick a world or build your own, a storyteller narrates, and you decide what happens next.")
+            Text("Phonodeck is interactive stories you play with your voice. Pick a Guided Adventure or an Open Experience—or build your own—and decide what happens next.")
         } header: {
             Text("What it is")
         }
         Section {
-            Label("A thinking model (a language model) writes the story and the chat replies.", systemImage: "brain")
-            Label("Before each reply, short questions pick out only what this moment needs: the room, the person you face, what matters now. The app keeps track of time, places and people.", systemImage: "map")
-            Label("A speaking model reads the story aloud, and a listening model hears you in hands-free mode.", systemImage: "waveform")
+            Label("A thinking model (an on-device language model) writes the story and chat replies.", systemImage: "brain")
+            Label("Before each reply, focused questions pick out only what this moment needs: the room, who you face, and what matters now while code tracks time, maps, and people.", systemImage: "map")
+            Label("A speaking model reads the story aloud with distinct character voices, and a listening model hears you hands-free.", systemImage: "waveform")
         } header: {
             Text("How it works")
         }
         Section {
-            Text("Everything runs on this \(DeviceFit.deviceWord). Once the models are downloaded, Phonodeck works in Airplane Mode, and nothing you say or write leaves it.")
+            Text("Gameplay runs 100% on this \(DeviceFit.deviceWord). Once your models are downloaded, Phonodeck works in Airplane Mode and nothing you say or write in a story leaves your device. (If you opt into the developer Gemini judge inside Overnight Playtests, only automated test transcripts are sent to your own API key.)")
         } header: {
             Text("Private by design")
         }
         Section {
             LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
+            LabeledContent("Engine", value: StoryEngine.build)
         }
     }
 

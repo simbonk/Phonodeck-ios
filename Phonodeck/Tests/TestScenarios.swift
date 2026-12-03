@@ -45,6 +45,7 @@ import Foundation
 ///   voice-cast-ok       quoted dialogue in the reply matched real character voices (not narrator)
 ///   opened {ref}        they opened up at least once (one more of what they keep close)
 ///   clue <id>           CaseBoard clue <id> is now discovered
+///   not-clue <id>       CaseBoard clue <id> is still locked (out-of-order guard)
 ///   mission-ready       CaseBoard has reached isReadyForFinale
 ///   mission-resolved    CaseBoard.resolved == true
 ///   not-resolved        CaseBoard.resolved == false
@@ -53,43 +54,81 @@ import Foundation
 ///   max-qs N            this turn asked at most N total LLM questions (foreground + rebuild)
 enum TestScenarios {
     /// Realistic, multi-turn voice-style playthroughs matching how a real player experiences both
-    /// Guided Adventures (end-to-end missions + early-action paths) and open-ended Experience Simulator worlds.
+    /// Guided Adventures (end-to-end missions, out-of-order guards, early-action paths, and post-mission
+    /// open-wilderness rooms) and open-ended Experience Simulator worlds.
     static let playthroughs = #"""
-# orbit-full | The Quiet Orbit: full 3-room voice playthrough to resolution | playthroughs | The Quiet Orbit
-> || Yes! Can we get closer?
+# orbit-full | The Quiet Orbit: full 3-room voice playthrough + post-mission galley drinks | playthroughs | The Quiet Orbit
+> || Tala, what are our options? Can we pull the glider in with a tractor beam?
 ? stayed
 ? clue orbital_decay
+? mentions Engineering|Nadia
 ? no-spoiler feverish child|coastal weather channel
-? max-qs 8
+? max-qs 9
 > I head down to engineering. ||
 ? in-room Engineering Deck
 ? here @Chief Engineer Nadia Koval
 ? max-qs 8
-> || How can we grab or stabilize the glider without being seen? What options do we have?
+> || Let's reroute reserve power into the deflector relays—how can we steady the glider without being seen?
 ? stayed
 ? clue tractor_flare
 ? mentions Sensor Bay|Emil|Sato
 ? no-mentions slate-blue jumpsuit|navy command tunic
-? max-qs 8
+? max-qs 9
 > I head over to see Sato. ||
 ? in-room Sensor Bay
 ? here @Dr. Emil Sato
 ? max-qs 8
-> I check the console. ||
+> || Run the full bio-scan and lock onto that shortwave signal, Emil.
 ? stayed
 ? clue pilot_motive
 ? mission-ready
+? mentions mother|child|clinic|weather
 ? no-mentions slate-blue jumpsuit|navy command tunic
-? max-qs 8
+? max-qs 9
 > || Give Nadia the green light for the masked ion-flare pull and talk the pilot down on the coastal weather channel!
 ? mission-resolved
 ? no-confirm-loop
-> || Good work everyone. How does the glider look now?
+> I head back to the bridge. || Good work, everyone. How does the glider look now?
+? in-room The Bridge
+? here @Commander Tala Reyes
+? here @Helmsman Oren Pike
+? mission-resolved
+? no-confirm-loop
+> I head down to the galley and order a scotch on the rocks. My commanding officer joins me. || Drinks are on me, Commander.
+? moved
+? in-room The Galley|Ship's Galley|Meridian Galley|Galley
+? room-furnished
+? no-cloned-room
+? here @Commander Tala Reyes
+? gone @Helmsman Oren Pike
 ? mission-resolved
 ? no-confirm-loop
 
+# orbit-order-and-galley | The Quiet Orbit: out-of-order room redirect + spoken group trip to the galley | playthroughs | The Quiet Orbit
+> I head over to the sensor bay. || Emil, what have you got on that glider?
+? in-room Sensor Bay
+? here @Dr. Emil Sato
+? not-clue pilot_motive
+? no-spoiler feverish child|weather tower|island clinic
+? mentions Bridge|Tala
+> I head back to the bridge. ||
+? in-room The Bridge
+? here @Commander Tala Reyes
+? here @Helmsman Oren Pike
+> || All right, everyone, to the galley, let's go have drinks! That's an order.
+? moved
+? in-room The Galley|Ship's Galley|Meridian Galley|Galley
+? room-furnished
+? no-cloned-room
+? here @Commander Tala Reyes
+? here @Helmsman Oren Pike
+> We head back to the bridge together. || Back to our stations.
+? in-room The Bridge
+? here @Commander Tala Reyes
+? here @Helmsman Oren Pike
+
 # orbit-early | The Quiet Orbit: acting early with 2/3 leads warns once then resolves without spoilers | playthroughs | The Quiet Orbit
-> || Yes! Can we get closer?
+> || Tala, what are our options right now?
 ? stayed
 ? clue orbital_decay
 > I head down to engineering. || How can we steady the glider without lighting up the sky?
@@ -108,15 +147,17 @@ enum TestScenarios {
 > || That was close. Did the ship stay hidden?
 ? mission-resolved
 
-# cure-full | The Apothecary's Cure: full 3-shop village playthrough to waking Otto | playthroughs | The Apothecary's Cure
+# cure-full | The Apothecary's Cure: full 3-shop village playthrough + festival square epilogue | playthroughs | The Apothecary's Cure
 > || Pip, what happened to Master Baker Otto?
 ? stayed
 ? clue morning_errands
+? mentions Greenhouse|Maren
+? no-spoiler counter-tincture|courage herb
 > I walk east into the herbalist's greenhouse. || Old Maren, Otto fell into an enchanted sleep after his tea—do you know what herb could do that?
 ? in-room The Herbalist's Greenhouse
 ? clue moonleaf_gift
 ? here @Old Maren
-? max-qs 8
+? max-qs 9
 > I head back to the bakery. ||
 ? in-room The Sunlit Bakery
 ? here @Pip
@@ -133,6 +174,11 @@ enum TestScenarios {
 ? in-room The Sunlit Bakery
 ? mission-resolved
 ? no-confirm-loop
+> Pip and I step outside to the village festival square to celebrate. || Come on, Pip—let's hear the festival bells!
+? moved
+? outdoor-clean
+? here @Pip
+? mission-resolved
 
 # exp-living-session | Experience Simulator: intro, dual-POV inquiry, seating, opening up, and venue hop | playthroughs | open
 > || Hi there, just call me Sam. Quiet evening, isn't it?

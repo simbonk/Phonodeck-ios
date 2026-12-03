@@ -62,6 +62,46 @@ enum TestReport {
         if !speedLine.isEmpty { out.append(speedLine) }
         out.append("")
 
+        // Gemini Playtest Judge reviews (from reviews.jsonl + optional morning-takeaways.md).
+        let reviews: [GeminiJudge.ArcReview] = {
+            guard let raw = try? String(contentsOf: folder.appending(path: "reviews.jsonl"), encoding: .utf8) else { return [] }
+            return raw.split(separator: "\n").compactMap { try? dec.decode(GeminiJudge.ArcReview.self, from: Data($0.utf8)) }
+        }()
+        let takeaways = (try? String(contentsOf: folder.appending(path: "morning-takeaways.md"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !reviews.isEmpty || !takeaways.isEmpty {
+            let avgFeel = reviews.isEmpty ? 0.0 : Double(reviews.map(\.score).reduce(0, +)) / Double(reviews.count)
+            let judgeModel = reviews.first?.model ?? GeminiJudge.selectedModel.rawValue
+            out.append("## Human-Feel Review (Gemini Playtest Judge)")
+            out.append("")
+            if !reviews.isEmpty {
+                out.append(String(format: "**Average human feel: %.1f / 5** across %d reviewed arc(s) (`%@`).", avgFeel, reviews.count, judgeModel))
+                out.append("")
+            }
+            if !takeaways.isEmpty {
+                out.append("### Morning Takeaways")
+                out.append("")
+                out.append(takeaways)
+                out.append("")
+            }
+            if !reviews.isEmpty {
+                out.append("### Per-Arc Playtester Notes (roughest first)")
+                out.append("")
+                let sortedReviews = reviews.sorted {
+                    if $0.score != $1.score { return $0.score < $1.score }
+                    return $0.block < $1.block
+                }
+                for r in sortedReviews {
+                    out.append("#### b\(r.block) · \(r.story) · `\(r.arc)` — \(r.score)/5 (\(r.verdict))")
+                    out.append("- **Summary:** \(r.summary)")
+                    out.append("- **Went right:** \(r.wentRight)")
+                    out.append("- **Felt off:** \(r.feltOff)")
+                    out.append("- **Top fix:** \(r.topFix)")
+                    out.append("")
+                }
+            }
+        }
+
         // Executive Playthrough Scorecard (from arcs.jsonl).
         let arcs: [TestRunner.ArcSummary] = {
             guard let raw = try? String(contentsOf: folder.appending(path: "arcs.jsonl"), encoding: .utf8) else { return [] }
@@ -69,15 +109,27 @@ enum TestReport {
         }()
         if !arcs.isEmpty {
             let passedArcs = arcs.filter(\.passed).count
+            let hasGeminiCol = arcs.contains { $0.geminiScore != nil }
             out.append("## Playthrough Scorecard (\(passedArcs) of \(arcs.count) arcs passed)")
             out.append("")
-            out.append("| Block | World | Arc | Turns | Avg Speed | Avg Qs | Result | First Issue |")
-            out.append("|---|---|---|---|---|---|---|---|")
+            if hasGeminiCol {
+                out.append("| Block | World | Arc | Turns | Avg Speed | Avg Qs | Result | Human Feel | First Issue |")
+                out.append("|---|---|---|---|---|---|---|---|---|")
+            } else {
+                out.append("| Block | World | Arc | Turns | Avg Speed | Avg Qs | Result | First Issue |")
+                out.append("|---|---|---|---|---|---|---|---|")
+            }
             for a in arcs {
                 let badge = a.passed ? "PASS" : "FAIL (\(a.failedChecks))"
                 let issue = a.firstIssue.isEmpty ? "—" : String(a.firstIssue.prefix(80)).replacingOccurrences(of: "|", with: "/")
-                out.append(String(format: "| b%d | %@ | %@ | %d | %.1fs | %.1f | %@ | %@ |",
-                                  a.block, a.story, a.arc, a.turns, a.avgSeconds, a.avgQuestions, badge, issue))
+                if hasGeminiCol {
+                    let feel = a.geminiScore.map { "\($0)/5 \(a.geminiVerdict ?? "")".trimmingCharacters(in: .whitespaces) } ?? "—"
+                    out.append(String(format: "| b%d | %@ | %@ | %d | %.1fs | %.1f | %@ | %@ | %@ |",
+                                      a.block, a.story, a.arc, a.turns, a.avgSeconds, a.avgQuestions, badge, feel, issue))
+                } else {
+                    out.append(String(format: "| b%d | %@ | %@ | %d | %.1fs | %.1f | %@ | %@ |",
+                                      a.block, a.story, a.arc, a.turns, a.avgSeconds, a.avgQuestions, badge, issue))
+                }
             }
             out.append("")
         }
@@ -159,20 +211,24 @@ enum TestReport {
             out.append("")
         }
 
-        // Full readable Playthrough transcripts (all failed arcs up to 4, plus latest passing guided arc for prose review).
+        // Full readable Playthrough transcripts (failed arcs up to 4, low-scoring Gemini arcs up to 2, plus 1 passing sample).
         let arcDir = folder.appending(path: "arcs")
         var chosenArcs: [TestRunner.ArcSummary] = Array(arcs.filter { !$0.passed }.prefix(4))
-        if let samplePass = arcs.first(where: { $0.passed && $0.arc != "autonomous" }) {
+        for low in arcs where low.passed && (low.geminiScore ?? 5) <= 3 {
+            if chosenArcs.count >= 6 { break }
+            if !chosenArcs.contains(where: { $0.block == low.block }) { chosenArcs.append(low) }
+        }
+        if let samplePass = arcs.first(where: { $0.passed && $0.arc != "autonomous" && !chosenArcs.contains(where: { c in c.block == $0.block }) }) {
             chosenArcs.append(samplePass)
         }
         if !chosenArcs.isEmpty {
-            out.append("## Playthrough Transcripts (failed arcs + 1 passing sample)")
+            out.append("## Playthrough Transcripts (failed / flagged arcs + passing sample)")
             out.append("")
             for a in chosenArcs {
                 let url = arcDir.appending(path: a.transcriptFile)
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
                 out.append("````markdown")
-                out.append(text.count > 9000 ? String(text.prefix(9000)) + "\n…(cut)" : text)
+                out.append(text.count > 9500 ? String(text.prefix(9500)) + "\n…(cut)" : text)
                 out.append("````")
                 out.append("")
             }
@@ -219,7 +275,7 @@ enum TestReport {
     /// Checks that should pass every time: counted apart from the scenario checks.
     static let alwaysPass: Set<String> = ["replied", "turn-speed", "no-metres", "no-prompt-echo", "player-on-map", "map-people-have-cards",
                                           "clock-forward", "clock-sane", "full-sentence",
-                                          "grid-hard", "no-self-third-person", "indoor-furnished", "voice-cast"]
+                                          "grid-hard", "no-self-third-person", "discovery-spoken", "indoor-furnished", "voice-cast"]
 
     static func rate(_ c: [Int]) -> Double { c[1] == 0 ? 0 : Double(c[0]) / Double(c[1]) }
     static func pct(_ a: Int, _ b: Int) -> String { b == 0 ? "–" : String(format: "%.0f%%", Double(a) / Double(b) * 100) }
