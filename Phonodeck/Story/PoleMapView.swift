@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Visual Story Poles Map for both players (spoiler-free flow + notes) and story authors
-/// (full A→B→C→D pole graph showing Hook, Trigger, Resolution, Gravity Pull, Next Poles, Finale, and `.phonodeck` export).
+/// Simple, readable 4-Plot-Point Storyboard for both players (spoiler-free) and story writers
+/// (plain-text view of each Plot Point, what's Hidden to discover, and what Triggers moving to the next).
 struct PoleMapView: View {
     let board: CaseBoard
     var currentRoom: String = ""
@@ -35,12 +35,10 @@ struct PoleMapView: View {
 
             statusBanner
 
-            flowStrip
-
             if showAuthorMap {
-                authorBlueprint
+                authorStoryboard
             } else {
-                playerNotes
+                playerStoryboard
             }
 
             if !connectedRooms.isEmpty {
@@ -70,21 +68,24 @@ struct PoleMapView: View {
 
     // MARK: - Header & Status
 
+    private var totalPoints: Int { board.clues.count + 1 }
+    private var completedPoints: Int { board.discoveredCount + (board.resolved ? 1 : 0) }
+
     private var header: some View {
         HStack(spacing: 8) {
-            Label(showAuthorMap ? "Story Poles Blueprint" : "Mission Notes",
-                  systemImage: showAuthorMap ? "point.3.connected.trianglepath.dotted" : "checklist")
+            Label(showAuthorMap ? "Story Blueprint" : "Story Progress",
+                  systemImage: showAuthorMap ? "list.number" : "checklist")
                 .font(.subheadline.bold())
                 .foregroundStyle(Theme.accent)
             Spacer()
-            Text("\(board.discoveredCount) / \(board.clues.count)")
+            Text("\(completedPoints) / \(totalPoints)")
                 .font(.caption.bold().monospacedDigit())
-                .foregroundStyle(board.isReadyForFinale ? .green : Theme.dim)
+                .foregroundStyle(board.resolved || board.isReadyForFinale ? .green : Theme.dim)
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showAuthorMap.toggle() }
             } label: {
-                Label(showAuthorMap ? "Player View" : "Author Map",
-                      systemImage: showAuthorMap ? "eye.slash" : "map")
+                Label(showAuthorMap ? "Hide Spoilers" : "Show Plot",
+                      systemImage: showAuthorMap ? "eye.slash" : "eye")
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -101,7 +102,7 @@ struct PoleMapView: View {
     @ViewBuilder
     private var statusBanner: some View {
         if board.resolved {
-            Label("Mission complete! Linger and talk as long as you like.", systemImage: "trophy.fill")
+            Label("Story complete! Linger and talk as long as you like.", systemImage: "trophy.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.green)
                 .padding(.vertical, 6)
@@ -109,7 +110,7 @@ struct PoleMapView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
         } else if board.isReadyForFinale {
-            Label("All key poles resolved — ready for your final decision or command whenever you're ready.", systemImage: "checkmark.seal.fill")
+            Label("All discoveries are in — give your final command whenever you're ready.", systemImage: "checkmark.seal.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.green)
                 .padding(.vertical, 6)
@@ -119,178 +120,101 @@ struct PoleMapView: View {
         }
     }
 
-    // MARK: - Horizontal Directed Pole Flow Strip
+    // MARK: - Player View (Spoiler-Free 4-Point List)
 
-    private var flowStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
-                    poleChip(clue)
-                    if idx < board.clues.count - 1 {
-                        Image(systemName: "arrow.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Theme.dim.opacity(0.7))
-                    }
-                }
-                Image(systemName: "arrow.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.dim.opacity(0.7))
-                finaleChip
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func poleChip(_ clue: CaseClue) -> some View {
-        let isHere = !currentRoom.isEmpty && clue.room.caseInsensitiveCompare(currentRoom) == .orderedSame
-        let label: String = {
-            if showAuthorMap || clue.stage != .unseen {
-                return clue.room.isEmpty ? clue.title : clue.room
-            }
-            return clue.gateKind == .requiresClue ? "Secret Well" : (clue.room.isEmpty ? "Unexplored" : clue.room)
-        }()
-        let icon: String = {
-            switch clue.stage {
-            case .resolved: return "checkmark.circle.fill"
-            case .hooked: return "circle.inset.filled"
-            case .unseen: return clue.gateKind == .requiresClue ? "sparkle" : "circle"
-            }
-        }()
-        let tint: Color = {
-            switch clue.stage {
-            case .resolved: return .green
-            case .hooked: return Theme.accent
-            case .unseen: return isHere ? Theme.fg : Theme.dim
-            }
-        }()
-        return HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.caption2)
-            Text(label)
-                .font(.caption2.weight(isHere || clue.stage == .hooked ? .bold : .medium))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .foregroundStyle(tint)
-        .background(tint.opacity(clue.stage == .unseen ? 0.08 : 0.16), in: Capsule())
-        .overlay(Capsule().strokeBorder(isHere ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1))
-    }
-
-    private var finaleChip: some View {
-        let tint: Color = board.resolved ? .green : (board.isReadyForFinale ? Theme.accent : Theme.dim)
-        return HStack(spacing: 4) {
-            Image(systemName: board.resolved ? "trophy.fill" : "flag.checkered")
-                .font(.caption2)
-            Text("Finale")
-                .font(.caption2.weight(.semibold))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .foregroundStyle(tint)
-        .background(tint.opacity(board.isReadyForFinale || board.resolved ? 0.18 : 0.08), in: Capsule())
-    }
-
-    // MARK: - Player Mode (Spoiler-Free)
-
-    @ViewBuilder
-    private var playerNotes: some View {
-        let activeHooks = board.hookedClues()
-        if !activeHooks.isEmpty {
-            Divider()
-            ForEach(activeHooks) { clue in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("◉ In progress (\(clue.room.isEmpty ? clue.sourceName : clue.room)): \(clue.title)")
-                        .font(.caption.bold())
-                        .foregroundStyle(Theme.accent)
-                    Text("Work this out with \(clue.sourceName) before moving on.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.dim)
-                }
-            }
-        }
-        if !board.discoveredClues.isEmpty {
-            Divider()
-            ForEach(board.discoveredClues) { clue in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("✓ " + clue.title)
-                        .font(.caption.bold())
-                        .foregroundStyle(Theme.fg)
-                    Text(clue.detail)
-                        .font(.caption)
-                        .foregroundStyle(Theme.dim)
-                }
-            }
-        }
-    }
-
-    // MARK: - Author Map Mode (Full A→B→C→D Blueprint)
-
-    private var authorBlueprint: some View {
+    private var playerStoryboard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            Text("Author View — full A→B→C→D poles & gravity pulls (contains spoilers)")
-                .font(.caption2)
-                .foregroundStyle(Theme.dim)
-
-            ForEach(board.clues) { clue in
-                authorPoleCard(clue)
+            ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
+                let isHere = !currentRoom.isEmpty && clue.room.caseInsensitiveCompare(currentRoom) == .orderedSame
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(idx + 1)")
+                        .font(.caption2.bold().monospacedDigit())
+                        .frame(width: 20, height: 20)
+                        .background(
+                            (clue.discovered ? Color.green : (clue.stage == .hooked ? Theme.accent : Theme.fg.opacity(0.12))).opacity(clue.discovered || clue.stage == .hooked ? 0.22 : 1),
+                            in: Circle()
+                        )
+                        .foregroundStyle(clue.discovered ? .green : (clue.stage == .hooked ? Theme.accent : Theme.dim))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(clue.title)
+                                .font(.caption.bold())
+                                .foregroundStyle(clue.discovered || isHere ? Theme.fg : Theme.dim)
+                            if isHere && !clue.discovered {
+                                Text("HERE")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Theme.accent.opacity(0.22), in: Capsule())
+                                    .foregroundStyle(Theme.accent)
+                            }
+                        }
+                        if clue.discovered {
+                            Text(clue.detail)
+                                .font(.caption)
+                                .foregroundStyle(Theme.dim)
+                        } else if clue.stage == .hooked {
+                            Text("Something hidden to uncover with \(clue.sourceName) here.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.accent)
+                        } else {
+                            Text("\(clue.room.isEmpty ? "Explore" : clue.room) · \(clue.sourceName)")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dim.opacity(0.8))
+                        }
+                    }
+                }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Label("Finale", systemImage: "flag.checkered")
+            HStack(alignment: .top, spacing: 8) {
+                Text("\(board.clues.count + 1)")
+                    .font(.caption2.bold().monospacedDigit())
+                    .frame(width: 20, height: 20)
+                    .background(
+                        (board.resolved ? Color.green : (board.isReadyForFinale ? Theme.accent : Theme.fg.opacity(0.12))).opacity(board.resolved || board.isReadyForFinale ? 0.22 : 1),
+                        in: Circle()
+                    )
+                    .foregroundStyle(board.resolved ? .green : (board.isReadyForFinale ? Theme.accent : Theme.dim))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Finale")
                         .font(.caption.bold())
-                        .foregroundStyle(board.resolved ? .green : Theme.accent)
-                    Spacer()
-                    Text("Activates at \(board.readyThreshold) / \(board.clues.count) resolved")
-                        .font(.caption2)
+                        .foregroundStyle(board.resolved || board.isReadyForFinale ? Theme.fg : Theme.dim)
+                    Text(board.resolved
+                         ? "Completed."
+                         : (board.isReadyForFinale ? "Ready for your final command." : "Unlocks once all discoveries are uncovered."))
+                        .font(.caption)
                         .foregroundStyle(Theme.dim)
                 }
-                Text(board.finalePrompt)
-                    .font(.caption)
-                    .foregroundStyle(Theme.dim)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bg.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line.opacity(0.7)))
         }
     }
 
-    private func authorPoleCard(_ clue: CaseClue) -> some View {
-        let isHere = !currentRoom.isEmpty && clue.room.caseInsensitiveCompare(currentRoom) == .orderedSame
-        let stageText: String = {
-            switch clue.stage {
-            case .unseen: return "Unseen"
-            case .hooked: return "Stage A · Hooked"
-            case .resolved: return "Stage C→D · Resolved"
+    // MARK: - Author View (4 Plain-Text Plot Points: Plot Point · Hidden · Trigger → Next)
+
+    private var authorStoryboard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
+                authorPointCard(number: idx + 1, clue: clue)
             }
-        }()
-        let stageColor: Color = {
-            switch clue.stage {
-            case .unseen: return Theme.dim
-            case .hooked: return Theme.accent
-            case .resolved: return .green
-            }
-        }()
-        let nextTitles = clue.nextPoles.compactMap { id in
-            board.clue(id: id).map { "\($0.title) (\($0.room.isEmpty ? $0.sourceName : $0.room))" } ?? id
+            finalePointCard(number: board.clues.count + 1)
         }
-        return VStack(alignment: .leading, spacing: 5) {
+    }
+
+    private func authorPointCard(number: Int, clue: CaseClue) -> some View {
+        let isHere = !currentRoom.isEmpty && clue.room.caseInsensitiveCompare(currentRoom) == .orderedSame
+        let nextName: String = {
+            if let firstNext = clue.nextPoles.first, let target = board.clue(id: firstNext) {
+                return "\(target.title) (\(target.room))"
+            }
+            return "Finale"
+        }()
+        let statusText = clue.discovered ? "Discovered ✓" : (clue.stage == .hooked ? "In room" : "Hidden")
+        let statusColor: Color = clue.discovered ? .green : (clue.stage == .hooked ? Theme.accent : Theme.dim)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(clue.title)
+                Text("\(number). \(clue.title)")
                     .font(.caption.bold())
                     .foregroundStyle(Theme.fg)
-                Spacer(minLength: 4)
-                Text(stageText)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(stageColor)
-            }
-            HStack(spacing: 6) {
-                Text("\(clue.room.isEmpty ? "Any room" : clue.room) · \(clue.sourceName)")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.dim)
                 if isHere {
                     Text("HERE")
                         .font(.caption2.bold())
@@ -299,30 +223,19 @@ struct PoleMapView: View {
                         .foregroundStyle(Theme.accent)
                 }
                 Spacer(minLength: 4)
-                Text(clue.gateLabel)
-                    .font(.caption2)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Theme.fg.opacity(0.08), in: Capsule())
-                    .foregroundStyle(Theme.dim)
-            }
-            if !clue.hook.isEmpty {
-                beatRow("A · Hook", clue.hook, color: Theme.accent)
-            } else if !clue.hint.isEmpty {
-                beatRow("A · Ripple", clue.hint, color: Theme.accent)
-            }
-            if !clue.trigger.isEmpty {
-                beatRow("B · Trigger", clue.trigger, color: Theme.dim)
-            }
-            beatRow("C · Resolve", clue.detail, color: .green)
-            if !clue.pull.isEmpty {
-                beatRow("D · Pull", clue.pull, color: Theme.accent)
-            }
-            if !nextTitles.isEmpty {
-                Text("→ Next: " + nextTitles.joined(separator: " · "))
+                Text(statusText)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.top, 1)
+                    .foregroundStyle(statusColor)
             }
+            Text("\(clue.room.isEmpty ? "Any room" : clue.room) · \(clue.sourceName)")
+                .font(.caption2)
+                .foregroundStyle(Theme.dim)
+
+            if !clue.hook.isEmpty {
+                simpleRow("Plot point", clue.hook, color: Theme.fg)
+            }
+            simpleRow("Hidden", clue.detail, color: Theme.accent)
+            simpleRow("Trigger → Next", "\(clue.trigger.isEmpty ? "Ask or explore" : clue.trigger) → \(nextName)", color: .green)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -330,15 +243,36 @@ struct PoleMapView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isHere ? Theme.accent.opacity(0.6) : Theme.line.opacity(0.7)))
     }
 
-    private func beatRow(_ label: String, _ text: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Text(label)
-                .font(.caption2.bold())
+    private func finalePointCard(number: Int) -> some View {
+        let statusText = board.resolved ? "Complete ✓" : (board.isReadyForFinale ? "Ready" : "Waiting")
+        let statusColor: Color = board.resolved ? .green : (board.isReadyForFinale ? Theme.accent : Theme.dim)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(number). Finale")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.fg)
+                Spacer(minLength: 4)
+                Text(statusText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(statusColor)
+            }
+            simpleRow("Payoff", board.finalePrompt, color: Theme.accent)
+            simpleRow("Trigger", "Give your final decision or command once \(board.readyThreshold) discoveries are in.", color: .green)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.bg.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(board.isReadyForFinale ? Color.green.opacity(0.5) : Theme.line.opacity(0.7)))
+    }
+
+    private func simpleRow(_ label: String, _ text: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased())
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(color)
-                .frame(width: 64, alignment: .leading)
             Text(text)
-                .font(.caption2)
-                .foregroundStyle(Theme.fg.opacity(0.9))
+                .font(.caption)
+                .foregroundStyle(Theme.fg.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

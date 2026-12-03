@@ -391,9 +391,9 @@ struct CuratorView: View {
                             showBlueprintSheet = true
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                Image(systemName: "list.number")
                                     .foregroundStyle(Theme.accent)
-                                Text("Inspect Story Poles Blueprint (\(board.clues.count) poles)")
+                                Text("View Story Blueprint (\(board.clues.count + 1) plot points)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(Theme.fg)
                                 Spacer()

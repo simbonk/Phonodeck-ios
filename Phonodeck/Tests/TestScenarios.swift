@@ -75,15 +75,12 @@ enum TestScenarios {
 ? in-room Sensor Bay
 ? here @Dr. Emil Sato
 ? max-qs 8
-> I look at the bio scans. || Who is aboard that glider, Emil?
+> I check the console. ||
 ? stayed
 ? clue pilot_motive
+? mission-ready
 ? no-mentions slate-blue jumpsuit|navy command tunic
 ? max-qs 8
-> || Nadia can mask a tractor pull inside an ion flare. Can we talk to the pilot on their shortwave radio?
-? stayed
-? clue radio_channel
-? mission-ready
 > || Give Nadia the green light for the masked ion-flare pull and talk the pilot down on the coastal weather channel!
 ? mission-resolved
 ? no-confirm-loop
@@ -91,7 +88,7 @@ enum TestScenarios {
 ? mission-resolved
 ? no-confirm-loop
 
-# orbit-early | The Quiet Orbit: acting early with 2/4 leads warns once then resolves without spoilers | playthroughs | The Quiet Orbit
+# orbit-early | The Quiet Orbit: acting early with 2/3 leads warns once then resolves without spoilers | playthroughs | The Quiet Orbit
 > || Yes! Can we get closer?
 ? stayed
 ? clue orbital_decay
@@ -131,9 +128,6 @@ enum TestScenarios {
 > || Don't worry Soren, I'm not angry. Did something get into Otto's morning tea, like silver-poppy?
 ? stayed
 ? clue botched_charm
-> || Is there a counter-tincture or remedy we can use to wake him gently?
-? stayed
-? clue counter_tincture
 ? mission-ready
 > I return to the sunlit bakery and brew the moonleaf with three drops of the amber counter-tincture for Otto. || Wake up gently, Otto.
 ? in-room The Sunlit Bakery

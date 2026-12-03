@@ -593,33 +593,34 @@ enum ReadChecks {
         }
         if var orbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(orbit.rooms.count == 3, "The Quiet Orbit should have 3 prebuilt rooms, got \(orbit.rooms.count)")
-            check(orbit.caseBoard?.clues.count == 4, "The Quiet Orbit should have 4 clues")
+            check(orbit.caseBoard?.clues.count == 3, "The Quiet Orbit should have 3 discovery plot points + Finale (4 total)")
             check(!orbit.body.lowercased().contains("command chair"), "Quiet Orbit initial body must not hardcode 'command chair': \(orbit.body)")
+            // Zero-spoiler check: Emil's and Nadia's character depths must never spoil locked discoveries.
+            if let emilCard = orbit.cast.first(where: { $0.name == "Dr. Emil Sato" }),
+               let nadiaCard = orbit.cast.first(where: { $0.name == "Chief Engineer Nadia Koval" }) {
+                check(!emilCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("child"),
+                      "Emil's depths must NOT spoil the feverish child before Sensor Bay discovery")
+                check(!nadiaCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("ion flare"),
+                      "Nadia's depths must NOT spoil the ion-flare deflector before Engineering discovery")
+            }
             let mp = TurnRouter.movePrompt(in: orbit, input: "We head down to engineering together.", parts: nil)
             check(mp.contains("EXITS / OTHER ROOMS") && mp.contains("Engineering Deck") && mp.contains("Sensor Bay"),
                   "TurnRouter.movePrompt must list connected rooms under EXITS / OTHER ROOMS so going to Engineering Deck returns leave_room")
-            // v8: Opening scene must keep "18 minutes" inside the 280-char Fovea.clip window so opening never invents "seconds to intercept".
+            // Opening scene must keep "18 minutes" inside the 280-char Fovea.clip window so opening never invents "seconds to intercept".
             check(Fovea.clip(orbit.scene, 280).contains("18 minutes"),
                   "Quiet Orbit Fovea.clip(scene, 280) must contain '18 minutes': \(Fovea.clip(orbit.scene, 280))")
-            // Anti-spoiler & presence-first: locked radio_channel detail must NOT appear in Emil's briefing before tractor_flare is discovered,
-            // and before any clue is discovered the briefing gives quiet presence space instead of a meta-objective checklist.
+            // Anti-spoiler & presence-first: fresh CaseBoard (0 discoveries) gives quiet presence space with zero leaked secrets.
             if let b0 = orbit.caseBoard {
-                check(b0.clues.allSatisfy { !$0.pull.isEmpty },
-                      "All Quiet Orbit CaseClues should define a dynamic gravity pull")
+                check(b0.clues.allSatisfy { !$0.pull.isEmpty && !$0.hook.isEmpty && !$0.trigger.isEmpty },
+                      "All Quiet Orbit plot points should define plot point (hook), trigger, and next step (pull)")
                 let bridgeQuiet = b0.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
-                check(!bridgeQuiet.contains("MISSION OBJECTIVE:") && bridgeQuiet.contains("PRESENCE & GRAVITY") && bridgeQuiet.contains("SURFACE RIPPLE FOR COMMANDER TALA REYES"),
-                      "Fresh CaseBoard (0 clues) must be presence-first without loud MISSION OBJECTIVE checklist: \(bridgeQuiet)")
+                check(!bridgeQuiet.contains("MISSION OBJECTIVE:") && bridgeQuiet.contains("PRESENCE FIRST:"),
+                      "Fresh CaseBoard (0 discoveries) must be presence-first without loud checklist: \(bridgeQuiet)")
                 let preLines = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
-                check(!preLines.contains("pretending to be a distant island weather tower"),
-                      "CaseBoard leaked locked radio_channel detail before unlock!")
-                check(b0.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay").isEmpty,
-                      "radio_channel must NOT be eligible before tractor_flare is discovered")
-                // Room-scoping: Emil's Sensor Bay surface ripple must NEVER leak into Engineering Deck.
-                let wrongRoom = b0.briefingLines(in: orbit, partner: "Dr. Emil Sato", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(!wrongRoom.contains("SURFACE RIPPLE FOR DR. EMIL SATO"),
-                      "CaseBoard leaked Dr. Emil Sato's Sensor Bay surface ripple into Engineering Deck!")
+                check(!preLines.contains("weather tower") && !preLines.contains("feverish child"),
+                      "CaseBoard leaked locked Sensor Bay discovery before unlock!")
             }
-            // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval, clears stale addressee from previous room, and unlocks tractor_flare.
+            // Moving to Engineering Deck rejoins Chief Engineer Nadia Koval and clears stale addressee.
             orbit.location = "Engineering Deck"
             for i in orbit.whereabouts.indices where orbit.whereabouts[i].here != false {
                 orbit.whereabouts[i].here = false; orbit.whereabouts[i].engaged = false
@@ -630,47 +631,45 @@ enum ReadChecks {
             check(arr.to == "Chief Engineer Nadia Koval" && arr.autoEngageIndex != nil,
                   "resolveArrivalAddressee must drop stale previous-room addressee 'Dr. Emil Sato' and engage Nadia: \(arr)")
             if var b = orbit.caseBoard {
-                // Stage B→C on Bridge: asking Tala for options resolves orbital_decay and emits Stage D pull.
+                // Plot Point 1 on Bridge: resolving orbital_decay emits DISCOVERY UNLOCKED and NEXT STEP.
                 let openedBridge = [b.discover(id: "orbital_decay")].compactMap { $0 }
                 check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Resolving orbital_decay on Bridge should mark it resolved")
                 let pullLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: openedBridge).joined(separator: "\n")
-                check(pullLines.contains("GRAVITY PULL — STAGE D") && pullLines.contains("NEVER tell the player to stay seated"),
-                      "Post-clue briefing must emit dynamic GRAVITY PULL — STAGE D and anti-sideline guardrail: \(pullLines)")
-                // Stage A in Engineering Deck: silent arrival hooks tractor_flare WITHOUT solving it or pushing to Sensor Bay!
+                check(pullLines.contains("DISCOVERY UNLOCKED") && pullLines.contains("NEXT STEP:") && pullLines.contains("stay seated"),
+                      "Post-discovery briefing must emit DISCOVERY UNLOCKED, NEXT STEP, and anti-sideline guardrail: \(pullLines)")
+                // Plot Point 2 in Engineering Deck: silent arrival hooks tractor_flare WITHOUT solving it or pushing to Sensor Bay!
                 let hookedEng = b.hookLocal(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval")
                 check(hookedEng.contains(where: { $0.id == "tractor_flare" && $0.stage == .hooked && !$0.discovered }),
-                      "Silent arrival at Engineering Deck must hook tractor_flare in Stage A without resolving it")
+                      "Silent arrival at Engineering Deck must hook tractor_flare without resolving it")
                 let stageALines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], newlyHooked: hookedEng).joined(separator: "\n")
-                check(stageALines.contains("LOCAL SCENE BEAT — STAGE A") && !stageALines.contains("GRAVITY PULL") && !stageALines.contains("PACING:"),
-                      "Stage A local hook must frame dilemma and suppress next-room GRAVITY PULL/PACING: \(stageALines)")
-                // Quirky / pirate-hat turn while hooked: stays present in Stage A without shooing to Sensor Bay.
+                check(stageALines.contains("SCENE HERE:") && !stageALines.contains("NEXT STEP:") && !stageALines.contains("PACING:"),
+                      "Local hooked scene must frame situation and suppress next-room push: \(stageALines)")
+                // Quirky / pirate-hat turn while hooked: stays present without shooing to Sensor Bay.
                 let pirateLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], newlyHooked: []).joined(separator: "\n")
-                check(pirateLines.contains("LOCAL SCENE BEAT — STAY PRESENT") && !pirateLines.contains("GRAVITY PULL") && !pirateLines.contains("PACING:"),
-                      "Off-topic/pirate-hat turn while local pole is hooked must stay present and suppress next-room push: \(pirateLines)")
+                check(pirateLines.contains("SCENE HERE (STILL OPEN):") && !pirateLines.contains("NEXT STEP:") && !pirateLines.contains("PACING:"),
+                      "Off-topic/pirate-hat turn while local beat is hooked must stay present and suppress next-room push: \(pirateLines)")
                 let collabQ = CaseBoard.collaborationPrompt(clue: hookedEng[0], partner: "Chief Engineer Nadia Koval", input: "I put on a pirate hat and ask for grog.", alreadyHooked: true)
-                check(collabQ.contains("pirate hat") && collabQ.contains(#""engaged":"yes or no""#),
-                      "collaborationPrompt must distinguish quirky/off-topic actions from dilemma engagement")
+                check(collabQ.contains("TRIGGER THAT UNCOVERS THE DISCOVERY:") && collabQ.contains(#""engaged":"yes or no""#),
+                      "collaborationPrompt must present clear trigger check with think-first JSON")
                 check(CaseBoard.parseCollaboration(#"{"why":"Player asked how to hide the beam.","engaged":"yes"}"#)
                       && !CaseBoard.parseCollaboration(#"{"why":"Player is joking with a pirate hat.","engaged":"no"}"#),
                       "parseCollaboration must parse why-prefixed engaged yes/no JSON")
-                // Stage B→C→D: collaborating resolves tractor_flare and NOW hands off to Sensor Bay without backtracking.
+                // Deterministic 0 ms object inspection trigger (e.g. "I check the console." in Sensor Bay).
+                if let sensorBeat = b.clue(id: "pilot_motive") {
+                    check(sensorBeat.matchesObjectInspection(in: "I check the console.", inspectedObjects: ["bio-telemetry console"]),
+                          "Checking bio-telemetry console must deterministically trigger Sensor Bay discovery in 0 ms")
+                    check(!sensorBeat.matchesObjectInspection(in: "I put on a pirate hat.", inspectedObjects: []),
+                          "Unrelated pirate hat turn must NOT trigger object inspection")
+                }
+                // Collaborating resolves tractor_flare and hands off to Sensor Bay.
                 let openedEng = [b.discover(id: "tractor_flare")].compactMap { $0 }
                 check(openedEng.contains(where: { $0.id == "tractor_flare" && $0.stage == .resolved }),
                       "Collaborating with Nadia in Engineering should resolve tractor_flare")
                 let stageCDLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: openedEng).joined(separator: "\n")
-                check(stageCDLines.contains("RESOLVE THIS SCENE TOGETHER — STAGE C") && stageCDLines.contains("GRAVITY PULL — STAGE D") && stageCDLines.contains("Sensor Bay"),
-                      "Resolving tractor_flare must emit Stage C resolution and Stage D pull to Sensor Bay: \(stageCDLines)")
-                check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Engineering Deck").isEmpty,
-                      "radio_channel must NOT fire confrontation check while in Engineering Deck")
-                let eligible = b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay")
-                check(eligible.contains(where: { $0.id == "radio_channel" }),
-                      "radio_channel should become eligible in Sensor Bay once tractor_flare is discovered")
-                if let rc = eligible.first {
-                    let cp = CaseBoard.confrontationPrompt(clue: rc, partner: "Dr. Emil Sato", input: "Nadia can mask a tractor pull")
-                    check(cp.contains("Nadia's masked tractor pull"), "confrontationPrompt should include clue trigger hint")
-                }
+                check(stageCDLines.contains("DISCOVERY UNLOCKED") && stageCDLines.contains("NEXT STEP:") && stageCDLines.contains("Sensor Bay"),
+                      "Resolving tractor_flare must emit DISCOVERY UNLOCKED and NEXT STEP to Sensor Bay: \(stageCDLines)")
 
-                // Early-action warn-once -> commit-to-finale state machine (2/4 clues discovered, Sensor Bay unchecked).
+                // Early-action warn-once -> commit-to-finale state machine (2/3 discoveries in, Sensor Bay unchecked).
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: false, spokeOnArrival: false, input: "I say: \"What options are there?\""),
                       "CaseBoard.shouldCheckCommit must skip pure questions")
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: false, input: "I head back to the bridge."),
@@ -683,10 +682,10 @@ enum ReadChecks {
                 check(!warnLines.contains("feverish child") && !warnLines.contains("shortwave"),
                       "warnEarlyAction briefing must NEVER leak locked clue details")
                 let exploreLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(exploreLines.contains("PACING:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato)"),
-                      "Exploration briefing must include anti-premature-countdown PACING pointing to Sensor Bay")
+                check(exploreLines.contains("NEXT STEP:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato)"),
+                      "Exploration briefing must include NEXT STEP pointing to Sensor Bay: \(exploreLines)")
                 let partialExec = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(partialExec.contains("EXECUTE THE FINALE NOW") && partialExec.contains("some reports were never checked") && !partialExec.contains("HELPFUL SIGNPOST"),
+                check(partialExec.contains("EXECUTE FINALE NOW") && partialExec.contains("some reports were never checked"),
                       "Early finale execution must resolve cleanly and note skipped reports")
 
                 // Inquiry .mission category + no outfit leak for characters in other rooms.
@@ -752,24 +751,29 @@ enum ReadChecks {
                       "CaseBoard.shouldCheckCommit must skip pre-ready spoken room arrivals")
                 let hookedSensor = b.hookLocal(room: "Sensor Bay", talkingTo: "Dr. Emil Sato")
                 check(hookedSensor.contains(where: { $0.id == "pilot_motive" && $0.stage == .hooked }),
-                      "Silent arrival at Sensor Bay must hook pilot_motive in Stage A")
+                      "Silent arrival at Sensor Bay must hook pilot_motive")
+                var sensorOrbit = orbit
+                sensorOrbit.location = "Sensor Bay"
+                let hookedSummary = b.statusSummary(in: sensorOrbit)
+                check(!hookedSummary.contains("feverish child") && !hookedSummary.contains("weather channel"),
+                      "statusSummary must NEVER leak hidden Sensor Bay discovery while hooked: \(hookedSummary)")
                 let unlockedSensor = [b.discover(id: "pilot_motive")].compactMap { $0 }
-                check(b.isReadyForFinale, "Resolving 3/4 poles should activate isReadyForFinale")
+                check(b.isReadyForFinale, "Resolving 3/3 discoveries should activate isReadyForFinale")
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: unlockedSensor.count, input: "I say: \"Let's do this\""),
                       "CaseBoard.shouldCheckCommit must skip turns that just unlocked a new mission lead")
                 let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
-                check(!readyLines.contains("HELPFUL SIGNPOST") && readyLines.contains("READY FOR DECISION / FINALE") && readyLines.contains("PACING:"),
-                      "Once ready for finale, briefingLines must drop HELPFUL SIGNPOST and inject anti-loop PACING")
+                check(readyLines.contains("READY FOR FINALE:") && readyLines.contains("PACING:"),
+                      "Once ready for finale, briefingLines must emit READY FOR FINALE and PACING: \(readyLines)")
                 check(CaseBoard.parseConfrontation(#"{"asked":"yes"}"#) && !CaseBoard.parseConfrontation(#"{"asked":"no"}"#),
                       "CaseBoard.parseConfrontation failed")
                 check(CaseBoard.parseFinaleCommand(#"{"execute":"yes"}"#) && !CaseBoard.parseFinaleCommand(#"{"execute":"no"}"#),
                       "CaseBoard.parseFinaleCommand failed")
                 let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(execLines.contains("EXECUTE THE FINALE NOW") && !execLines.contains("PACING:") && !execLines.contains("FINALE DETAILS:"),
-                      "Executing finale briefing must instruct complete resolution without contradictory pre-decision FINALE DETAILS")
+                check(execLines.contains("EXECUTE FINALE NOW:") && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:"),
+                      "Executing finale briefing must instruct complete resolution without pre-decision text")
                 b.resolved = true
                 let doneLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: []).joined(separator: "\n")
-                check(doneLines.contains("MISSION COMPLETE") && !doneLines.contains("READY FOR DECISION / FINALE"),
+                check(doneLines.contains("MISSION COMPLETE:") && !doneLines.contains("READY FOR FINALE:"),
                       "Resolved CaseBoard briefing must switch to MISSION COMPLETE epilogue")
                 // 2-person Inquiry leak guard: unreferenced elsewhere Tala must be dropped while talking to Nadia.
                 let twoLeak = Inquiry.assemble(
@@ -864,12 +868,12 @@ enum ReadChecks {
             // 2. Prompt diet: CaseBoard omits duplicate MISSION OBJECTIVE / ALREADY DISCOVERED when Inquiry already emitted them.
             if let b = orbit.caseBoard {
                 let dedup = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], missionInInquiry: true).joined(separator: "\n")
-                check(!dedup.contains("MISSION OBJECTIVE:") && !dedup.contains("ALREADY DISCOVERED BY THE PLAYER:"),
-                      "CaseBoard.briefingLines(missionInInquiry: true) must omit duplicate mission/discovered blocks: \(dedup)")
-                // 3. Post-verified mission resolution prompt & parser (with think-first 'why').
+                check(!dedup.contains("ALREADY UNCOVERED:"),
+                      "CaseBoard.briefingLines(missionInInquiry: true) must omit duplicate discovered block: \(dedup)")
+                // Post-verified mission resolution prompt & parser (with think-first 'why').
                 let vq = CaseBoard.verifyResolutionPrompt(objective: b.objective, reply: "The masked aurora stabilizes the glider and guides it safely to the island clinic.")
-                check(vq.contains("MISSION OBJECTIVE:") && vq.contains("STORY REPLY THAT JUST PLAYED:") && vq.contains(#""why":"#),
-                      "CaseBoard.verifyResolutionPrompt must include objective, spoken reply, and think-first why")
+                check(vq.contains("GOAL:") && vq.contains("STORY REPLY THAT JUST PLAYED:") && vq.contains(#""why":"#),
+                      "CaseBoard.verifyResolutionPrompt must include goal, spoken reply, and think-first why")
                 check(CaseBoard.parseResolutionCheck(#"{"why":"The rescue succeeded.","resolved":"yes"}"#)
                       && !CaseBoard.parseResolutionCheck(#"{"why":"Still waiting on Bridge.","resolved":"no"}"#),
                       "CaseBoard.parseResolutionCheck must parse why-prefixed JSON")
@@ -917,32 +921,35 @@ enum ReadChecks {
 
         if var cure = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
             check(cure.rooms.count == 3, "The Apothecary's Cure should have 3 prebuilt rooms, got \(cure.rooms.count)")
-            check(cure.caseBoard?.clues.count == 4, "The Apothecary's Cure should have 4 clues")
-            check(cure.caseBoard?.clues.allSatisfy({ !$0.pull.isEmpty }) == true, "All Apothecary's Cure clues should define a dynamic gravity pull")
-            // Visiting Herbalist's Greenhouse rejoins Old Maren and unlocks moonleaf_gift, making Soren's botched_charm eligible.
+            check(cure.caseBoard?.clues.count == 3, "The Apothecary's Cure should have 3 discovery plot points + Finale (4 total)")
+            check(cure.caseBoard?.clues.allSatisfy({ !$0.pull.isEmpty && !$0.hook.isEmpty && !$0.trigger.isEmpty }) == true,
+                  "All Apothecary's Cure plot points should define plot point, trigger, and next step")
+            if let sorenCard = cure.cast.first(where: { $0.name == "Soren" }) {
+                check(!sorenCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("counter-tincture"),
+                      "Soren's depths must NOT spoil the counter-tincture before discovery")
+            }
+            // Visiting Herbalist's Greenhouse rejoins Old Maren and hooks moonleaf_gift.
             cure.location = "The Herbalist's Greenhouse"
             let rejoinedGreen = StoryEngine.rejoin(&cure)
             check(rejoinedGreen.contains("Old Maren"), "Moving to Herbalist's Greenhouse should rejoin Old Maren: \(rejoinedGreen)")
             if var b = cure.caseBoard {
                 let hookedGreen = b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren")
                 check(hookedGreen.contains(where: { $0.id == "moonleaf_gift" && $0.stage == .hooked }),
-                      "Silent arrival at Greenhouse must hook moonleaf_gift in Stage A")
+                      "Silent arrival at Greenhouse must hook moonleaf_gift")
                 let openedGreen = [b.discover(id: "moonleaf_gift")].compactMap { $0 }
                 check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Collaborating with Old Maren should resolve moonleaf_gift")
-                check(b.eligibleConfrontations(talkingTo: "Soren", room: "The Clockmaker's Workshop").contains(where: { $0.id == "botched_charm" }),
-                      "Soren's botched_charm should become eligible after moonleaf_gift")
-                // v9: Portable .phonodeck Story Poles Blueprint export, resetForExport, blueprintMarkdown, & custom-story parseBlueprint.
+                // Portable .phonodeck Blueprint export, resetForExport, numbered blueprintMarkdown, & custom-story parseBlueprint.
                 let md = b.blueprintMarkdown(currentRoom: "The Herbalist's Greenhouse")
-                check(md.contains("[✓] `moonleaf_gift`") && md.contains("· HERE") && md.contains("→ botched_charm"),
-                      "blueprintMarkdown must show stage marks, HERE indicator, and nextPoles arrows: \(md)")
+                check(md.contains("2. [✓] The Greenhouse: Old Maren's Herbs") && md.contains("· HERE") && md.contains("4. [ ] Finale"),
+                      "blueprintMarkdown must show numbered 4-point storyboard with HERE indicator and Finale: \(md)")
                 var exportExp = CuratedExperiences.apothecaryCure
                 exportExp.caseBoard = b.resetForExport()
                 if let expData = try? JSONEncoder().encode(exportExp),
                    let decodedExp = try? JSONDecoder().decode(Experience.self, from: expData) {
-                    check(decodedExp.format == 2 && decodedExp.caseBoard?.clues.count == 4 && decodedExp.caseBoard?.discoveredCount == 0,
-                          "Exported Experience must carry reset Story Poles Blueprint cleanly: \(String(describing: decodedExp.caseBoard?.discoveredCount))")
+                    check(decodedExp.format == 2 && decodedExp.caseBoard?.clues.count == 3 && decodedExp.caseBoard?.discoveredCount == 0,
+                          "Exported Experience must carry reset 4-Plot-Point Blueprint cleanly: \(String(describing: decodedExp.caseBoard?.discoveredCount))")
                 } else {
-                    check(false, "Experience with Story Poles Blueprint failed Codable round-trip")
+                    check(false, "Experience with Story Blueprint failed Codable round-trip")
                 }
                 let legacyJSON = #"{"format":1,"title":"Old Story","simulator":true,"describe":"A rainy porch."}"#.data(using: .utf8)!
                 if let legacy = try? JSONDecoder().decode(Experience.self, from: legacyJSON) {

@@ -53,16 +53,18 @@ struct CaseClue: Codable, Hashable, Identifiable {
     var gateKind: GateKind
     /// Person name (for `.trust`), prerequisite pole ID (for `.requiresClue` or optional `.collaborate`), or item name (for `.requiresItem`).
     var gateTarget: String = ""
-    /// Stage B: Natural-language topics/actions that resolve `.collaborate` or unlock `.requiresClue` (falls back to `title` if empty).
+    /// Natural-language trigger describing what uncovers this beat's hidden discovery.
     var trigger: String = ""
-    /// Stage D: Dynamic gravity pull that activates ONLY once this pole is resolved (guides next organic step without spoilers).
+    /// Where uncovering this beat moves the story next.
     var pull: String = ""
-    /// Directed graph edges to downstream pole IDs (for visual Pole Map & portable `.phonodeck` blueprints).
+    /// Optional object/console keywords that deterministically trigger this beat on inspection (0 ms).
+    var objectKeywords: [String] = []
+    /// Directed graph edges to downstream plot point IDs.
     var nextPoles: [String] = []
-    /// Live A→B→C→D stage of this pole.
+    /// Live stage of this plot point (`unseen` → `hooked` → `resolved`).
     var stage: Stage = .unseen
 
-    /// Backward-compatible view: true iff this pole has been resolved (Stage C→D).
+    /// Backward-compatible view: true iff this plot point's hidden discovery has been uncovered.
     var discovered: Bool {
         get { stage == .resolved }
         set { stage = newValue ? .resolved : .unseen }
@@ -73,7 +75,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         title: String,
         hook: String = "",
         detail: String,
-        hint: String,
+        hint: String = "",
         sourceKind: SourceKind,
         sourceName: String,
         room: String,
@@ -81,6 +83,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateTarget: String = "",
         trigger: String = "",
         pull: String = "",
+        objectKeywords: [String] = [],
         nextPoles: [String] = [],
         stage: Stage = .unseen,
         discovered: Bool = false
@@ -97,12 +100,13 @@ struct CaseClue: Codable, Hashable, Identifiable {
         self.gateTarget = gateTarget
         self.trigger = trigger
         self.pull = pull
+        self.objectKeywords = objectKeywords
         self.nextPoles = nextPoles
         self.stage = discovered ? .resolved : stage
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, hook, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, pull, nextPoles, stage, discovered
+        case id, title, hook, detail, hint, sourceKind, sourceName, room, gateKind, gateTarget, trigger, pull, objectKeywords, nextPoles, stage, discovered
     }
 
     init(from decoder: Decoder) throws {
@@ -119,6 +123,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
         gateTarget = try c.decodeIfPresent(String.self, forKey: .gateTarget) ?? ""
         trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
         pull = try c.decodeIfPresent(String.self, forKey: .pull) ?? ""
+        objectKeywords = try c.decodeIfPresent([String].self, forKey: .objectKeywords) ?? []
         nextPoles = try c.decodeIfPresent([String].self, forKey: .nextPoles) ?? []
         if let decodedStage = try c.decodeIfPresent(Stage.self, forKey: .stage) {
             stage = decodedStage
@@ -142,18 +147,38 @@ struct CaseClue: Codable, Hashable, Identifiable {
         if !gateTarget.isEmpty { try c.encode(gateTarget, forKey: .gateTarget) }
         if !trigger.isEmpty { try c.encode(trigger, forKey: .trigger) }
         if !pull.isEmpty { try c.encode(pull, forKey: .pull) }
+        if !objectKeywords.isEmpty { try c.encode(objectKeywords, forKey: .objectKeywords) }
         if !nextPoles.isEmpty { try c.encode(nextPoles, forKey: .nextPoles) }
         try c.encode(stage, forKey: .stage)
         try c.encode(discovered, forKey: .discovered)
     }
 
-    /// Human-readable gate label for the Author Map UI and trace exports.
+    /// Deterministic 0 ms match when the player explicitly inspects a beat's console/object
+    /// (e.g. "I check the console." or Inquiry matching `bio-telemetry console`).
+    func matchesObjectInspection(in input: String, inspectedObjects: [String]) -> Bool {
+        guard !objectKeywords.isEmpty else { return false }
+        for obj in inspectedObjects {
+            let lowObj = obj.lowercased()
+            if objectKeywords.contains(where: { lowObj.contains($0.lowercased()) }) {
+                return true
+            }
+        }
+        let lowIn = input.lowercased()
+        let inspectVerbs = ["check", "look", "read", "inspect", "examine", "scan", "study", "view", "listen"]
+        if inspectVerbs.contains(where: { lowIn.contains($0) }),
+           objectKeywords.contains(where: { lowIn.contains($0.lowercased()) }) {
+            return true
+        }
+        return false
+    }
+
+    /// Human-readable gate label for the Storyboard UI and trace exports.
     var gateLabel: String {
         switch gateKind {
-        case .collaborate: return "A→B→C Collaborate"
+        case .collaborate: return "Hidden discovery"
         case .open: return "Open"
         case .trust: return gateTarget.isEmpty ? "Trust" : "Trust · \(gateTarget)"
-        case .requiresClue: return gateTarget.isEmpty ? "Secret" : "Secret · after \(gateTarget)"
+        case .requiresClue: return gateTarget.isEmpty ? "Secret" : "After \(gateTarget)"
         case .requiresItem: return gateTarget.isEmpty ? "Item" : "Item · \(gateTarget)"
         }
     }
@@ -162,7 +187,7 @@ struct CaseClue: Codable, Hashable, Identifiable {
 struct CaseBoard: Codable, Hashable {
     var objective: String
     var clues: [CaseClue]
-    /// Number of resolved poles before the climax / decision prompt activates.
+    /// Number of resolved plot points before the Finale activates.
     var readyThreshold: Int
     /// Storyteller guidance injected once `discoveredCount >= readyThreshold`.
     var finalePrompt: String
@@ -215,7 +240,7 @@ struct CaseBoard: Codable, Hashable {
         clues.first { $0.id == id }
     }
 
-    /// Returns a clean, fresh copy of this blueprint with every pole reset to `.unseen`,
+    /// Returns a clean, fresh copy of this blueprint with every plot point reset to `.unseen`,
     /// ready to embed into an exported `.phonodeck` file for someone else to play from scratch.
     func resetForExport() -> CaseBoard {
         var copy = self
@@ -227,14 +252,14 @@ struct CaseBoard: Codable, Hashable {
         return copy
     }
 
-    /// Poles currently in Stage A (`.hooked` — dilemma framed, not yet resolved).
+    /// Plot points currently waiting on discovery in this room (`.hooked`).
     func hookedClues(in room: String = "") -> [CaseClue] {
         clues.filter { c in
             c.stage == .hooked && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
         }
     }
 
-    /// Active `.collaborate` pole held by `partner` in `room` that is not yet resolved
+    /// Active `.collaborate` plot point held by `partner` in `room` that is not yet resolved
     /// (either `.unseen` or `.hooked`, and whose optional prerequisite `gateTarget` is satisfied).
     func activeLocalPole(room: String, talkingTo partner: String) -> CaseClue? {
         guard !partner.isEmpty else { return nil }
@@ -248,8 +273,8 @@ struct CaseBoard: Codable, Hashable {
         }
     }
 
-    /// Transitions matching `.unseen` `.collaborate` poles for `partner` in `room` to Stage A (`.hooked`)
-    /// without solving them—used on silent arrivals or playful/off-topic first exchanges.
+    /// Marks matching `.unseen` `.collaborate` plot points in `room` as `.hooked` (present in room,
+    /// hidden discovery not yet triggered)—used on silent arrivals or off-topic banter.
     @discardableResult
     mutating func hookLocal(room: String, talkingTo partner: String) -> [CaseClue] {
         guard !partner.isEmpty else { return [] }
@@ -267,7 +292,7 @@ struct CaseBoard: Codable, Hashable {
         return hooked
     }
 
-    /// Spoiler-free list of other rooms that still hold unresolved poles.
+    /// Spoiler-free list of other rooms that still hold undiscovered plot points.
     func pendingRooms(excluding room: String = "") -> [String] {
         var seen: [String] = []
         for c in clues where !c.discovered && !c.room.isEmpty {
@@ -279,10 +304,8 @@ struct CaseBoard: Codable, Hashable {
         return seen
     }
 
-    /// Spoiler-free summary of unchecked rooms and who to see there (e.g. "Sensor Bay (Dr. Emil Sato)").
-    /// When `adventure` is provided and a pending room has no direct door from `room`, notes the connecting
-    /// hub (e.g. "Sensor Bay (Dr. Emil Sato, via The Bridge)") so NPCs never invent wrong doors.
-    /// NEVER reveals any locked `clue.detail` or `clue.title`.
+    /// Spoiler-free summary of unchecked rooms and who to see there (e.g. "Sensor Bay (Dr. Emil Sato, via The Bridge)").
+    /// NEVER reveals any hidden discovery text.
     func pendingLeadsSummary(in a: Adventure? = nil, excluding room: String = "") -> String {
         let rooms = pendingRooms(excluding: room)
         guard !rooms.isEmpty else { return "" }
@@ -308,7 +331,7 @@ struct CaseBoard: Codable, Hashable {
         }.joined(separator: ", ")
     }
 
-    /// Poles held by `partner` (in `room`, if specified) that are locked behind `.requiresClue` whose prerequisite is ALREADY resolved.
+    /// Plot points held by `partner` (in `room`, if specified) gated by `.requiresClue` whose prerequisite is resolved.
     func eligibleConfrontations(talkingTo partner: String, room: String = "") -> [CaseClue] {
         guard !partner.isEmpty else { return [] }
         return clues.filter { c in
@@ -394,7 +417,7 @@ struct CaseBoard: Codable, Hashable {
         return unlocked
     }
 
-    /// Explicitly marks a pole resolved by ID (e.g. after collaboration or confrontation check succeeds).
+    /// Marks a plot point's hidden discovery as uncovered by ID.
     @discardableResult
     mutating func discover(id: String) -> CaseClue? {
         guard let i = clues.firstIndex(where: { $0.id == id && !$0.discovered }) else { return nil }
@@ -402,25 +425,25 @@ struct CaseBoard: Codable, Hashable {
         return clues[i]
     }
 
-    /// Structured markdown blueprint of all Story Poles for exported story traces & author debugging.
+    /// Plain-text summary of all plot points + finale for exported story traces.
     func blueprintMarkdown(currentRoom: String = "") -> String {
         var lines: [String] = [
-            "Objective: \(objective)",
-            "Status: \(resolved ? "RESOLVED" : isReadyForFinale ? "READY FOR FINALE (\(discoveredCount)/\(clues.count), threshold \(readyThreshold))" : "\(discoveredCount)/\(clues.count) resolved (finale at \(readyThreshold))")"
+            "Goal: \(objective)",
+            "Progress: \(resolved ? "COMPLETE" : isReadyForFinale ? "READY FOR FINALE (\(discoveredCount)/\(clues.count))" : "\(discoveredCount)/\(clues.count) discovered")"
         ]
-        for c in clues {
-            let mark = c.stage == .resolved ? "[✓]" : (c.stage == .hooked ? "[A]" : "[ ]")
+        for (idx, c) in clues.enumerated() {
+            let mark = c.stage == .resolved ? "[✓]" : (c.stage == .hooked ? "[●]" : "[ ]")
             let hereTag = (!currentRoom.isEmpty && c.room.caseInsensitiveCompare(currentRoom) == .orderedSame) ? " · HERE" : ""
-            let arrows = c.nextPoles.isEmpty ? "" : " → " + c.nextPoles.joined(separator: ", ")
-            lines.append("- \(mark) `\(c.id)` \(c.title) (\(c.room) · \(c.sourceName) · \(c.gateLabel)\(hereTag))\(arrows)")
+            let nextTag = c.nextPoles.isEmpty ? " → Finale" : " → " + c.nextPoles.joined(separator: ", ")
+            lines.append("\(idx + 1). \(mark) \(c.title) (\(c.room) · \(c.sourceName)\(hereTag))\(nextTag)")
         }
+        let finMark = resolved ? "[✓]" : (isReadyForFinale ? "[●]" : "[ ]")
+        lines.append("\(clues.count + 1). \(finMark) Finale (activates at \(readyThreshold)/\(clues.count))")
         return lines.joined(separator: "\n")
     }
 
-    /// Builds concise, strictly anti-spoiler A→B→C→D guidance lines for the storyteller prompt.
-    /// Locked pole details are NEVER included here—only local Stage A hooks, subtle surface ripples,
-    /// or resolved Stage C→D truth. While a local Stage A pole is hooked in this room, next-room
-    /// `GRAVITY PULL` and `PACING` are suppressed so the NPC stays present and collaborates first.
+    /// Builds short, crystal-clear storyteller guidance lines (strictly anti-spoiler).
+    /// Keeps prompt load light for 4B models: 1–2 concise notes instead of stacked meta-essays.
     func briefingLines(
         in a: Adventure,
         partner: String,
@@ -435,16 +458,13 @@ struct CaseBoard: Codable, Hashable {
         let who = partner.isEmpty ? "the character" : Cards.first(partner)
 
         if executingFinale {
-            if !missionInInquiry {
-                out.append("MISSION OBJECTIVE: \(objective)")
-                if !discoveredClues.isEmpty {
-                    let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 140))" }.joined(separator: " ")
-                    out.append("REPORTS / TOOLS ACTUALLY GATHERED: \(known)")
-                }
+            if !missionInInquiry, !discoveredClues.isEmpty {
+                let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 140))" }.joined(separator: " ")
+                out.append("DISCOVERED SO FAR: \(known)")
             }
-            var exec = "EXECUTE THE FINALE NOW: The player has given the final command! Play out the COMPLETE, vivid, triumphant resolution from start to finish in THIS reply—do NOT ask for another confirmation, do NOT restart any countdown, do NOT stop halfway through the maneuver, and do NOT end with a suspense question. Remember: 'you' ARE the protagonist/leader—never invent another captain or ask for another green light. Show the characters executing the player's plan, the mission succeeding, and the warm relief afterward!"
+            var exec = "EXECUTE FINALE NOW: The player gave the final order! Play out the complete, vivid resolution from start to finish in THIS reply—no extra confirmation questions, no new countdowns. Remember: write narration in second person ('you'), NEVER 'I' outside quotes."
             if discoveredCount < clues.count {
-                exec += " Note: some reports were never checked before the player gave the order—reflect only what was actually discovered (never invent secret clues they skipped)."
+                exec += " Note: some reports were never checked—reflect only what was actually discovered."
             }
             out.append(exec)
             return out
@@ -453,124 +473,112 @@ struct CaseBoard: Codable, Hashable {
         let localHooked = hookedClues(in: room).filter { c in
             partner.isEmpty || c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
         }
-        let hasLocalHook = !newlyHooked.isEmpty || !localHooked.isEmpty
 
-        // Presence-first: before the player has uncovered any lead, give the scene room to breathe
-        // (no loud meta-objective checklist) while keeping anti-wreck guardrails and subtle surface ripples.
-        if !missionInInquiry, (discoveredCount > 0 || !newlyUnlocked.isEmpty || isReadyForFinale) {
-            out.append("MISSION OBJECTIVE: \(objective)")
+        if resolved {
+            out.append("MISSION COMPLETE: The story's goal is already accomplished! Share warm relief and conversation—do NOT restart any countdown or ask for another final command.")
+            return out
         }
 
-        // Stage C: Collaborative breakthrough / newly resolved poles.
+        if warnEarlyAction {
+            let pending = pendingLeadsSummary(in: a, excluding: room)
+            let uncheckedText = pending.isEmpty ? "another room" : pending
+            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly—do NOT launch yet—remind them \(uncheckedText) still hasn't reported in, and ask once if they want to check there first or proceed anyway.")
+            return out
+        }
+
+        // 1. Newly uncovered discovery (plain, vivid, in spoken quotes; second-person narration only!).
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
-                out.append("RESOLVE THIS SCENE TOGETHER — STAGE C (\(c.title)): \(c.detail) — weave this truth plainly and naturally into \(who)'s own spoken words (first person, never third-person self-reference) as something you and \(who) just worked out or initiated together.")
+                out.append("DISCOVERY UNLOCKED (\(c.title)): \(c.detail) — Have \(who) share this plainly in spoken quotes (narrate in second person 'you', NEVER 'I' outside quotes).")
             }
         }
 
-        // Stage A: Active local dilemma takes priority over pulling the player to another room.
+        // 2. Local scene beat still waiting on discovery: stay present here, zero next-room push!
         if !newlyHooked.isEmpty {
             for c in newlyHooked {
-                let dilemma = c.hook.isEmpty ? c.hint : c.hook
-                out.append("LOCAL SCENE BEAT — STAGE A (GREET & FRAME THE DILEMMA): First react naturally to how the player arrived or anything unusual they did or wore. Then have \(who) lay out this local dilemma plainly in their own words and invite the player to figure it out together: \(dilemma) — CRITICAL: do NOT solve this problem for them yet, do NOT claim it is already rigged/done, and do NOT tell the player to leave for another room yet.")
+                let surface = c.hook.isEmpty ? c.hint : c.hook
+                out.append("SCENE HERE: \(surface) React naturally to how the player arrived or anything unusual they did, lay out this situation clearly, keep the hidden discovery secret until they ask or check, and do NOT tell them to leave for another room yet.")
             }
+            return out
         } else if !localHooked.isEmpty, newlyUnlocked.isEmpty {
             for c in localHooked {
-                let dilemma = c.hook.isEmpty ? c.hint : c.hook
-                out.append("LOCAL SCENE BEAT — STAY PRESENT (DILEMMA STILL OPEN): React warmly, naturally, and playfully to whatever the player just did or said—living presence comes first! Keep this open local dilemma lightly in the background without nagging or solving it alone: \(dilemma) — do NOT tell the player to leave for another room until you work this out together.")
+                let surface = c.hook.isEmpty ? c.hint : c.hook
+                out.append("SCENE HERE (STILL OPEN): React warmly and naturally to what the player just did or said—living presence comes first! Keep this situation lightly in the background (\(surface)) without spoiling the discovery or telling them to leave yet.")
             }
+            return out
         }
 
+        // 3. Already discovered context (compact, omitted if Inquiry already included it).
         let already = discoveredClues.filter { d in !newlyUnlocked.contains(where: { $0.id == d.id }) }
         if !already.isEmpty, !missionInInquiry {
-            let lines = already.map { "• \($0.title): \(Fovea.clip($0.detail, 110))" }.joined(separator: " ")
-            out.append("ALREADY DISCOVERED BY THE PLAYER: \(lines)")
+            let lines = already.map { "• \(Fovea.clip($0.detail, 110))" }.joined(separator: " ")
+            out.append("ALREADY UNCOVERED: \(lines)")
         }
 
-        // Subtle locked hints for the current partner ONLY when in their room (anti-spoiler: NEVER reveal c.detail!).
-        // Skip poles already emitted as a local Stage A hook above.
-        if !partner.isEmpty, !resolved {
-            let activeHookIDs = Set((newlyHooked + localHooked).map(\.id))
-            let lockedForPartner = clues.filter {
+        // 4. Optional subtle cue for secret `.requiresClue` beats in this room.
+        if !partner.isEmpty {
+            let lockedSecrets = clues.filter {
                 !$0.discovered
-                    && !activeHookIDs.contains($0.id)
+                    && $0.gateKind == .requiresClue
                     && $0.sourceKind == .person
                     && $0.sourceName.caseInsensitiveCompare(partner) == .orderedSame
                     && ($0.room.isEmpty || $0.room.caseInsensitiveCompare(room) == .orderedSame)
                     && !$0.hint.isEmpty
             }
-            for c in lockedForPartner {
-                out.append("SURFACE RIPPLE FOR \(partner.uppercased()) (secret gravity well — do NOT spoil unless they probe): \(c.hint)")
+            for c in lockedSecrets {
+                out.append("SUBTLE CUE FOR \(who.uppercased()) (do NOT spoil unless asked): \(c.hint)")
             }
         }
 
-        if resolved {
-            out.append("MISSION COMPLETE: The objective has already been accomplished! Let the characters share warm relief, reflection, and quiet celebration—do NOT restart the countdown or ask for another 'Engage' or final command. The player can linger and talk as long as they like.")
-        } else if warnEarlyAction {
-            let pending = pendingLeadsSummary(in: a, excluding: room)
-            let uncheckedText = pending.isEmpty ? "another room" : pending
-            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly and speak up in their own words—do NOT start a launch countdown or initiate the maneuver yet! Remind the player plainly that \(uncheckedText) still hasn't reported in, and ask once whether they want to check there in person first or commit right now without that report.")
-        } else if hasLocalHook {
-            // Local pole calibration: while the player is working a local Stage A dilemma in this room,
-            // keep gravity centered right here—never push them out the door prematurely!
-            return out
-        } else if isReadyForFinale, !finalePrompt.isEmpty {
-            out.append("READY FOR DECISION / FINALE: \(finalePrompt)")
-            out.append("PACING: All key reports are in—do NOT invent extra calibration loops, data-packet errands, or waiting steps. Let \(who) confirm everything is ready and invite the player's final command or decision plainly.")
+        // 5. Next step / Finale / Quiet presence.
+        if isReadyForFinale, !finalePrompt.isEmpty {
+            out.append("READY FOR FINALE: \(finalePrompt)")
+            out.append("PACING: Everything is ready—do NOT invent extra errands or waiting steps; invite the player's final command plainly.")
         } else if discoveredCount == 0 && newlyUnlocked.isEmpty {
-            // Pure presence space before the player starts probing: never nag with a checklist,
-            // and never make suggestions that wreck or sideline the story.
-            out.append("PRESENCE & GRAVITY: Let the player soak in the room and talk naturally—do NOT dump a checklist of rooms or objectives until they probe or ask. Never invent fake errands or tell the player to stay put while you handle things remotely.")
+            out.append("PRESENCE FIRST: Let the player soak in the room and talk naturally—do NOT dump a checklist of rooms until they ask, and never tell them to stay put while you handle things remotely.")
         } else {
-            // Stage D — Active Gravity Well: local beat is settled, so pull organically toward remaining
-            // unchecked leads in person without sidelining the player or inventing unnecessary backtracks.
             let pending = pendingLeadsSummary(in: a, excluding: room)
             let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
             if !pending.isEmpty {
-                let pullHint = latestPull.isEmpty ? "Invite the player in person to check \(pending)." : latestPull
-                out.append("GRAVITY PULL — STAGE D (natural story momentum—never nag, never invent fake side-errands or unnecessary backtracks, and never tell the player to stay put while \(who) handles things remotely): \(pullHint) Remaining unchecked leads: \(pending).")
-                out.append("PACING: Key reports are still pending in \(pending). Do NOT initiate the final rescue/action or invent a seconds-left countdown yet—and NEVER tell the player to stay seated while \(who) coordinates them over comms. If the player agrees or asks what to do next, warmly encourage them to head to \(pending) in person.")
+                let nextLine = latestPull.isEmpty ? "Encourage the player in person to check \(pending)." : latestPull
+                out.append("NEXT STEP: \(nextLine) (Still unchecked: \(pending) — never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
             } else if !latestPull.isEmpty {
-                out.append("GRAVITY PULL — STAGE D: \(latestPull)")
+                out.append("NEXT STEP: \(latestPull)")
             }
         }
         return out
     }
 
-    /// Voice-friendly spoiler-free status summary for `Inquiry` (when the player asks what they know / where to go).
+    /// Spoiler-free status summary for `Inquiry`. NEVER prints locked beat titles or hidden details.
     func statusSummary(in a: Adventure) -> String {
-        var lines: [String] = ["Mission: \(objective)"]
+        var lines: [String] = ["Goal: \(objective)"]
         if discoveredClues.isEmpty {
-            lines.append("Clues/reports gathered so far: none yet.")
+            lines.append("Discovered so far: none yet.")
         } else {
-            lines.append("Clues/reports gathered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) (\($0.detail))" }.joined(separator: "; "))
+            lines.append("Discovered (\(discoveredCount)/\(clues.count)): " + discoveredClues.map { "\($0.title) — \($0.detail)" }.joined(separator: "; "))
         }
         let hereHooked = hookedClues(in: a.location)
         if !hereHooked.isEmpty {
-            lines.append("Open dilemma right here in \(a.location): " + hereHooked.map(\.title).joined(separator: ", ") + " — work this out together before moving on.")
+            lines.append("Still unresolved right here in \(a.location) — work it out with the person here before moving on.")
         }
         if resolved {
-            lines.append("Status: Mission complete! The objective has been accomplished.")
+            lines.append("Status: Complete!")
         } else if isReadyForFinale {
-            lines.append("Status: All key reports are gathered — ready for the player's final decision or command.")
+            lines.append("Status: All key discoveries are in — ready for the player's final command.")
         } else if hereHooked.isEmpty {
             let pending = pendingLeadsSummary(in: a, excluding: a.location)
             if !pending.isEmpty {
-                lines.append("Still unchecked: \(pending) — point the player there clearly if they ask for options or what to do next.")
+                lines.append("Still unchecked: \(pending).")
             }
         }
         let connected = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
         if !connected.isEmpty {
-            lines.append("Other rooms you can go to: \(connected.joined(separator: ", ")).")
+            lines.append("Other rooms: \(connected.joined(separator: ", ")).")
         }
         return lines.joined(separator: " ")
     }
 
-    /// Deterministic gate for running the ~0.6s commit/finale check:
-    /// - 0 ms overhead on Turn 1, turns that just unlocked a brand-new report/clue, pre-ready room
-    ///   arrivals, silent arrivals, resolved missions, active local Stage A hooks, and pure questions.
-    /// - Runs whenever `isReadyForFinale`, OR after `warnedEarlyAction`, OR once at least 2 leads are
-    ///   in and the player gives a non-question statement/action/order.
+    /// Deterministic gate for running the commit/finale check.
     static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, input: String) -> Bool {
         guard !board.resolved else { return false }
         guard newlyUnlockedCount == 0 else { return false }
@@ -581,27 +589,20 @@ struct CaseBoard: Codable, Hashable {
         if board.isReadyForFinale { return true }
         if board.warnedEarlyAction { return true }
         guard board.discoveredCount >= 2 else { return false }
-        // Pure questions ("What options are there?", "Can we get closer?") are never final commands.
         if trimmed.contains("?") { return false }
         return true
     }
 
-    /// Think-first AI prompt run ONLY when talking to a partner who has an unresolved `.collaborate` pole.
-    /// Distinguishes genuine engagement with the local dilemma (`engaged: yes` → Stage B→C) from
-    /// playful banter, offbeat actions (e.g. wearing a pirate hat), or unrelated small talk (`engaged: no` → stay in Stage A).
+    /// Clean 1-question trigger check: did the player do or ask something that uncovers this plot point's hidden discovery?
     static func collaborationPrompt(clue: CaseClue, partner: String, input: String, alreadyHooked: Bool) -> String {
-        let dilemma = clue.hook.isEmpty ? clue.title : clue.hook
+        let surface = clue.hook.isEmpty ? clue.title : clue.hook
         let topic = clue.trigger.isEmpty ? clue.title : clue.trigger
-        let stateNote = alreadyHooked
-            ? "\(partner) has ALREADY presented this dilemma to the player."
-            : "The player just approached or spoke to \(partner) for the first time."
         return """
-        \(stateNote)
-        LOCAL DILEMMA: \(Fovea.clip(dilemma, 220))
-        WHAT RESOLVES IT: \(Fovea.clip(topic, 200))
+        SCENE: \(Fovea.clip(surface, 200))
+        TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         PLAYER NOW: \(Fovea.clip(input, 260))
 
-        Decide ONLY whether the player is engaging with, asking about, brainstorming, inspecting, or giving direction on this dilemma/topic (answer "yes"), OR whether the player is instead joking around, making unrelated small talk, doing something quirky/off-topic (like putting on a pirate hat or teasing), or simply greeting without asking about the problem yet (answer "no").
+        Decide ONLY whether the player did or asked something that reasonably matches the trigger above (including checking a relevant console/object, asking what to do, or asking \(partner) about the situation → "yes"), OR whether they are just making unrelated small talk, joking around, or doing something off-topic (→ "no").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}
@@ -614,11 +615,11 @@ struct CaseBoard: Codable, Hashable {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
         let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
         let m = JSONExtract.plainKeys(obj)
-        let v = ((m["engaged"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        let v = ((m["engaged"] as? String) ?? (m["triggered"] as? String) ?? (m["answer"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
         return v == "yes" || v == "true" || (m["engaged"] as? Bool == true)
     }
 
-    /// Think-first AI prompt run ONLY when talking to an NPC who has an eligible locked `.requiresClue` pole.
+    /// Think-first AI prompt run ONLY when talking to an NPC who has an eligible `.requiresClue` plot point.
     static func confrontationPrompt(clue: CaseClue, partner: String, input: String) -> String {
         let topic = clue.trigger.isEmpty ? clue.title : "\(clue.title) (\(clue.trigger))"
         return """
@@ -642,21 +643,21 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Think-first AI prompt to detect when the player gives the final go-ahead/order
-    /// or takes direct execution action to carry out and finish the mission.
+    /// or takes direct execution action to finish the story.
     static func finaleCommandPrompt(objective: String, input: String, lastReply: String, ready: Bool = true) -> String {
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let tail = recent.isEmpty ? "" : "\nPREVIOUS MOMENT: \(Fovea.clip(String(recent.suffix(220)), 220))"
         let status = ready
-            ? "All key reports are gathered."
-            : "Some reports are still unchecked, but the player may be trying to give the go-ahead now anyway."
+            ? "All key discoveries are in."
+            : "Some places are still unchecked, but the player may be trying to give the go-ahead now anyway."
         return """
-        MISSION: \(Fovea.clip(objective, 200))\(tail)
+        GOAL: \(Fovea.clip(objective, 200))\(tail)
         PLAYER NOW: \(Fovea.clip(input, 240))
 
-        \(status) Decide ONLY whether the player is now ordering or directly executing the FINAL mission action itself to finish the mission (e.g. "engage", "green light", "masked pull green light", "go in blind", "give her the signal", "take the lead on the maneuver", "yes" right after being asked to initiate the rescue/maneuver, or administering the cure).
-        ALWAYS answer "no" if the player is agreeing to walk/go to another room or check with another person (e.g. "yes, I'll head down to engineering first", "let's head to the sensor bay together, let's do this", "we can go to the bridge", "let's go see Emil"), asking a question ("what options are there?", "can we get closer?"), or just chatting.
+        \(status) Decide ONLY whether the player is now ordering or directly executing the FINAL action to finish the story (e.g. "engage", "green light", "masked pull green light", "go in blind", "yes" right after being asked to initiate the rescue, or administering the cure).
+        ALWAYS answer "no" if the player is walking to another room, checking a console/object, asking a question, or chatting.
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" distinguishing moving/chatting from executing the final mission action, THEN set "execute":
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "execute":
         {"why":"one short sentence","execute":"yes or no"}
         The form:
         """
@@ -671,17 +672,15 @@ struct CaseBoard: Codable, Hashable {
         return v == "yes" || v == "true" || (m["execute"] as? Bool == true)
     }
 
-    /// Think-first post-reply verification prompt (in background rebuild, 0 ms player wait)
-    /// run ONLY on the single turn where `executingFinale` fired, so a false-positive or stalled
-    /// reply can NEVER permanently lock the mission into `MISSION COMPLETE`.
+    /// Think-first post-reply verification prompt (in background rebuild, 0 ms player wait).
     static func verifyResolutionPrompt(objective: String, reply: String) -> String {
         return """
-        MISSION OBJECTIVE: \(Fovea.clip(objective, 200))
+        GOAL: \(Fovea.clip(objective, 200))
         STORY REPLY THAT JUST PLAYED:
         \(Fovea.clip(reply, 900))
 
-        QUESTION: Did the mission objective ACTUALLY succeed or finish in the story reply above (e.g. the glider was safely stabilized/rescued, Otto woke up, the rescue or task actually happened)?
-        ALWAYS answer "no" if the characters are still waiting, still asking for another confirmation/green light, still heading to another room, or haven't carried out the final action yet.
+        QUESTION: Did the story's goal ACTUALLY succeed or finish in the reply above?
+        ALWAYS answer "no" if the characters are still waiting, still asking for confirmation, still heading to another room, or haven't carried out the final action yet.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "resolved":
         {"why":"one short sentence","resolved":"yes or no"}
@@ -698,8 +697,7 @@ struct CaseBoard: Codable, Hashable {
         return v == "yes" || v == "true" || (m["resolved"] as? Bool == true)
     }
 
-    /// Auto-generates a portable 2–3 pole A→B→C→D Story Blueprint when a user creates their own Guided Story.
-    /// Uses ONLY real cast and places already created by the architect so every pole is grounded.
+    /// Auto-generates a simple 3-discovery + Finale (4 Plot Points) blueprint for custom Guided Stories.
     static func blueprintPrompt(adventure a: Adventure) -> String {
         let castLines = a.cast.filter { !$0.isPlayer }.prefix(4).map { c in
             let w = a.whereabouts.first { $0.name.caseInsensitiveCompare(c.name) == .orderedSame }
@@ -713,23 +711,23 @@ struct CaseBoard: Codable, Hashable {
         }
         let goal = a.setup.goal.isEmpty ? (a.setup.hook.isEmpty ? a.setup.describe : a.setup.hook) : a.setup.goal
         return """
-        Design a compact Story Poles Blueprint (2 or 3 connected poles) for this interactive audio story.
-        Each pole follows A→B→C→D: A = local hook/dilemma before solving, B = what the player does/asks to resolve it, C = collaborative breakthrough/truth, D = natural gravity pull to the next pole.
+        Design a simple 4-Plot-Point blueprint (3 hidden discoveries + 1 finale) for this interactive audio story.
+        Keep each plot point crystal clear in plain English: what's on the surface, the ONE hidden thing to discover there, and what triggers moving on to the next plot point.
 
         TITLE: \(a.title)
         PREMISE: \(Fovea.clip(a.bible, 380))
-        GOAL / HOOK: \(Fovea.clip(goal, 220))
+        GOAL: \(Fovea.clip(goal, 220))
         PLACES: \(uniquePlaces.prefix(4).joined(separator: ", "))
         CAST (use ONLY these exact names):
         \(castLines)
 
         Output ONLY one JSON object matching this exact schema:
-        {"objective":"one clear sentence summarizing the story's central arc","poles":[{"id":"short_snake_id","title":"short headline","room":"exact place name","holder":"exact character name from CAST","gate":"collaborate or secret","requires":"empty or earlier pole id if secret","hook":"Stage A: the dilemma this character frames before solving","trigger":"Stage B: what the player asks or does to resolve it","detail":"Stage C: the breakthrough or truth uncovered together","pull":"Stage D: how this draws the player naturally to the next pole","next":["next_pole_id"]}],"finale":"what happens once key poles are resolved and the player makes their final call"}
+        {"objective":"one clear sentence summarizing the story","poles":[{"id":"short_id","title":"spoiler-free short title","room":"exact place name","holder":"exact character name from CAST","scene":"what is on the surface before discovery","hidden":"the hidden truth or breakthrough discovered here","trigger":"what the player asks or checks to uncover it","next_step":"where this naturally sends the player next","next":["next_id"]}],"finale":"what happens once all discoveries are in and the player makes their final call"}
         The form:
         """
     }
 
-    /// Deterministically validates an LLM-generated Story Poles Blueprint against real cast & places in `a`.
+    /// Deterministically validates an LLM-generated Story Blueprint against real cast & places in `a`.
     @MainActor
     static func parseBlueprint(_ raw: String, in a: Adventure) -> CaseBoard? {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
@@ -751,10 +749,12 @@ struct CaseBoard: Codable, Hashable {
             let pm = JSONExtract.plainKeys(p)
             let rawID = JSONExtract.text(pm["id"]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 .replacingOccurrences(of: "[^a-z0-9_]", with: "_", options: .regularExpression)
-            let id = (!rawID.isEmpty && !seenIDs.contains(rawID)) ? rawID : "pole_\(idx + 1)"
+            let id = (!rawID.isEmpty && !seenIDs.contains(rawID)) ? rawID : "beat_\(idx + 1)"
             let title = JSONExtract.text(pm["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = JSONExtract.text(pm["detail"]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard title.count > 2, detail.count > 10 else { continue }
+            let hiddenText = JSONExtract.text(pm["hidden"]).isEmpty
+                ? JSONExtract.text(pm["detail"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                : JSONExtract.text(pm["hidden"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard title.count > 2, hiddenText.count > 10 else { continue }
 
             let holderRaw = JSONExtract.text(pm["holder"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedHolder = TurnRouter.resolvePerson(holderRaw, in: a, includeElsewhere: true)
@@ -770,9 +770,13 @@ struct CaseBoard: Codable, Hashable {
             let isSecret = (gateRaw.contains("secret") || gateRaw.contains("clue")) && !requiresRaw.isEmpty && seenIDs.contains(requiresRaw)
             let gateKind: CaseClue.GateKind = isSecret ? .requiresClue : .collaborate
 
-            let hook = JSONExtract.text(pm["hook"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let sceneRaw = JSONExtract.text(pm["scene"]).isEmpty
+                ? JSONExtract.text(pm["hook"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                : JSONExtract.text(pm["scene"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let trigger = JSONExtract.text(pm["trigger"]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let pull = JSONExtract.text(pm["pull"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let nextStep = JSONExtract.text(pm["next_step"]).isEmpty
+                ? JSONExtract.text(pm["pull"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                : JSONExtract.text(pm["next_step"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let nextIDs = ((pm["next"] as? [Any]) ?? []).map {
                 JSONExtract.text($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }.filter { !$0.isEmpty && $0 != id }
@@ -780,23 +784,22 @@ struct CaseBoard: Codable, Hashable {
             clues.append(CaseClue(
                 id: id,
                 title: Fovea.clip(title, 80),
-                hook: Fovea.clip(hook.isEmpty ? "Present the open dilemma around \(title) and invite the player to work it out together." : hook, 220),
-                detail: Fovea.clip(detail, 260),
-                hint: Fovea.clip(hook.isEmpty ? "Drop a subtle cue about \(title) only if the player probes." : hook, 180),
+                hook: Fovea.clip(sceneRaw.isEmpty ? "Present the open situation around \(title) and let the player explore or ask." : sceneRaw, 220),
+                detail: Fovea.clip(hiddenText, 260),
+                hint: Fovea.clip(sceneRaw.isEmpty ? "Drop a subtle hint about \(title) only if asked." : sceneRaw, 180),
                 sourceKind: .person,
                 sourceName: resolvedHolder,
                 room: resolvedRoom,
                 gateKind: gateKind,
                 gateTarget: isSecret ? requiresRaw : "",
                 trigger: Fovea.clip(trigger.isEmpty ? title : trigger, 160),
-                pull: Fovea.clip(pull, 220),
+                pull: Fovea.clip(nextStep, 220),
                 nextPoles: nextIDs
             ))
             seenIDs.insert(id)
         }
 
         guard clues.count >= 2 else { return nil }
-        // Clean dangling nextPoles references and auto-chain linear poles if none were linked.
         let validIDs = Set(clues.map(\.id))
         for i in clues.indices {
             clues[i].nextPoles = clues[i].nextPoles.filter { validIDs.contains($0) }
@@ -808,12 +811,12 @@ struct CaseBoard: Codable, Hashable {
         }
 
         let finaleText = finale.isEmpty
-            ? "All key threads are now in place! Confirm the situation plainly and invite the player's decisive final call, then play out a vivid, earned resolution."
+            ? "Everything is now in place! Confirm the situation plainly and invite the player's final call, then play out a vivid, earned resolution."
             : Fovea.clip(finale, 340)
         return CaseBoard(
             objective: Fovea.clip(objective, 220),
             clues: clues,
-            readyThreshold: max(2, clues.count - (clues.contains(where: { $0.gateKind == .requiresClue }) ? 1 : 0)),
+            readyThreshold: clues.count,
             finalePrompt: finaleText
         )
     }

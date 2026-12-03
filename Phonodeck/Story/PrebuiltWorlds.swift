@@ -782,7 +782,7 @@ enum PrebuiltWorlds {
             voice: "Direct, gravelly alto with dry wit and zero wasted words.",
             habit: "Turns a magnetic torque driver slowly in her palm while thinking through a problem.",
             depths: [
-                "She suspects she could hide a gentle stabilizing pull inside the upper-atmosphere storm's natural ion flare, if the Captain backs the risk."
+                "She still keeps a bent brass wrench from her first orbital shipyard shift tucked in the tool locker for luck."
             ]
         )
 
@@ -798,7 +798,7 @@ enum PrebuiltWorlds {
             voice: "Soft, thoughtful baritone with genuine warmth and careful precision.",
             habit: "Adjusts his glasses when leaning closer to a sensor readout.",
             depths: [
-                "He has been listening to the pilot's muffled voice humming to calm the child aboard and can barely bear the thought of leaving them to the storm."
+                "He keeps a pocket notebook of ink sketches from every uncontacted world the Meridian has quietly orbited, reminding himself how fragile first contact is."
             ]
         )
 
@@ -955,7 +955,7 @@ enum PrebuiltWorlds {
             voice: "Warm, melodic, unhurried alto with a gentle, knowing chuckle.",
             habit: "Sniffs a sprig of rosemary between her fingers before answering a thoughtful question.",
             depths: [
-                "Old Maren secretly noticed a pinch of her silver-poppy jar went missing yesterday afternoon—right after Soren stopped by asking for something to calm festival jitters."
+                "She names every copper kettle in her greenhouse after old friends who moved down the valley."
             ]
         )
 
@@ -971,7 +971,7 @@ enum PrebuiltWorlds {
             voice: "Gentle, hesitant baritone that speeds up whenever he gets flustered.",
             habit: "Polishes the same tiny brass cog over and over with a square of chamois cloth.",
             depths: [
-                "Soren stayed up all morning brewing a gentle amber counter-tincture from his grandfather's herbal notes, terrified of walking back into the bakery alone."
+                "He learned clockmaking from his grandfather and still sets every pendulum in Brackenhollow five minutes early on Harvest Festival morning."
             ]
         )
 

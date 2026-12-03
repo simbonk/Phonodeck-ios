@@ -1675,7 +1675,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-story-poles-v9"
+    static let build = "build 2026-12-02-simple-beats-v10"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3392,6 +3392,9 @@ final class StoryEngine {
                 if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow) {
                     if arrivedNow && !spokeOnArrival {
                         newlyHooked += board.hookLocal(room: a.location, talkingTo: partnerNow)
+                    } else if localPole.matchesObjectInspection(in: input, inspectedObjects: inquiryResult.targets.objects),
+                              let resolvedPole = board.discover(id: localPole.id) {
+                        newlyUnlocked.append(resolvedPole)
                     } else {
                         let cq = CaseBoard.collaborationPrompt(
                             clue: localPole,
@@ -3405,7 +3408,7 @@ final class StoryEngine {
                             prompt: cq,
                             options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.collaborationCheck)
                         )) ?? ""
-                        noteQ("turn", "Did you work on \(localPole.title)?", craw, since: cq0)
+                        noteQ("turn", "Did you trigger \(localPole.title)?", craw, since: cq0)
                         guard !Task.isCancelled else { adventure = snapshot; return }
                         if CaseBoard.parseCollaboration(craw), let resolvedPole = board.discover(id: localPole.id) {
                             newlyUnlocked.append(resolvedPole)
@@ -3414,7 +3417,8 @@ final class StoryEngine {
                         }
                     }
                 }
-                if !board.resolved, let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
+                if !board.resolved, !(arrivedNow && !spokeOnArrival),
+                   let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
                     let q = CaseBoard.confrontationPrompt(clue: candidate, partner: partnerNow, input: input)
                     let q0 = Date()
                     let raw = (try? await llm.complete(
@@ -4434,7 +4438,9 @@ final class StoryEngine {
                 }
                 let mood = ((m["mood"] as? String) ?? "")
                 let answered = ((m["answered"] as? String) ?? "yes")
-                let person: [String: Any] = ["name": focus, "doing": (m["doing"] as? String) ?? "", "expression": mood, "holding": "", "dressed": "no",
+                let rawDoing = ((m["doing"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanDoing = (rawDoing.contains("?") || rawDoing.contains("\"") || rawDoing.contains("“") || rawDoing.hasPrefix("'")) ? "" : rawDoing
+                let person: [String: Any] = ["name": focus, "doing": cleanDoing, "expression": mood, "holding": "", "dressed": "no",
                                              "wearing": "", "moved": "no", "where": "", "facing": "", "feels": mood]
                 var d: [String: Any] = [:]
                 d["How long did that take?"] = ["passed": (m["passed"] as? String) ?? ""] as [String: Any]
