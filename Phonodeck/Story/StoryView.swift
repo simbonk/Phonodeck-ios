@@ -211,7 +211,7 @@ struct StoryView: View {
                 Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
                     .disabled(engine.busy)
             }
-            if let url = app.library.exportFile(a.setup) {
+            if let url = app.library.exportFile(a) {
                 ShareLink(item: url) { Label("Share this experience", systemImage: "square.and.arrow.up") }
             }
         } label: {

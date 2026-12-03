@@ -9,7 +9,7 @@ extension UTType {
 /// The set-up for an experience: everything the player chooses before the world is built.
 /// This is also the shareable file format: export it, send it to a friend, and they import it.
 struct Experience: Codable, Identifiable, Hashable {
-    var format = 1
+    var format = 2
     var id = UUID()
     var title = ""
     var author = ""
@@ -33,9 +33,12 @@ struct Experience: Codable, Identifiable, Hashable {
     /// A guide for a good series of events, for the Game Master only.
     var beats = ""
     var minutes = 20
+    /// Optional portable Story Poles Blueprint (A→B→C→D poles, gates, gravity pulls, and finale)
+    /// carried directly inside `.phonodeck` files so anyone importing the story gets the full arc.
+    var caseBoard: CaseBoard? = nil
 
     enum CodingKeys: String, CodingKey {
-        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes
+        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard
     }
 
     init() {}
@@ -50,6 +53,7 @@ struct Experience: Codable, Identifiable, Hashable {
         allies = s(.allies); threat = s(.threat); play = s(.play); avoid = s(.avoid); romance = s(.romance); beats = s(.beats)
         simulator = (try? c.decodeIfPresent(Bool.self, forKey: .simulator)) ?? false
         minutes = (try? c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 20
+        caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
     }
 
     /// The questionnaire as the architect model sees it.

@@ -84,6 +84,7 @@ struct CuratorView: View {
 
     @State private var naming = false
     @State private var name = ""
+    @State private var showBlueprintSheet = false
 
     /// Phonodeck is for adults only, so there is no age question and no children's mode.
     private var ageNow: Int { 0 }
@@ -155,6 +156,28 @@ struct CuratorView: View {
             TextField("Name", text: $name)
             Button(usePrebuilt && q.kind == .pick ? "Enter world" : "Build my world") { build() }
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $showBlueprintSheet) {
+            if let p = preset, let board = p.caseBoard {
+                NavigationStack {
+                    ScrollView {
+                        PoleMapView(
+                            board: board,
+                            shareURL: app.library.exportFile(p),
+                            defaultAuthorMode: true
+                        )
+                        .padding(16)
+                    }
+                    .background(Theme.bg)
+                    .navigationTitle(p.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showBlueprintSheet = false }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -362,6 +385,29 @@ struct CuratorView: View {
                             .background(Theme.panel.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.7)))
                     }
+
+                    if let board = p.caseBoard {
+                        Button {
+                            showBlueprintSheet = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                    .foregroundStyle(Theme.accent)
+                                Text("Inspect Story Poles Blueprint (\(board.clues.count) poles)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.fg)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.dim)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.35)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .id("presetOptions")
             }
@@ -444,7 +490,9 @@ struct CuratorView: View {
                                 .foregroundStyle(sel ? Theme.onAccent : (isGuided ? Theme.accent : Theme.dim))
                             Spacer(minLength: 4)
                             Text(isGuided
-                                 ? (PrebuiltWorlds.hasGuidedMission(p.id) ? "3 rooms · Mission" : "Plot & pushes")
+                                 ? (PrebuiltWorlds.hasGuidedMission(p.id)
+                                    ? "3 rooms · Mission"
+                                    : (p.caseBoard.map { "\($0.clues.count) poles · Mission" } ?? "Plot & pushes"))
                                  : "Freeform · No plot")
                                 .font(.caption2)
                                 .opacity(sel ? 0.85 : 0.65)

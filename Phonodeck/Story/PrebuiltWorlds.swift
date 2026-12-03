@@ -782,7 +782,7 @@ enum PrebuiltWorlds {
             voice: "Direct, gravelly alto with dry wit and zero wasted words.",
             habit: "Turns a magnetic torque driver slowly in her palm while thinking through a problem.",
             depths: [
-                "She has already pre-charged the auxiliary deflector capacitors just in case you give the green light."
+                "She suspects she could hide a gentle stabilizing pull inside the upper-atmosphere storm's natural ion flare, if the Captain backs the risk."
             ]
         )
 
@@ -802,8 +802,8 @@ enum PrebuiltWorlds {
             ]
         )
 
-        let pTala = npcThing(tala.name, x: 5, y: 3, facing: .w, doing: "monitoring the orbital decay telemetry beside your chair", wearing: tala.wears, expression: "calm and focused", feeling: "steady", holding: ["mission datapad"])
-        let pOren = npcThing(oren.name, x: 4, y: 3, facing: .n, on: helmChair.id, doing: "holding silent orbit at the helm console", wearing: oren.wears, expression: "alert and earnest", feeling: "focused", holding: [])
+        let pTala = npcThing(tala.name, x: 5, y: 3, facing: .w, doing: "monitoring the 18-minute orbital decay telemetry beside your chair", wearing: tala.wears, expression: "calm and focused", feeling: "steady", holding: ["mission datapad"])
+        let pOren = npcThing(oren.name, x: 4, y: 3, facing: .n, on: helmChair.id, doing: "holding silent orbit above Caldera IV", wearing: oren.wears, expression: "alert and earnest", feeling: "focused", holding: [])
         let pMe = playerThing(player.name, x: 3, y: 4, facing: .n, on: captChair.id, doing: "seated in the captain's chair", wearing: "deep navy Meridian captain's tunic")
 
         let bridgeRoom = Room(
@@ -822,7 +822,7 @@ enum PrebuiltWorlds {
             soundscape: "night"
         )
 
-        let pNadia = npcThing(nadia.name, x: 5, y: 4, facing: .s, doing: "calibrating the auxiliary deflector relays", wearing: nadia.wears, expression: "focused and practical", feeling: "ready", holding: ["torque driver"])
+        let pNadia = npcThing(nadia.name, x: 5, y: 4, facing: .s, doing: "checking the auxiliary deflector relay tolerances", wearing: nadia.wears, expression: "focused and practical", feeling: "ready", holding: ["torque driver"])
         let engRoom = Room(
             name: engName, type: "workshop", width: 8, depth: 6,
             inside: "The warm, rhythmic heart of the Meridian: a tall cobalt-lit fusion drive core humming steadily behind safety rails, scratched steel workbenches, and glowing deflector relay boards.",
@@ -854,47 +854,7 @@ enum PrebuiltWorlds {
             soundscape: "night"
         )
 
-        let board = CaseBoard(
-            objective: "Gather reports from the Bridge, Engineering Deck, and Sensor Bay, uncover why the pre-FTL glider climbed into the storm, and command a safe rescue without exposing the Meridian.",
-            clues: [
-                CaseClue(
-                    id: "orbital_decay",
-                    title: "18-minute orbital window & non-interference",
-                    detail: "The primitive survey glider has roughly 18 minutes before upper-atmosphere shear tears its wings apart, and the non-interference charter strictly forbids letting the people of Caldera IV see a starship. Both Chief Nadia Koval in Engineering Deck and Dr. Emil Sato in Sensor Bay have reports ready.",
-                    hint: "Give the captain a clear briefing on the 18-minute window and warmly invite them to check Engineering Deck (Nadia) and the Sensor Bay (Emil) in person—never suggest staying seated while you coordinate remotely.",
-                    sourceKind: .person, sourceName: tala.name, room: bridgeName, gateKind: .open,
-                    pull: "With roughly 18 minutes before upper-atmosphere shear tears the glider apart, draw the captain naturally toward checking Engineering Deck (Nadia's rescue rig) and Sensor Bay (Emil's bio-scans) in person."
-                ),
-                CaseClue(
-                    id: "tractor_flare",
-                    title: "Ion-flare masked tractor pull",
-                    detail: "A raw tractor beam would light up Caldera IV's night sky like a second sun, EXCEPT her auxiliary deflector is pre-charged and ready to mask a gentle stabilizing pull inside a natural upper-atmosphere ion flare—leaving only a faint aurora to eyes below. Still, she urges checking Dr. Emil Sato's bio-scans in Sensor Bay before pulling blind.",
-                    hint: "Share your ion-flare masked deflector workaround clearly once the captain arrives, and note that Dr. Sato in Sensor Bay still has the bio-scans.",
-                    sourceKind: .person, sourceName: nadia.name, room: engName, gateKind: .open,
-                    pull: "Nadia's ion-flare masked pull is ready, so draw the captain naturally toward Sensor Bay (via The Bridge) to check Dr. Emil Sato's bio-scans before deciding."
-                ),
-                CaseClue(
-                    id: "pilot_motive",
-                    title: "Two aboard: a young pilot & a feverish child",
-                    detail: "The bio-scans show two people aboard the tiny wooden glider: a young woman pilot and a feverish child she was racing toward an island clinic before a freak storm thermal hurled them into the upper atmosphere.",
-                    hint: "Share what the bio-scans revealed about who is aboard the glider.",
-                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .open,
-                    pull: "Knowing a young pilot and a feverish child are aboard raises the human stakes—draw the captain naturally toward deciding how to steady and guide them safely (or asking about the crackling shortwave radio if they probe)."
-                ),
-                CaseClue(
-                    id: "radio_channel",
-                    title: "Open coastal weather frequency",
-                    detail: "The glider's primitive shortwave receiver is still tuned to an open coastal weather channel—you can calmly talk the pilot down pretending to be a distant island weather tower while Nadia's masked beam steadies her wings!",
-                    hint: "Mention quietly that the shortwave receiver is crackling on the console; only suggest pretending to be a coastal weather tower if the captain asks about their radio, earns your trust, or mentions Nadia's masked pull.",
-                    sourceKind: .person, sourceName: emil.name, room: sensorName, gateKind: .requiresClue, gateTarget: "tractor_flare",
-                    trigger: "their shortwave radio, talking to the pilot, or Nadia's masked tractor pull",
-                    pull: "With the open coastal weather channel uncovered, every piece is in place—draw the captain naturally toward giving the final rescue call (masked pull + talking the pilot down as a distant weather tower)."
-                ),
-            ],
-            readyThreshold: 3,
-            finalePrompt: "All key reports are in and the Meridian's systems are ready—no extra data packets or calibration steps are needed! Tell the captain plainly that the crew is ready for their final rescue call (here over comms or back on The Bridge): (1) how to stabilize the glider (masked ion-flare beam vs. direct pull vs. remote guidance), (2) whether to speak on their weather radio or stay silent, and (3) guiding them safely toward the island clinic without breaking cover. The moment the captain gives clear final orders, play out a vivid, triumphant rescue sequence with the crew executing their exact plan!",
-            signpost: "Check Engineering Deck (north lift) for Chief Nadia Koval's rescue mechanics, and the Sensor Bay (west door) for Dr. Emil Sato's bio-scans."
-        )
+        let board = (setup.caseBoard ?? CuratedExperiences.quietOrbitBoard).resetForExport()
 
         let facts = [
             "Commander Tala Reyes uses she/her.",
@@ -912,7 +872,7 @@ enum PrebuiltWorlds {
             player: player,
             location: bridgeName,
             placeDesc: setup.place,
-            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm and is losing stability fast. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval, north lift off The Bridge), and the Sensor Bay (Dr. Emil Sato, west door off The Bridge) to gather clear reports and command a rescue that saves the pilot without revealing your ship.",
+            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm with roughly 18 minutes before upper-atmosphere shear tears its wings apart. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval, north lift off The Bridge), and the Sensor Bay (Dr. Emil Sato, west door off The Bridge) to work out a rescue that saves the pilot without revealing your ship.",
             clock: 21 * 60 + 15,
             eraDate: "Ship's Night Watch (21:15), 2342",
             spot: "in the captain's command chair on The Bridge",
@@ -923,9 +883,9 @@ enum PrebuiltWorlds {
             feels: "steady, responsible, determined to find a humane solution",
             cast: [tala, oren, nadia, emil],
             whereabouts: [
-                Whereabout(name: tala.name, at: "beside the captain's command chair", doing: "monitoring the orbital decay telemetry", here: true, engaged: true),
+                Whereabout(name: tala.name, at: "beside the captain's command chair", doing: "monitoring the 18-minute orbital decay telemetry", here: true, engaged: true),
                 Whereabout(name: oren.name, at: "at the helm control console", doing: "holding silent orbit above Caldera IV", here: true, engaged: false),
-                Whereabout(name: nadia.name, at: "at the auxiliary deflector console", doing: "calibrating the auxiliary deflector relays", here: false, leftAt: engName, engaged: false),
+                Whereabout(name: nadia.name, at: "at the auxiliary deflector console", doing: "checking the auxiliary deflector relay tolerances", here: false, leftAt: engName, engaged: false),
                 Whereabout(name: emil.name, at: "at the bio-telemetry console", doing: "studying bio-scans and shortwave static", here: false, leftAt: sensorName, engaged: false),
             ],
             facts: facts,
@@ -1066,48 +1026,7 @@ enum PrebuiltWorlds {
             soundscape: "hearth"
         )
 
-        let board = CaseBoard(
-            objective: "Discover why Master Baker Otto fell into an enchanted sleep, gather the moonleaf and counter-tincture across Brackenhollow, and return to The Sunlit Bakery to wake him before the Harvest Festival.",
-            clues: [
-                CaseClue(
-                    id: "morning_errands",
-                    title: "Otto's spiced tea & two morning stops",
-                    detail: "Pip tells you Otto fell fast asleep right after sipping his spiced festival tea, and earlier this morning he spoke with Old Maren at The Herbalist's Greenhouse and Soren at The Clockmaker's Workshop.",
-                    hint: "Tell the healer about Otto's teacup and point them clearly to Old Maren at The Herbalist's Greenhouse and Soren at The Clockmaker's Workshop.",
-                    sourceKind: .person, sourceName: pip.name, room: bakeryName, gateKind: .open,
-                    pull: "With Otto's half-drunk spiced teacup as the first lead, draw the healer naturally toward checking Old Maren at The Herbalist's Greenhouse (east door) and Soren at The Clockmaker's Workshop (west door) in person."
-                ),
-                CaseClue(
-                    id: "moonleaf_gift",
-                    title: "Silver-poppy sleep & Maren's moonleaf sprig",
-                    detail: "Old Maren recognizes the sweet silver-poppy scent of enchanted sleep, offers you a glowing moonleaf sprig to brew the waking draught, and gently notes that Soren stopped by yesterday looking for a calming herb and had a whispered talk with Otto this morning.",
-                    hint: "Share your herbal wisdom warmly and offer the glowing moonleaf sprig.",
-                    sourceKind: .person, sourceName: maren.name, room: greenhouseName, gateKind: .open,
-                    pull: "Now holding Old Maren's glowing moonleaf sprig and knowing Soren looked for a calming herb, draw the healer gently toward Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery) to ask kindly about Otto's tea."
-                ),
-                CaseClue(
-                    id: "botched_charm",
-                    title: "Soren's well-meaning 'courage tea' mix-up",
-                    detail: "Soren confesses with rosy cheeks: Otto was quietly nervous about the Harvest Festival judging, so Soren slipped what he thought was a 'courage herb' into Otto's tea—accidentally using Old Maren's sleepy silver-poppy instead!",
-                    hint: "Act nervous, fidget with your brass gear, and avoid mentioning the tea unless the healer gently asks about Otto's tea/silver-poppy or reassures you kindly.",
-                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "moonleaf_gift",
-                    trigger: "Otto's morning tea, sleepy silver-poppy, or reassuring Soren kindly",
-                    pull: "Soren's gentle confession opens the door—draw the healer naturally toward asking how to undo the sleepy silver-poppy so Soren shares the counter-tincture."
-                ),
-                CaseClue(
-                    id: "counter_tincture",
-                    title: "Soren's amber counter-tincture",
-                    detail: "Relieved by your kindness, Soren hands over the corked amber counter-tincture vial—steeping three drops with Old Maren's moonleaf sprig back at The Sunlit Bakery will wake Master Baker Otto gently with zero headache!",
-                    hint: "Keep the amber vial tucked half-hidden behind the pendulum until you confess about the tea.",
-                    sourceKind: .person, sourceName: soren.name, room: workshopName, gateKind: .requiresClue, gateTarget: "botched_charm",
-                    trigger: "a cure, remedy, counter-tincture, or how to wake Otto",
-                    pull: "With both Old Maren's moonleaf sprig and Soren's amber counter-tincture in hand, draw the healer warmly back to The Sunlit Bakery to brew the waking draught for Master Baker Otto."
-                ),
-            ],
-            readyThreshold: 3,
-            finalePrompt: "You now have the truth and the waking remedy! Once you return to The Sunlit Bakery (or brew the moonleaf and amber counter-tincture for Otto), play out a joyful, heartwarming Storybook finale as Master Baker Otto yawns awake to the smell of brioche and laughs kindly at Soren's well-meaning mix-up just as the Harvest Festival bells begin to chime!",
-            signpost: "Visit Old Maren in The Herbalist's Greenhouse (east door) and Soren in The Clockmaker's Workshop (west door), then bring the cure back to The Sunlit Bakery."
-        )
+        let board = (setup.caseBoard ?? CuratedExperiences.apothecaryCureBoard).resetForExport()
 
         let facts = [
             "Pip uses he/him.",

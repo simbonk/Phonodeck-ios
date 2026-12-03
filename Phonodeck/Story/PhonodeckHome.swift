@@ -211,7 +211,7 @@ struct PhonodeckHome: View {
                 if app.store.hasLanguageModel && a.ended {
                     Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
                 }
-                if let url = app.library.exportFile(a.setup) {
+                if let url = app.library.exportFile(a) {
                     ShareLink(item: url) { Label("Share this experience", systemImage: "square.and.arrow.up") }
                 }
                 Button(role: .destructive) { deleting = a } label: { Label("Delete", systemImage: "trash") }

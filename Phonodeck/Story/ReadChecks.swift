@@ -630,13 +630,36 @@ enum ReadChecks {
             check(arr.to == "Chief Engineer Nadia Koval" && arr.autoEngageIndex != nil,
                   "resolveArrivalAddressee must drop stale previous-room addressee 'Dr. Emil Sato' and engage Nadia: \(arr)")
             if var b = orbit.caseBoard {
-                let openedBridge = b.unlockOpen(room: "The Bridge", talkingTo: "Commander Tala Reyes", inspectedObjects: [])
-                check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Talking to Tala on Bridge should unlock orbital_decay")
+                // Stage B→C on Bridge: asking Tala for options resolves orbital_decay and emits Stage D pull.
+                let openedBridge = [b.discover(id: "orbital_decay")].compactMap { $0 }
+                check(openedBridge.contains(where: { $0.id == "orbital_decay" }), "Resolving orbital_decay on Bridge should mark it resolved")
                 let pullLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: openedBridge).joined(separator: "\n")
-                check(pullLines.contains("GRAVITY PULL") && pullLines.contains("NEVER tell the player to stay seated"),
-                      "Post-clue briefing must emit dynamic GRAVITY PULL and anti-sideline guardrail: \(pullLines)")
-                let openedEng = b.unlockOpen(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval", inspectedObjects: [])
-                check(openedEng.contains(where: { $0.id == "tractor_flare" }), "Talking to Nadia in Engineering should unlock tractor_flare")
+                check(pullLines.contains("GRAVITY PULL — STAGE D") && pullLines.contains("NEVER tell the player to stay seated"),
+                      "Post-clue briefing must emit dynamic GRAVITY PULL — STAGE D and anti-sideline guardrail: \(pullLines)")
+                // Stage A in Engineering Deck: silent arrival hooks tractor_flare WITHOUT solving it or pushing to Sensor Bay!
+                let hookedEng = b.hookLocal(room: "Engineering Deck", talkingTo: "Chief Engineer Nadia Koval")
+                check(hookedEng.contains(where: { $0.id == "tractor_flare" && $0.stage == .hooked && !$0.discovered }),
+                      "Silent arrival at Engineering Deck must hook tractor_flare in Stage A without resolving it")
+                let stageALines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], newlyHooked: hookedEng).joined(separator: "\n")
+                check(stageALines.contains("LOCAL SCENE BEAT — STAGE A") && !stageALines.contains("GRAVITY PULL") && !stageALines.contains("PACING:"),
+                      "Stage A local hook must frame dilemma and suppress next-room GRAVITY PULL/PACING: \(stageALines)")
+                // Quirky / pirate-hat turn while hooked: stays present in Stage A without shooing to Sensor Bay.
+                let pirateLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], newlyHooked: []).joined(separator: "\n")
+                check(pirateLines.contains("LOCAL SCENE BEAT — STAY PRESENT") && !pirateLines.contains("GRAVITY PULL") && !pirateLines.contains("PACING:"),
+                      "Off-topic/pirate-hat turn while local pole is hooked must stay present and suppress next-room push: \(pirateLines)")
+                let collabQ = CaseBoard.collaborationPrompt(clue: hookedEng[0], partner: "Chief Engineer Nadia Koval", input: "I put on a pirate hat and ask for grog.", alreadyHooked: true)
+                check(collabQ.contains("pirate hat") && collabQ.contains(#""engaged":"yes or no""#),
+                      "collaborationPrompt must distinguish quirky/off-topic actions from dilemma engagement")
+                check(CaseBoard.parseCollaboration(#"{"why":"Player asked how to hide the beam.","engaged":"yes"}"#)
+                      && !CaseBoard.parseCollaboration(#"{"why":"Player is joking with a pirate hat.","engaged":"no"}"#),
+                      "parseCollaboration must parse why-prefixed engaged yes/no JSON")
+                // Stage B→C→D: collaborating resolves tractor_flare and NOW hands off to Sensor Bay without backtracking.
+                let openedEng = [b.discover(id: "tractor_flare")].compactMap { $0 }
+                check(openedEng.contains(where: { $0.id == "tractor_flare" && $0.stage == .resolved }),
+                      "Collaborating with Nadia in Engineering should resolve tractor_flare")
+                let stageCDLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: openedEng).joined(separator: "\n")
+                check(stageCDLines.contains("RESOLVE THIS SCENE TOGETHER — STAGE C") && stageCDLines.contains("GRAVITY PULL — STAGE D") && stageCDLines.contains("Sensor Bay"),
+                      "Resolving tractor_flare must emit Stage C resolution and Stage D pull to Sensor Bay: \(stageCDLines)")
                 check(b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Engineering Deck").isEmpty,
                       "radio_channel must NOT fire confrontation check while in Engineering Deck")
                 let eligible = b.eligibleConfrontations(talkingTo: "Dr. Emil Sato", room: "Sensor Bay")
@@ -727,8 +750,11 @@ enum ReadChecks {
                 // Spoken room arrival before ready (Turn 2) and clue-unlock turns (Turn 4) must NEVER run commit check.
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: 0, input: "I say: \"Yes I do. I will head down to engineering first.\""),
                       "CaseBoard.shouldCheckCommit must skip pre-ready spoken room arrivals")
-                let unlockedSensor = b.unlockOpen(room: "Sensor Bay", talkingTo: "Dr. Emil Sato", inspectedObjects: [])
-                check(b.isReadyForFinale, "Discovering 3/4 leads should activate isReadyForFinale")
+                let hookedSensor = b.hookLocal(room: "Sensor Bay", talkingTo: "Dr. Emil Sato")
+                check(hookedSensor.contains(where: { $0.id == "pilot_motive" && $0.stage == .hooked }),
+                      "Silent arrival at Sensor Bay must hook pilot_motive in Stage A")
+                let unlockedSensor = [b.discover(id: "pilot_motive")].compactMap { $0 }
+                check(b.isReadyForFinale, "Resolving 3/4 poles should activate isReadyForFinale")
                 check(!CaseBoard.shouldCheckCommit(board: b, arrivedNow: true, spokeOnArrival: true, newlyUnlockedCount: unlockedSensor.count, input: "I say: \"Let's do this\""),
                       "CaseBoard.shouldCheckCommit must skip turns that just unlocked a new mission lead")
                 let readyLines = b.briefingLines(in: orbit, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
@@ -898,10 +924,46 @@ enum ReadChecks {
             let rejoinedGreen = StoryEngine.rejoin(&cure)
             check(rejoinedGreen.contains("Old Maren"), "Moving to Herbalist's Greenhouse should rejoin Old Maren: \(rejoinedGreen)")
             if var b = cure.caseBoard {
-                let openedGreen = b.unlockOpen(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren", inspectedObjects: [])
-                check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Talking to Old Maren should unlock moonleaf_gift")
+                let hookedGreen = b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren")
+                check(hookedGreen.contains(where: { $0.id == "moonleaf_gift" && $0.stage == .hooked }),
+                      "Silent arrival at Greenhouse must hook moonleaf_gift in Stage A")
+                let openedGreen = [b.discover(id: "moonleaf_gift")].compactMap { $0 }
+                check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Collaborating with Old Maren should resolve moonleaf_gift")
                 check(b.eligibleConfrontations(talkingTo: "Soren", room: "The Clockmaker's Workshop").contains(where: { $0.id == "botched_charm" }),
                       "Soren's botched_charm should become eligible after moonleaf_gift")
+                // v9: Portable .phonodeck Story Poles Blueprint export, resetForExport, blueprintMarkdown, & custom-story parseBlueprint.
+                let md = b.blueprintMarkdown(currentRoom: "The Herbalist's Greenhouse")
+                check(md.contains("[✓] `moonleaf_gift`") && md.contains("· HERE") && md.contains("→ botched_charm"),
+                      "blueprintMarkdown must show stage marks, HERE indicator, and nextPoles arrows: \(md)")
+                var exportExp = CuratedExperiences.apothecaryCure
+                exportExp.caseBoard = b.resetForExport()
+                if let expData = try? JSONEncoder().encode(exportExp),
+                   let decodedExp = try? JSONDecoder().decode(Experience.self, from: expData) {
+                    check(decodedExp.format == 2 && decodedExp.caseBoard?.clues.count == 4 && decodedExp.caseBoard?.discoveredCount == 0,
+                          "Exported Experience must carry reset Story Poles Blueprint cleanly: \(String(describing: decodedExp.caseBoard?.discoveredCount))")
+                } else {
+                    check(false, "Experience with Story Poles Blueprint failed Codable round-trip")
+                }
+                let legacyJSON = #"{"format":1,"title":"Old Story","simulator":true,"describe":"A rainy porch."}"#.data(using: .utf8)!
+                if let legacy = try? JSONDecoder().decode(Experience.self, from: legacyJSON) {
+                    check(legacy.title == "Old Story" && legacy.caseBoard == nil,
+                          "Format-1 .phonodeck JSON without caseBoard must still decode cleanly")
+                } else {
+                    check(false, "Legacy format-1 Experience JSON failed to decode")
+                }
+                let customJSON = #"""
+                {"objective":"Uncover why the clock stopped and restore the village chime.","poles":[{"id":"bakery_tea","title":"Investigate the stopped chime","room":"The Sunlit Bakery","holder":"Pip","gate":"collaborate","requires":"","hook":"Pip worries the square clock froze.","trigger":"asking about the clock","detail":"The main spring jammed after midnight.","pull":"Check Soren's workshop next.","next":["workshop_spring"]},{"id":"workshop_spring","title":"Soren's spare mainspring","room":"The Clockmaker's Workshop","holder":"Soren","gate":"secret","requires":"bakery_tea","hook":"Soren hides a brass key.","trigger":"asking about the jammed spring","detail":"Soren hands over the tempered mainspring.","pull":"Return to restore the chime.","next":[]}],"finale":"Fit the spring and hear the bells ring."}
+                """#
+                if let parsedBoard = CaseBoard.parseBlueprint(customJSON, in: cure) {
+                    check(parsedBoard.clues.count == 2
+                          && parsedBoard.clues[0].gateKind == .collaborate
+                          && parsedBoard.clues[1].gateKind == .requiresClue
+                          && parsedBoard.clues[1].gateTarget == "bakery_tea"
+                          && parsedBoard.clues[0].nextPoles == ["workshop_spring"],
+                          "CaseBoard.parseBlueprint must validate custom poles, gates, and nextPoles cleanly: \(parsedBoard)")
+                } else {
+                    check(false, "CaseBoard.parseBlueprint returned nil for valid custom blueprint JSON")
+                }
             }
 
             // Playtest suite world-matching & 3rd-person self-reference detection.

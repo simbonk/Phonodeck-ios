@@ -978,6 +978,17 @@ enum JSONGrammar {
         common,
     ].joined(separator: "\n")
 
+    /// Think-first yes/no grammar for CaseBoard collaborative pole engagement check (Stage B).
+    static let collaborationCheck: String = [
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("engaged") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        capped("s110", 110),
+        common,
+    ].joined(separator: "\n")
+
     /// Think-first yes/no grammar for post-reply verification that the mission actually resolved in the story text.
     static let resolutionCheck: String = [
         "root ::= \"{\" ws " + [

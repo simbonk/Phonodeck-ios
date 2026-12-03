@@ -108,6 +108,17 @@ final class Library {
         return url
     }
 
+    /// Exports an adventure's shareable `.phonodeck` experience with its full Story Poles Blueprint
+    /// (reset to fresh `.unseen` state so the recipient plays from scratch with zero spoilers).
+    func exportFile(_ a: Adventure) -> URL? {
+        var e = a.setup
+        if e.title.isEmpty { e.title = a.title }
+        if let board = a.caseBoard ?? a.setup.caseBoard {
+            e.caseBoard = board.resetForExport()
+        }
+        return exportFile(e)
+    }
+
     enum ImportError: LocalizedError {
         case unreadable
         var errorDescription: String? { "That file isn't a Phonodeck experience." }

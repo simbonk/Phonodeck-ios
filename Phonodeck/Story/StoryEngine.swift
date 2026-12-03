@@ -1048,6 +1048,27 @@ final class StoryEngine {
                     library.save(a)
                 }
             }
+            if let importedBoard = e.caseBoard {
+                let fresh = importedBoard.resetForExport()
+                a.caseBoard = fresh
+                a.setup.caseBoard = fresh
+                adventure = a
+                library.save(a)
+            } else if !e.simulator, source == nil, a.cast.contains(where: { !$0.isPlayer }) {
+                stage = "Mapping the story poles"
+                let bq = CaseBoard.blueprintPrompt(adventure: a)
+                let bq0 = Date()
+                let braw = (try? await llm.complete(system: nil, prompt: bq, options: .init(maxTokens: 700, temperature: 0.4, repetitionPenalty: 1.08))) ?? ""
+                noteQ("cards", "Design the Story Poles Blueprint", braw, since: bq0)
+                guard !Task.isCancelled else { return }
+                if let generated = CaseBoard.parseBlueprint(braw, in: a) {
+                    a.caseBoard = generated
+                    a.setup.caseBoard = generated.resetForExport()
+                    adventure = a
+                    library.save(a)
+                }
+                stage = ""
+            }
             forge.reach(forge.stages.count - 1)
 
             var told = ending?.recap ?? ""
@@ -1527,6 +1548,9 @@ final class StoryEngine {
         if !a.activeThreads.isEmpty { out.append("- Active threads: " + a.activeThreads.joined(separator: " · ")) }
         let here = Cards.props(a)
         if !here.isEmpty { out.append("- Props here: " + here.joined(separator: "; ")) }
+        if let board = a.caseBoard {
+            out += ["", "## Story Poles Blueprint", board.blueprintMarkdown(currentRoom: a.location)]
+        }
         if !a.facts.isEmpty { out += ["", "## Facts on file (\(a.facts.count); each reply gets only the ones it needs)"] + a.facts.map { "- " + $0 } }
         for r in a.rooms {
             out += ["", "## Room: " + r.name + " (\(r.type), \(r.width) × \(r.depth) m" + (r.id == a.roomID ? ", you are here" : "") + ")",
@@ -1651,7 +1675,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-02-gravity-wells-v8"
+    static let build = "build 2026-12-02-story-poles-v9"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3346,12 +3370,49 @@ final class StoryEngine {
             var unlockedMissionLeadThisTurn = false
             if var board = a.caseBoard {
                 var newlyUnlocked: [CaseClue] = []
-                newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
+                var newlyHooked: [CaseClue] = []
+                let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !(arrivedNow && !spokeOnArrival) {
+                    newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
+                } else if !inquiryResult.targets.objects.isEmpty {
+                    newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: "", inspectedObjects: inquiryResult.targets.objects)
+                }
                 if !pickedThisTurn.isEmpty {
                     newlyUnlocked += board.unlockByItem(pickedThisTurn)
                 }
                 for hand in handedOverThisTurn {
                     newlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
+                }
+                // Collaborative A→B→C→D Story Poles:
+                // - Silent arrival hooks Stage A deterministically (0 ms) so the NPC greets and frames
+                //   the local dilemma instead of pre-solving or shooing the player out the door.
+                // - Speaking/acting while a local pole is unseen or hooked runs 1 fast think-first
+                //   engagement check: off-topic/quirky banter (e.g. wearing a pirate hat) stays in
+                //   Stage A with living presence; engaging the dilemma resolves Stage B→C → Stage D.
+                if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow) {
+                    if arrivedNow && !spokeOnArrival {
+                        newlyHooked += board.hookLocal(room: a.location, talkingTo: partnerNow)
+                    } else {
+                        let cq = CaseBoard.collaborationPrompt(
+                            clue: localPole,
+                            partner: partnerNow,
+                            input: input,
+                            alreadyHooked: localPole.stage == .hooked
+                        )
+                        let cq0 = Date()
+                        let craw = (try? await llm.complete(
+                            system: nil,
+                            prompt: cq,
+                            options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.collaborationCheck)
+                        )) ?? ""
+                        noteQ("turn", "Did you work on \(localPole.title)?", craw, since: cq0)
+                        guard !Task.isCancelled else { adventure = snapshot; return }
+                        if CaseBoard.parseCollaboration(craw), let resolvedPole = board.discover(id: localPole.id) {
+                            newlyUnlocked.append(resolvedPole)
+                        } else if localPole.stage == .unseen {
+                            newlyHooked += board.hookLocal(room: a.location, talkingTo: partnerNow)
+                        }
+                    }
                 }
                 if !board.resolved, let candidate = board.eligibleConfrontations(talkingTo: partnerNow, room: a.location).first {
                     let q = CaseBoard.confrontationPrompt(clue: candidate, partner: partnerNow, input: input)
@@ -3368,15 +3429,18 @@ final class StoryEngine {
                     }
                 }
                 unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
+                for c in newlyHooked {
+                    step("Story pole [Stage A] → " + c.title)
+                }
                 for c in newlyUnlocked {
-                    step("Mission lead → " + c.title)
+                    step("Story pole [Stage C] → " + c.title)
                 }
                 // Detect when the player gives the final order/action:
                 // - If ready (or already warned once about unchecked rooms): play out the complete finale.
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
-                let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: newlyUnlocked.count, input: input) {
+                if newlyHooked.isEmpty,
+                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: newlyUnlocked.count, input: input) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -3399,8 +3463,8 @@ final class StoryEngine {
                         }
                     }
                 }
-                if arrivedNow, !newlyUnlocked.isEmpty, !partnerNow.isEmpty {
-                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s report lands clearly and completely in this reply.")
+                if arrivedNow, (!newlyUnlocked.isEmpty || !newlyHooked.isEmpty), !partnerNow.isEmpty {
+                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s greeting and beat land clearly and completely in this reply.")
                 }
                 a.caseBoard = board
                 adventure?.caseBoard = board
@@ -3410,6 +3474,7 @@ final class StoryEngine {
                     partner: partnerNow,
                     room: a.location,
                     newlyUnlocked: newlyUnlocked,
+                    newlyHooked: newlyHooked,
                     executingFinale: executingFinaleThisTurn,
                     warnEarlyAction: warnEarlyActionThisTurn,
                     missionInInquiry: missionInInquiry

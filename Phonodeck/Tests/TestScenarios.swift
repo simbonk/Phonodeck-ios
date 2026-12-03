@@ -63,21 +63,21 @@ enum TestScenarios {
 ? max-qs 8
 > I head down to engineering. ||
 ? in-room Engineering Deck
-? clue tractor_flare
 ? here @Chief Engineer Nadia Koval
 ? max-qs 8
-> || What options are there? What do we do next?
+> || How can we grab or stabilize the glider without being seen? What options do we have?
 ? stayed
+? clue tractor_flare
 ? mentions Sensor Bay|Emil|Sato
 ? no-mentions slate-blue jumpsuit|navy command tunic
 ? max-qs 8
 > I head over to see Sato. ||
 ? in-room Sensor Bay
-? clue pilot_motive
 ? here @Dr. Emil Sato
 ? max-qs 8
-> I look at the bio scans. ||
+> I look at the bio scans. || Who is aboard that glider, Emil?
 ? stayed
+? clue pilot_motive
 ? no-mentions slate-blue jumpsuit|navy command tunic
 ? max-qs 8
 > || Nadia can mask a tractor pull inside an ion flare. Can we talk to the pilot on their shortwave radio?
@@ -95,7 +95,7 @@ enum TestScenarios {
 > || Yes! Can we get closer?
 ? stayed
 ? clue orbital_decay
-> I head down to engineering. ||
+> I head down to engineering. || How can we steady the glider without lighting up the sky?
 ? in-room Engineering Deck
 ? clue tractor_flare
 > || Masked pull green light
@@ -115,7 +115,7 @@ enum TestScenarios {
 > || Pip, what happened to Master Baker Otto?
 ? stayed
 ? clue morning_errands
-> I walk east into the herbalist's greenhouse. ||
+> I walk east into the herbalist's greenhouse. || Old Maren, Otto fell into an enchanted sleep after his tea—do you know what herb could do that?
 ? in-room The Herbalist's Greenhouse
 ? clue moonleaf_gift
 ? here @Old Maren

@@ -108,59 +108,16 @@ struct WorldView: View {
         .padding(.top, 4)
     }
 
-    /// Spoiler-free mission tracker for multi-room guided adventures.
+    /// Spoiler-free mission tracker & opt-in Author Map for guided adventures.
     private func caseBoardPanel(_ board: CaseBoard, in a: Adventure) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Mission Notes", systemImage: "checklist")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Theme.accent)
-                Spacer()
-                Text("\(board.discoveredCount) / \(board.clues.count) leads")
-                    .font(.caption.bold())
-                    .foregroundStyle(board.isReadyForFinale ? .green : Theme.dim)
-            }
-            Text(board.objective)
-                .font(.footnote)
-                .foregroundStyle(Theme.fg)
-            if board.resolved {
-                Label("Mission complete! Linger and talk as long as you like.", systemImage: "trophy.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-            } else if board.isReadyForFinale {
-                Label("All key leads gathered — ready for your final decision or command whenever you're ready.", systemImage: "checkmark.seal.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            }
-            if !board.discoveredClues.isEmpty {
-                Divider()
-                ForEach(board.discoveredClues) { clue in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("✓ " + clue.title).font(.caption.bold()).foregroundStyle(Theme.fg)
-                        Text(clue.detail).font(.caption).foregroundStyle(Theme.dim)
-                    }
-                }
-            }
-            let others = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
-            if !others.isEmpty {
-                Divider()
-                Text("Connected rooms: " + others.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(Theme.dim)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        let others = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
+        return PoleMapView(
+            board: board,
+            currentRoom: a.location,
+            connectedRooms: others,
+            shareURL: app.library.exportFile(a),
+            defaultAuthorMode: false
+        )
     }
 
     private func title(_ k: LoreEntry.Kind) -> String {
