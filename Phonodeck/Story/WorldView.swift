@@ -116,7 +116,8 @@ struct WorldView: View {
             currentRoom: a.location,
             connectedRooms: others,
             shareURL: app.library.exportFile(a),
-            defaultAuthorMode: false
+            defaultAuthorMode: false,
+            defaultCollapsed: true
         )
     }
 

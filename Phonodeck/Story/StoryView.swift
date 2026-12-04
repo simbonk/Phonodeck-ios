@@ -103,12 +103,35 @@ struct StoryView: View {
                     if let board = a.caseBoard {
                         let done = board.resolved
                         let ready = board.isReadyForFinale && !done
-                        Text(done ? "Complete ✓" : (ready ? "Ready" : "\(board.discoveredCount)/\(board.clues.count)"))
-                            .font(.caption2.bold().monospacedDigit())
-                            .padding(.horizontal, 6).padding(.vertical, 1.5)
-                            .background((done || ready ? Color.green : Theme.accent).opacity(0.16), in: Capsule())
-                            .foregroundStyle(done || ready ? .green : Theme.accent)
-                            .fixedSize()
+                        if done && !a.ended {
+                            Menu {
+                                Button {
+                                    engine.completeAndClose()
+                                } label: {
+                                    Label("Complete & Return Home", systemImage: "checkmark.circle.fill")
+                                }
+                            } label: {
+                                Label("Mission Complete", systemImage: "checkmark.circle.fill")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Color.green.opacity(0.18), in: Capsule())
+                                    .foregroundStyle(.green)
+                                    .fixedSize()
+                            }
+                            .accessibilityLabel("Mission Complete. Tap for options to return home.")
+                        } else {
+                            Button {
+                                withAnimation(.snappy(duration: 0.25)) { tab = .world }
+                            } label: {
+                                Text(done ? "Complete ✓" : (ready ? "Ready" : "\(board.discoveredCount)/\(board.clues.count)"))
+                                    .font(.caption2.bold().monospacedDigit())
+                                    .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                    .background((done || ready ? Color.green : Theme.accent).opacity(0.16), in: Capsule())
+                                    .foregroundStyle(done || ready ? .green : Theme.accent)
+                                    .fixedSize()
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
@@ -217,7 +240,11 @@ struct StoryView: View {
             Button { engine.undo() } label: { Label("Undo last turn", systemImage: "arrow.uturn.backward") }
                 .disabled(!engine.canUndo)
             if !a.ended {
-                Button { engine.endNow() } label: { Label("Finish the experience now", systemImage: "flag.checkered") }
+                if a.caseBoard?.resolved == true {
+                    Button { engine.completeAndClose() } label: { Label("Complete & Return Home", systemImage: "checkmark.circle.fill") }
+                } else {
+                    Button { engine.endNow() } label: { Label("Finish the experience now", systemImage: "flag.checkered") }
+                }
             }
             if a.ended {
                 Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
@@ -289,9 +316,6 @@ struct StoryView: View {
                         Text("The story hasn't started yet. Go back and build it again.").foregroundStyle(Theme.dim).italic()
                             .frame(maxWidth: .infinity)
                     }
-                    if a.caseBoard?.resolved == true && !a.ended {
-                        missionCompleteCard
-                    }
                     if a.ended {
                         Button { continuing = a } label: {
                             Text("The adventure is complete. Tap Continue for the next part.").italic()
@@ -325,9 +349,6 @@ struct StoryView: View {
             .onChange(of: a.transcript.count) {
                 if a.transcript.last?.role != .gm { follow = true }   // the player just spoke: show what comes next
                 if follow { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
-            }
-            .onChange(of: a.caseBoard?.resolved == true) { _, done in
-                if done, follow { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: engine.pendingInput) {
                 if engine.pendingInput != nil { follow = true; withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
@@ -651,37 +672,6 @@ struct StoryView: View {
         .foregroundStyle(Theme.dim)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 2)
-    }
-
-    private var missionCompleteCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "trophy.fill")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.green)
-                Text("Mission Complete")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.green)
-                Spacer()
-            }
-            Text("You pulled it off! Keep chatting in the epilogue as long as you like, or wrap up and put the mission away.")
-                .font(.footnote)
-                .foregroundStyle(Theme.fg.opacity(0.9))
-            Button {
-                engine.completeAndClose()
-            } label: {
-                Label("Complete & Return Home", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, minHeight: 38)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .foregroundStyle(.black)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.green.opacity(0.45)))
     }
 
     private func endedBar(_ a: Adventure) -> some View {

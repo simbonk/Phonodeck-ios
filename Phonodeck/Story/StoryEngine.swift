@@ -188,13 +188,12 @@ final class StoryEngine {
     private var handedOverThisTurn: [(item: String, recipient: String)] = []
     /// The look heard the player move within the room this turn ("I walk over to Dolores").
     private var walkedThisTurn = false
-    /// Someone here whom the player's message, told about them and not about the player, shows
-    /// leaving ("The poet says goodnight, puts on a coat and leaves"). The player stays, and after the
-    /// reply that person goes off the map.
-    private var leaverThisTurn = ""
-    /// Someone who had gone out and whom the player's message brings back in ("The young apprentice
-    /// comes back in, having forgotten something"): back on the map before the reply.
-    private var returnerThisTurn = ""
+    /// People here whom the player's message shows leaving without the player. The player stays,
+    /// and after the reply those people go off the map.
+    private var leaversThisTurn: [String] = []
+    /// Existing cast members from elsewhere whom the player's message brings into the room now
+    /// ("Nadia, Tala and Oren all show up"): placed on the map before the reply.
+    private var returnersThisTurn: [String] = []
     /// The player asked who is here (or about the room): everyone here is in the moment, and the
     /// reply names them all.
     private var roomAskedThisTurn = false
@@ -1700,7 +1699,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-03-wilderness-and-judge-v13"
+    static let build = "build 2026-12-03-cast-and-polish-v14"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2273,12 +2272,19 @@ final class StoryEngine {
 
     /// Gated AI Cast Event Resolver: runs ONLY when `TurnRouter` tags `"cast_event"` (0 ms otherwise).
     private func resolveCastAction(_ a: Adventure, input: String) async -> TurnRouter.CastAction {
+        let hereNames = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let elsewhereNames = a.whereabouts.filter { $0.here == false }.map(\.name)
         let prompt = TurnRouter.castPrompt(in: a, input: input)
         let q0 = Date()
         let raw = (try? await llm.complete(
             system: nil,
             prompt: prompt,
-            options: .init(maxTokens: 40, temperature: 0.1, repetitionPenalty: 1.0, grammar: JSONGrammar.castEvent)
+            options: .init(
+                maxTokens: 160,
+                temperature: 0.1,
+                repetitionPenalty: 1.0,
+                grammar: JSONGrammar.castEvent(here: hereNames, elsewhere: elsewhereNames)
+            )
         )) ?? ""
         noteQ("turn", "Did someone arrive, leave, or return?", raw, since: q0)
         guard !Task.isCancelled else { return TurnRouter.CastAction() }
@@ -2482,7 +2488,7 @@ final class StoryEngine {
         let from = a.location
 
         // Someone else leaving, in the player's words: the player stays where they are.
-        let effectiveTransition: SceneTransition? = leaverThisTurn.isEmpty ? transition : nil
+        let effectiveTransition: SceneTransition? = leaversThisTurn.isEmpty ? transition : nil
         let leaving: Bool
         var targetPlace = ""
         var isNewPlace = false
@@ -2733,8 +2739,8 @@ final class StoryEngine {
         namesThisTurn = []
         putDownThisTurn = []
         handedOverThisTurn = []
-        leaverThisTurn = ""
-        returnerThisTurn = ""
+        leaversThisTurn = []
+        returnersThisTurn = []
         roomAskedThisTurn = false
         gotBackThisTurn = ""
         walkedThisTurn = false
@@ -2892,21 +2898,24 @@ final class StoryEngine {
                     let ca = await resolveCastAction(a, input: input)
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     castActionThisTurn = ca
-                    if ca.kind == .returning, !ca.who.isEmpty {
-                        returnerThisTurn = ca.who
+                    if !ca.joiningExisting.isEmpty {
+                        returnersThisTurn = ca.joiningExisting
                         d.move = .stay
                         r.going = ""
                         r.newPlace = ""
-                        bringBack(&a, ca.who)
+                        for who in ca.joiningExisting {
+                            bringBack(&a, who)
+                        }
                         adventure?.whereabouts = a.whereabouts
                         adventure?.room = a.room
-                        step("Who is back? → " + ca.who + " (comes back in; you stay)")
-                    } else if ca.kind == .departure, !ca.who.isEmpty {
-                        leaverThisTurn = ca.who
+                        step("Who joined? → " + ca.joiningExisting.joined(separator: ", ") + " (comes in; you stay)")
+                    }
+                    if !ca.leaving.isEmpty {
+                        leaversThisTurn = ca.leaving
                         d.move = .stay
                         r.going = ""
                         r.newPlace = ""
-                        step("Who is leaving? → " + ca.who + " (not you: you stay)")
+                        step("Who is leaving? → " + ca.leaving.joined(separator: ", ") + " (not you: you stay)")
                     }
                 }
 
@@ -3018,13 +3027,19 @@ final class StoryEngine {
             let whoCall = recCard.map { (!a.nameless || $0.known || $0.byPlayer) ? $0.name : Continuity.roleLabel($0.role.isEmpty ? $0.name : $0.role) } ?? hand.recipient
             extra.append("THE PLAYER HANDS THE " + hand.item.uppercased() + " TO " + whoCall.uppercased() + ": show them accepting it and keeping it in hand or right beside them so it stays with them.")
         }
-        if !leaverThisTurn.isEmpty { extra.append(leaverThisTurn.uppercased() + " LEAVES NOW, as the player wrote: show them going out in this reply. The player stays where they are.") }
+        if !leaversThisTurn.isEmpty {
+            let whoList = leaversThisTurn.joined(separator: " and ").uppercased()
+            extra.append(whoList + (leaversThisTurn.count == 1 ? " LEAVES NOW" : " LEAVE NOW") + ", as the player wrote: show them going out in this reply. The player stays where they are.")
+        }
         if !gotBackThisTurn.isEmpty { extra.append("THE " + gotBackThisTurn.uppercased() + " IS HANDED BACK TO THE PLAYER NOW, as they asked: show it given back. It is in their hands again.") }
-        if !returnerThisTurn.isEmpty { extra.append(returnerThisTurn.uppercased() + " COMES BACK IN NOW, as the player wrote: show them coming back in. They are here again; the player stays where they are.") }
+        if !returnersThisTurn.isEmpty {
+            let whoList = returnersThisTurn.joined(separator: " and ").uppercased()
+            extra.append(whoList + (returnersThisTurn.count == 1 ? " COMES IN NOW" : " COME IN NOW") + ", as the player wrote: show them arriving and joining you here (keep every person distinct by their own name and role). They are here now; the player stays where they are.")
+        }
         let looked: [Looks.Answer] = []
         if !hidden, !playerNarrates {
             var transition: SceneTransition? = nil
-            if leaverThisTurn.isEmpty, !a.location.isEmpty, routedThisTurn?.move == .leaveRoom {
+            if leaversThisTurn.isEmpty, !a.location.isEmpty, routedThisTurn?.move == .leaveRoom {
                 stage = "Deciding the next scene"
                 transition = await decideSceneTransition(a, read: read, input: input)
                 guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3158,8 +3173,9 @@ final class StoryEngine {
                     step("What changed while you were away? → " + changes.joined(separator: " "))
                 }
             }
-            // Newcomer arrival narrated by the player (gated by AI cast_event specialist).
-            if castActionThisTurn.kind == .arrival, !arrivedThisTurn {
+            // Newcomer arrival narrated by the player (gated by AI cast_event specialist; never fires
+            // when all arriving people already matched existing cast members).
+            if !castActionThisTurn.newcomers.isEmpty, !arrivedThisTurn {
                 stage = "Is someone new coming in?"
                 lapFrom = Date()
                 let q0 = Date()
@@ -3174,13 +3190,14 @@ final class StoryEngine {
                 let recent: String = a.transcript.suffix(6).map(\.text).joined(separator: " ")
                 if (m["new"] as? String) == "yes" {
                     let role = (m["role"] as? String) ?? ""
-                    came = addNewcomer(&a, name: (m["name"] as? String) ?? "", role: role, about: input + " " + recent, engaged: true)
+                    let proposedName = (m["name"] as? String) ?? ""
+                    came = addNewcomer(&a, name: proposedName, role: role, about: input + " " + recent, engaged: true)
                     if came == nil, let byRole = Self.roleName(role) {
                         came = addNewcomer(&a, name: byRole, role: role, about: input + " " + recent, engaged: true)
                     }
-                }
-                if came == nil, !castActionThisTurn.who.isEmpty, let byHint = Self.roleName(castActionThisTurn.who) {
-                    came = addNewcomer(&a, name: byHint, role: castActionThisTurn.who, about: input + " " + recent, engaged: true)
+                    if came == nil, let firstHint = castActionThisTurn.newcomers.first, let byHint = Self.roleName(firstHint) {
+                        came = addNewcomer(&a, name: byHint, role: firstHint, about: input + " " + recent, engaged: true)
+                    }
                 }
                 if let came {
                     let others: String = a.cast.filter { $0.name != came }.map(\.name).joined(separator: " or ")
@@ -3309,7 +3326,7 @@ final class StoryEngine {
             talkThisTurn = talk
             talkWithThisTurn = talk ? (read?.to ?? "") : ""
             if useFastFovea { maxOut = max(maxOut, 500) }
-            if arrivedNow { maxOut = max(maxOut, 500) }
+            if arrivedNow { maxOut = max(maxOut, 650) }
             var keep: [Bool] = []
             if !items.isEmpty, !useFastFovea {
                 var intent = Fovea.PlayerIntent()
@@ -3474,7 +3491,7 @@ final class StoryEngine {
                         let craw = (try? await llm.complete(
                             system: nil,
                             prompt: cq,
-                            options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.collaborationCheck)
+                            options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.collaborationCheck)
                         )) ?? ""
                         noteQ("turn", "Did you trigger \(localPole.title)?", craw, since: cq0)
                         guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3492,7 +3509,7 @@ final class StoryEngine {
                     let raw = (try? await llm.complete(
                         system: nil,
                         prompt: q,
-                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
+                        options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
                     )) ?? ""
                     noteQ("turn", "Did you ask about \(candidate.title)?", raw, since: q0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3519,7 +3536,7 @@ final class StoryEngine {
                     let fraw = (try? await llm.complete(
                         system: nil,
                         prompt: fq,
-                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
+                        options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
                     )) ?? ""
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3542,11 +3559,17 @@ final class StoryEngine {
                         }
                     }
                 }
-                if arrivedNow, (!newlyUnlocked.isEmpty || !newlyHooked.isEmpty), !partnerNow.isEmpty {
-                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s greeting and beat land clearly and completely in this reply.")
-                }
                 a.caseBoard = board
                 adventure?.caseBoard = board
+                if !newlyUnlocked.isEmpty {
+                    // Drop any stale "Doing right now:" line (e.g. "explaining the need for a bio-scan")
+                    // from GROUND TRUTH so it never contradicts DISCOVERY UNLOCKED ("completes immediately").
+                    inquiryResult.sections = inquiryResult.sections.map { sec in
+                        sec.components(separatedBy: "\n")
+                            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("- Doing right now:") }
+                            .joined(separator: "\n")
+                    }
+                }
                 if let mIdx = inquiryResult.sections.firstIndex(where: { $0.hasPrefix("Mission & clues status") }) {
                     inquiryResult.sections[mIdx] = "Mission & clues status (ground truth):\n  - " + board.statusSummary(in: a)
                 }
@@ -3563,6 +3586,13 @@ final class StoryEngine {
                 )
             } else if !a.activeThreads.isEmpty {
                 events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
+            }
+            if arrivedNow, !executingFinaleThisTurn {
+                if !partnerNow.isEmpty {
+                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s reaction and spoken words land clearly and completely in this reply.")
+                } else {
+                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp and vivid (2–4 sentences) so the scene lands cleanly and completely.")
+                }
             }
             // Room background chores: only generate in open-ended Experience Simulator scenes
             // (never during guided CaseBoard missions, intimate 1-on-1 talks, or arrivals).
@@ -3886,7 +3916,7 @@ final class StoryEngine {
                 if !d.about.isEmpty { parts.append("about: \(d.about)") }
                 if d.inquiry { parts.append("inquiry: yes") }
                 if !d.extras.isEmpty { parts.append("extra: " + d.extras.map(\.rawValue).sorted().joined(separator: ", ")) }
-                if castActionThisTurn.kind != .none { parts.append("cast: \(castActionThisTurn.kind.rawValue)" + (castActionThisTurn.who.isEmpty ? "" : " (\(castActionThisTurn.who))")) }
+                if !castActionThisTurn.isEmpty { parts.append("cast: \(castActionThisTurn.summary)") }
                 if nameAskThisTurn != .none { parts.append("asks_name: \(nameAskThisTurn.rawValue)") }
                 before.append("ROUTE: " + parts.joined(separator: " · "))
             } else if read == nil, !playerNarrates {
@@ -4350,7 +4380,7 @@ final class StoryEngine {
                                                                                      grammar: JSONGrammar.text("summary", chars: 520)))) ?? ""
                 noteQ("rebuild", label, raw, since: q0)
                 guard !Task.isCancelled else { return }
-                var sum = JSONExtract.text(JSONExtract.plainKeys(JSONExtract.object(raw) ?? Self.salvageJSON(raw))["summary"])
+                var sum = Self.cleanSummaryText(JSONExtract.text(JSONExtract.plainKeys(JSONExtract.object(raw) ?? Self.salvageJSON(raw))["summary"]))
                 sum = sum.split(separator: " ").prefix(80).joined(separator: " ")
                 let source = Continuity.wordSet(old + " " + lines + " you your yourself " + c.name + " " + c.role)
                 if sum.count > 20, !Self.echoesPrompt(sum), Continuity.grounded(sum, in: source, share: 0.68) {
@@ -4971,22 +5001,24 @@ final class StoryEngine {
                 }
             }
         }
-        // Someone the player's own words showed leaving ("The daughter says goodnight, puts on a
+        // Anyone the player's own words showed leaving ("The daughter says goodnight, puts on a
         // coat and leaves") is gone, whatever the question above made of it: the player wrote it.
-        if !leaverThisTurn.isEmpty {
-            let who = leaverThisTurn
+        if !leaversThisTurn.isEmpty {
+            let departed = leaversThisTurn
             commit { now in
-                guard let i = now.whereabouts.firstIndex(where: { $0.here != false && (Cards.card(for: $0, in: now)?.name ?? $0.name).caseInsensitiveCompare(who) == .orderedSame }) else { return }
-                now.whereabouts[i].here = false
-                now.whereabouts[i].engaged = false
-                now.whereabouts[i].at = "gone out"
-                now.whereabouts[i].leftAt = nil
-                if var rr = now.room {
-                    rr.things.removeAll { $0.kind == .person && $0.name.caseInsensitiveCompare(who) == .orderedSame }
-                    rr.log.append("leave: " + who)
-                    now.room = rr
+                for who in departed {
+                    guard let i = now.whereabouts.firstIndex(where: { $0.here != false && (Cards.card(for: $0, in: now)?.name ?? $0.name).caseInsensitiveCompare(who) == .orderedSame }) else { continue }
+                    now.whereabouts[i].here = false
+                    now.whereabouts[i].engaged = false
+                    now.whereabouts[i].at = "gone out"
+                    now.whereabouts[i].leftAt = nil
+                    if var rr = now.room {
+                        rr.things.removeAll { $0.kind == .person && $0.name.caseInsensitiveCompare(who) == .orderedSame }
+                        rr.log.append("leave: " + who)
+                        now.room = rr
+                    }
+                    filed.append(who + " left (in your words)")
                 }
-                filed.append(who + " left (in your words)")
             }
         }
         for (c, feels) in feelings {
@@ -7354,6 +7386,22 @@ final class StoryEngine {
         return resolved
     }
 
+    /// Strips stray outer quotes, escaped quotes, and trailing JSON brace artifacts from LLM summaries.
+    static func cleanSummaryText(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var changed = true
+        while changed && !s.isEmpty {
+            changed = false
+            for prefix in ["\\\"", "\"", "“", "'", "{"] {
+                if s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines); changed = true }
+            }
+            for suffix in ["\\\"}", "\"}", "\\\"", "\"", "”", "'", "}", "]"] {
+                if s.hasSuffix(suffix) { s = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines); changed = true }
+            }
+        }
+        return s
+    }
+
     /// The people the tracker places somewhere other than with the player, for the presence check.
     /// Anyone who may fairly turn up in this reply is left off: someone on their way, someone the
     /// player names, someone the plan has acting or answering, and, when the player is going
@@ -7373,7 +7421,7 @@ final class StoryEngine {
             let first = Cards.first(w.name).lowercased()
             if first == me || first == "you" || first.count < 3 { return nil }
             if said.contains(first) || planned.contains(first) { return nil }
-            if !returnerThisTurn.isEmpty, w.name.caseInsensitiveCompare(returnerThisTurn) == .orderedSame { return nil }
+            if returnersThisTurn.contains(where: { w.name.caseInsensitiveCompare($0) == .orderedSame }) { return nil }
             var role = ""
             if a.nameless, let entry = a.lore.first(where: { $0.name == w.name && $0.kind == .person }), !entry.known, !entry.byPlayer {
                 role = Continuity.roleLabel(entry.role)
@@ -7823,6 +7871,13 @@ extension StoryEngine {
         if !isOpening, !from.isEmpty {
             base += "\nFOCUS RULE: The story may begin with leaving " + from + " and traveling here. Focus ONLY on " + r.name + " and where the scene ENDS — ignore objects, exits, or actions left behind in " + from + "."
         }
+        let beyondNotes: [String] = r.doors.compactMap { d -> String? in
+            let parts = [d.leadsTo, d.view].filter { !$0.isEmpty }
+            return parts.isEmpty ? nil : parts.joined(separator: " (") + (d.view.isEmpty ? "" : ")")
+        }
+        if !beyondNotes.isEmpty {
+            base += "\nADJACENT ROOMS BEYOND DOORS (NOT inside " + r.name + " — do NOT list anything only glimpsed through a doorway into these spaces): " + beyondNotes.joined(separator: "; ")
+        }
         base += "\nALREADY ON THE MAP: " + (onMap.isEmpty ? "nothing" : onMap.joined(separator: ", "))
         base += "\n\n" + story + "\n\n"
 
@@ -7845,8 +7900,8 @@ extension StoryEngine {
 
         // Redraw Q1b: Concrete new physical landmarks, furniture, fixtures, or props inside this place.
         let q1bHeader = isOpening
-            ? "QUESTION: List the solid physical landmarks, furniture, fixtures, or props this opening actually described that are NOT already on the map (at most 4, in the story's own words). Skip anything already on the map under another name, and skip non-solid things (sounds, smells, rain, light, cobblestones/sky/walls). Empty list if nothing new.\n"
-            : "QUESTION: Looking ONLY inside " + r.name + " (where the scene ends), list up to 4 solid physical landmarks, furniture, fixtures, or props described in the scene that are NOT already in ALREADY ON THE MAP (e.g. a glowing hearth, stacked wooden crates, a fireplace, a street lamp, a bench, a piano, a chalkboard menu, menus on the tables). Skip anything already on the map under another name (like service counter or tables already listed), skip anything from " + (from.isEmpty ? "the old room" : from) + ", and skip non-solid things (sounds, smells, rain, light, walls/doors/floors/ceilings). Empty list [] if nothing new.\n"
+            ? "QUESTION: List the solid physical landmarks, furniture, fixtures, or props this opening actually described that are NOT already on the map (at most 4, in the story's own words). Skip anything already on the map under another name, skip anything only glimpsed through a doorway/window in another room, and skip non-solid things or ceiling fixtures (sounds, smells, rain, light, overhead lights, cobblestones/sky/walls). Empty list if nothing new.\n"
+            : "QUESTION: Looking ONLY inside " + r.name + " (where the scene ends), list up to 4 solid physical landmarks, furniture, fixtures, or props described in the scene that are NOT already in ALREADY ON THE MAP (e.g. a glowing hearth, stacked wooden crates, a fireplace, a street lamp, a bench, a piano, a chalkboard menu, menus on the tables). Skip anything already on the map under another name (like service counter or tables already listed), skip anything from " + (from.isEmpty ? "the old room" : from) + ", skip anything only glimpsed through a doorway or window in an adjacent room, and skip non-solid things or ceiling fixtures (sounds, smells, rain, light, overhead lights, walls/doors/floors/ceilings). Empty list [] if nothing new.\n"
         let q1bParts: [String] = [
             base,
             q1bHeader,

@@ -90,15 +90,22 @@ enum TurnRouter {
     }
 
     struct CastAction: Equatable {
-        enum Kind: String, Equatable {
-            case none = "none"
-            case arrival = "arrival"
-            case departure = "departure"
-            case returning = "return"
-        }
+        /// Existing cast members from ELSEWHERE who are arriving, joining, or returning here now.
+        var joiningExisting: [String] = []
+        /// Existing cast members from HERE who are leaving without the player.
+        var leaving: [String] = []
+        /// Short phrases for brand-new people arriving (never anyone already in HERE or ELSEWHERE).
+        var newcomers: [String] = []
 
-        var kind: Kind = .none
-        var who: String = ""
+        var isEmpty: Bool { joiningExisting.isEmpty && leaving.isEmpty && newcomers.isEmpty }
+
+        var summary: String {
+            var parts: [String] = []
+            if !joiningExisting.isEmpty { parts.append("join (\(joiningExisting.joined(separator: ", ")))") }
+            if !leaving.isEmpty { parts.append("leave (\(leaving.joined(separator: ", ")))") }
+            if !newcomers.isEmpty { parts.append("new (\(newcomers.joined(separator: ", ")))") }
+            return parts.joined(separator: "; ")
+        }
     }
 
     struct NameAction: Equatable {
@@ -376,7 +383,7 @@ enum TurnRouter {
 
         RULES:
         - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".
-        - "about": exact name ONLY if the player stays talking to "to" and asks them ABOUT a different third person (e.g. "what is that lady over there wearing?"); otherwise "none".
+        - "about": exact name from PEOPLE HERE or ELSEWHERE ONLY if the player stays talking to "to" and asks them ABOUT a different named cast member (e.g. "what is that lady over there wearing?"). NEVER put the same person as "to" into "about", and NEVER map an unnamed outsider, stranger, pilot, or object onto a cast member—use "none" instead.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":
         {"why":"one short sentence","to":"exact name, both, or nobody","about":"exact name or none"}
@@ -452,7 +459,7 @@ enum TurnRouter {
         1. inquiry: "yes" ONLY if the player asks a question about someone's clothes/looks/life/ties, what is in this room, an object, weather, what they carry, earlier dialogue\(missionInq), OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, commands/orders, greetings, introductions, name exchanges, drink orders, or ordinary chat.
         2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
            - "item": physically picking up, putting down, handing over, asking back, or pulling out an object (NOT verbal commands like "green light" or "engage", and NOT idioms like "take a sip/seat/walk" or refusing).
-           - "cast_event": player narrates a NEW person arriving or an existing NPC leaving/returning without the player.
+           - "cast_event": player narrates a NEW person arriving or one or more existing characters arriving, joining, leaving, or returning without the player.
            - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
            - "time_weather": player explicitly skips hours/days or changes the weather.
 
@@ -653,16 +660,21 @@ enum TurnRouter {
     // MARK: - Specialist 2: AI Cast Event Resolver (only when extras contains .castEvent)
 
     static func castPrompt(in a: Adventure, input: String) -> String {
-        let here = a.whereabouts.filter { $0.here != false }.map(\.name)
-        let elsewhere = a.whereabouts.filter { $0.here == false }.map(\.name)
+        let here = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
+        let elsewhere = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
         return """
-        Does the player narrate another person arriving, leaving, or returning without the player?
-        HERE: \(here.isEmpty ? "(none)" : here.joined(separator: "; "))
-        ELSEWHERE: \(elsewhere.isEmpty ? "(none)" : elsewhere.joined(separator: "; "))
+        Resolve who is arriving, joining, leaving, or returning in this room without the player leaving.
+        HERE (already in this room): \(here.isEmpty ? "(none)" : here.joined(separator: "; "))
+        ELSEWHERE (existing characters currently in other rooms): \(elsewhere.isEmpty ? "(none)" : elsewhere.joined(separator: "; "))
         PLAYER: \(Fovea.clip(input, 260))
 
-        Output ONLY one JSON object:
-        {"event":"none, arrival, departure, or return","who":"exact name if departure/return, or 2-4 words copied from PLAYER if arrival, else empty"}
+        RULES:
+        - "joining_existing": list exact names from ELSEWHERE who are arriving, showing up, walking in, or returning to join the player now (match first names, roles, group references like "senior officers", or close dictation spellings like "Orin" -> "Helmsman Oren Pike"). Empty [] if none.
+        - "leaving": list exact names from HERE who are leaving or walking out without the player. Empty [] if none.
+        - "newcomers": list short descriptions (2-4 words copied from PLAYER) ONLY for brand-new people who are NOT in HERE or ELSEWHERE. ALWAYS [] if everyone arriving matches people in ELSEWHERE.
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill the three arrays:
+        {"why":"one short sentence","joining_existing":["exact names from ELSEWHERE"],"leaving":["exact names from HERE"],"newcomers":["short description of any brand-new person"]}
         The form:
         """
     }
@@ -673,23 +685,87 @@ enum TurnRouter {
         guard !obj.isEmpty else { return CastAction() }
         let m = JSONExtract.plainKeys(obj)
         let trim = CharacterSet(charactersIn: " .,\n\"'")
-        let ev = ((m["event"] as? String) ?? "").trimmingCharacters(in: trim).lowercased()
-        let whoRaw = ((m["who"] as? String) ?? "").trimmingCharacters(in: trim)
-        switch ev {
-        case "arrival", "arrive", "newcomer", "enters":
-            return CastAction(kind: .arrival, who: StoryEngine.echoesPrompt(whoRaw) ? "" : whoRaw)
-        case "departure", "depart", "leave", "leaves":
-            if let who = resolvePerson(whoRaw, in: a, includeElsewhere: false) {
-                return CastAction(kind: .departure, who: who)
+        let skipWords: Set<String> = ["none", "nothing", "nobody", "empty", "n/a", "null", "exact names from elsewhere", "exact names from here"]
+
+        func listOfStrings(_ keys: String...) -> [String] {
+            for k in keys {
+                if let arr = m[k] as? [Any] {
+                    return arr.compactMap { ($0 as? String)?.trimmingCharacters(in: trim) }.filter { !$0.isEmpty }
+                }
+                if let s = m[k] as? String {
+                    let t = s.trimmingCharacters(in: trim)
+                    if !t.isEmpty, !skipWords.contains(t.lowercased()) { return [t] }
+                }
             }
-        case "return", "returns", "returning", "comes_back":
-            if let who = resolvePerson(whoRaw, in: a, includeElsewhere: true),
-               a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(who) == .orderedSame }) {
-                return CastAction(kind: .returning, who: who)
-            }
-        default: break
+            return []
         }
-        return CastAction()
+
+        func appendUnique(_ name: String, to list: inout [String]) {
+            if !list.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                list.append(name)
+            }
+        }
+
+        var result = CastAction()
+
+        // 1. Existing characters joining / returning from ELSEWHERE.
+        for item in listOfStrings("joining_existing", "joining", "returning", "join") {
+            if let resolved = resolvePerson(item, in: a, includeElsewhere: true),
+               a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(resolved) == .orderedSame }) {
+                appendUnique(resolved, to: &result.joiningExisting)
+            }
+        }
+
+        // 2. Existing characters leaving from HERE.
+        for item in listOfStrings("leaving", "departing", "leave") {
+            if let resolved = resolvePerson(item, in: a, includeElsewhere: false) {
+                appendUnique(resolved, to: &result.leaving)
+            }
+        }
+
+        // 3. Brand-new arrivals (never anyone already in HERE or ELSEWHERE).
+        for item in listOfStrings("newcomers", "new", "arrivals") {
+            let low = item.lowercased()
+            guard item.count >= 2, !skipWords.contains(low), !StoryEngine.echoesPrompt(item) else { continue }
+            if let existing = resolvePerson(item, in: a, includeElsewhere: true) {
+                if a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(existing) == .orderedSame }) {
+                    appendUnique(existing, to: &result.joiningExisting)
+                }
+                continue
+            }
+            appendUnique(item, to: &result.newcomers)
+        }
+
+        // 4. Backward compatibility if a small model emits legacy {"event":"...","who":"..."}.
+        if result.isEmpty {
+            let ev = ((m["event"] as? String) ?? "").trimmingCharacters(in: trim).lowercased()
+            let whoRaw = ((m["who"] as? String) ?? "").trimmingCharacters(in: trim)
+            if !whoRaw.isEmpty, !skipWords.contains(whoRaw.lowercased()) {
+                switch ev {
+                case "departure", "depart", "leave", "leaves":
+                    if let who = resolvePerson(whoRaw, in: a, includeElsewhere: false) {
+                        appendUnique(who, to: &result.leaving)
+                    }
+                case "return", "returns", "returning", "comes_back":
+                    if let who = resolvePerson(whoRaw, in: a, includeElsewhere: true),
+                       a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(who) == .orderedSame }) {
+                        appendUnique(who, to: &result.joiningExisting)
+                    }
+                case "arrival", "arrive", "newcomer", "enters":
+                    if let existing = resolvePerson(whoRaw, in: a, includeElsewhere: true) {
+                        if a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(existing) == .orderedSame }) {
+                            appendUnique(existing, to: &result.joiningExisting)
+                        }
+                    } else if !StoryEngine.echoesPrompt(whoRaw) {
+                        appendUnique(whoRaw, to: &result.newcomers)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        return result
     }
 
     // MARK: - Specialist 3: AI Name / Introduction Resolver (only when extras contains .name)

@@ -523,7 +523,7 @@ struct CaseBoard: Codable, Hashable {
         if !newlyHooked.isEmpty {
             for c in newlyHooked {
                 let surface = c.hook.isEmpty ? c.hint : c.hook
-                out.append("SCENE HERE: \(surface) React naturally to how the player arrived, lay out this hands-on situation and what you need from them right here clearly, keep the hidden breakthrough secret until they act or ask, and do NOT tell them to leave for another room yet.")
+                out.append("SCENE HERE: \(surface) Have \(who) react naturally to how the player arrived, lay out this hands-on situation and what \(who) needs from the player right here clearly, keep the hidden breakthrough secret until the player acts or asks, and do NOT tell them to leave for another room yet.")
             }
             return out
         } else if !localHooked.isEmpty, newlyUnlocked.isEmpty {
@@ -643,7 +643,7 @@ struct CaseBoard: Codable, Hashable {
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         PLAYER NOW: \(Fovea.clip(input, 260))
 
-        Decide ONLY whether the player did or asked something that reasonably matches the trigger above (including checking a relevant console/object, offering hands-on help, asking what to do, or asking \(partner) about the situation → "yes"), OR whether they are just making unrelated small talk, joking around, or doing something off-topic (→ "no").
+        Decide ONLY whether the player did or asked something that reasonably matches the trigger above (including checking a relevant console/object, offering hands-on help, asking what to do, or asking \(partner) about the situation → "yes"), OR whether they are just announcing heading to this room while leaving the previous room (without yet asking or acting with \(partner)), making unrelated small talk, joking around, or doing something off-topic (→ "no").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}

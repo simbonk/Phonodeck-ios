@@ -164,7 +164,7 @@ struct CuratorView: View {
                         PoleMapView(
                             board: board,
                             shareURL: app.library.exportFile(p),
-                            defaultAuthorMode: true
+                            defaultAuthorMode: false
                         )
                         .padding(16)
                     }

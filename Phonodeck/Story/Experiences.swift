@@ -123,7 +123,7 @@ enum CuratedExperiences {
                 ),
             ],
             readyThreshold: 3,
-            finalePrompt: "Both systems are piped to The Bridge and standing by: (1) Nadia's aurora-masked deflector cushion to steady the wooden wings unseen, and (2) Emil's open coastal weather channel to guide the mother and feverish child down as a distant weather tower toward the island clinic! Before the order, state this ready two-part plan crisply and invite the Captain's go-ahead; once ordered, play out the entire rescue right through the glider's safe landing by the island clinic lanterns while the Meridian slips silently back into high orbit unseen!",
+            finalePrompt: "Nadia's aurora-masked deflector cushion steadies the wooden glider's wings unseen inside the ion flare while the Captain talks the young mother and her feverish child safely down over Emil's open coastal weather channel as a distant weather tower, guiding them to a safe landing beside the island clinic lanterns as the Meridian slips silently back into high orbit unseen!",
             signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (north lift) for Nadia, then Sensor Bay (west door) for Emil."
         )
     }
@@ -166,7 +166,7 @@ enum CuratedExperiences {
                 ),
             ],
             readyThreshold: 3,
-            finalePrompt: "You have both Old Maren's glowing moonleaf sprig and Soren's amber counter-tincture! Once back in The Sunlit Bakery and ready to brew or give the draught, play out the complete, joyful waking scene right through Master Baker Otto stretching awake with a warm laugh as the Harvest Festival bells chime across Brackenhollow!",
+            finalePrompt: "Steeping Old Maren's glowing moonleaf sprig with three drops of Soren's amber counter-tincture brews the waking draught—Master Baker Otto stretches awake with a warm laugh just as the Harvest Festival bells chime across Brackenhollow!",
             signpost: "Start with Pip in The Sunlit Bakery, then visit Old Maren in The Herbalist's Greenhouse (east door), then Soren in The Clockmaker's Workshop (west door), and return to The Sunlit Bakery."
         )
     }

@@ -418,6 +418,7 @@ enum Fovea {
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """ : """
         You are telling an immersive, grounded audio story in second person, present tense ("you" for the player—never "I", "me", or "us" in narration, only inside a character's spoken quotes; plain, vivid prose that sounds great read aloud—no markdown or asterisks).
@@ -429,6 +430,7 @@ enum Fovea {
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """
         if nameless { s += "\n- " + Prompts.namelessRule }

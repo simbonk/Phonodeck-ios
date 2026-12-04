@@ -473,8 +473,19 @@ enum ReadChecks {
                   "TurnRouter.parseItemAction(partial handoff) failed: \(partialDrink)")
 
             let castDep = TurnRouter.parseCastAction(#"{"event":"departure","who":"Dolores"}"#, in: speakeasy)
-            check(castDep.kind == .departure && castDep.who == "Dolores Vega",
-                  "TurnRouter.parseCastAction(departure) failed: \(castDep)")
+            check(castDep.leaving == ["Dolores Vega"] && castDep.joiningExisting.isEmpty && castDep.newcomers.isEmpty,
+                  "TurnRouter.parseCastAction(legacy departure) failed: \(castDep)")
+            let castArrDep = TurnRouter.parseCastAction(
+                #"{"why":"Dolores leaves while a courier arrives.","joining_existing":[],"leaving":["Dolores Vega"],"newcomers":["courier in wet coat"]}"#,
+                in: speakeasy
+            )
+            check(castArrDep.leaving == ["Dolores Vega"] && castArrDep.newcomers == ["courier in wet coat"] && castArrDep.joiningExisting.isEmpty,
+                  "TurnRouter.parseCastAction(array format) failed: \(castArrDep)")
+            check(StoryEngine.cleanSummaryText(#""\"You rush to Sensor Bay for information.\"}""#) == "You rush to Sensor Bay for information.",
+                  "StoryEngine.cleanSummaryText must strip stray outer escaped quotes and trailing braces")
+            let talkSys = Fovea.system(speakeasy, nameless: false, playerNamed: false, age: 0, talk: true)
+            check(talkSys.contains("Use quotation marks ONLY for spoken character dialogue"),
+                  "Fovea.system must include spoken-dialogue-only quotation marks rule")
 
             let nameIntro = TurnRouter.parseNameAction(#"{"asks_name":"self_intro","player_name":"Bob Cratchit"}"#)
             check(nameIntro.kind == .selfIntro && nameIntro.playerName == "Bob Cratchit",
@@ -806,8 +817,37 @@ enum ReadChecks {
                 let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
                 check(execLines.contains("CLIMAX PAYOFF:") && execLines.contains("EXECUTE FINALE NOW:")
                       && execLines.contains("coastal weather channel")
-                      && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:"),
+                      && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:")
+                      && !execLines.contains("Before the order") && !execLines.contains("invite the Captain's go-ahead"),
                       "Executing finale briefing must include CLIMAX PAYOFF, unclipped discoveries, and EXECUTE FINALE NOW without pre-decision text: \(execLines)")
+                // Multi-character arrival regression ("Nadia Tala and Orin all show up" while Emil is here and others are elsewhere).
+                var galleyOrbit = orbit
+                galleyOrbit.location = "Galley"
+                for i in galleyOrbit.whereabouts.indices {
+                    let isEmil = galleyOrbit.whereabouts[i].name == "Dr. Emil Sato"
+                    galleyOrbit.whereabouts[i].here = isEmil
+                    galleyOrbit.whereabouts[i].engaged = isEmil
+                }
+                let galleyCastPrompt = TurnRouter.castPrompt(in: galleyOrbit, input: "Nadia Tala and Orin all show up.")
+                check(galleyCastPrompt.contains("joining_existing") && galleyCastPrompt.contains("Commander Tala Reyes")
+                      && galleyCastPrompt.contains("Chief Engineer Nadia Koval") && galleyCastPrompt.contains("Helmsman Oren Pike"),
+                      "TurnRouter.castPrompt must expose multi-character joining_existing schema and all elsewhere crew")
+                let crewJoin = TurnRouter.parseCastAction(
+                    #"{"why":"Three existing officers arrive in the galley.","joining_existing":["Chief Engineer Nadia Koval","Commander Tala Reyes","Helmsman Oren Pike"],"leaving":[],"newcomers":[]}"#,
+                    in: galleyOrbit
+                )
+                check(crewJoin.joiningExisting == ["Chief Engineer Nadia Koval", "Commander Tala Reyes", "Helmsman Oren Pike"]
+                      && crewJoin.newcomers.isEmpty && crewJoin.leaving.isEmpty,
+                      "Multi-character crew join must resolve all three officers without creating newcomers: \(crewJoin)")
+                let rescueFromNewcomers = TurnRouter.parseCastAction(
+                    #"{"why":"Tala arrives.","joining_existing":[],"leaving":[],"newcomers":["Commander Tala Reyes"]}"#,
+                    in: galleyOrbit
+                )
+                check(rescueFromNewcomers.joiningExisting == ["Commander Tala Reyes"] && rescueFromNewcomers.newcomers.isEmpty,
+                      "parseCastAction must rescue an existing elsewhere cast member placed in newcomers into joiningExisting: \(rescueFromNewcomers)")
+                let whoPromptText = TurnRouter.whoPrompt(in: galleyOrbit, input: "I say: \"Please tell me who is on that glider.\"", parts: nil)
+                check(whoPromptText.contains("NEVER put the same person as \"to\" into \"about\""),
+                      "TurnRouter.whoPrompt must prohibit mirroring 'to' into 'about'")
                 let finaleSys = Fovea.system(orbit, nameless: false, playerNamed: false, age: 0, talk: true, executingFinale: true)
                 check(finaleSys.contains("160–240 words") && !finaleSys.contains("Leave natural room for the player to answer"),
                       "Fovea.system(executingFinale: true) must switch to climax resolution pacing without leaving an open prompt")

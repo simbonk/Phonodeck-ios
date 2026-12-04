@@ -8,68 +8,136 @@ struct PoleMapView: View {
     var connectedRooms: [String] = []
     var shareURL: URL? = nil
     var defaultAuthorMode: Bool = false
+    var defaultCollapsed: Bool = false
 
     @State private var showAuthorMap: Bool = false
+    @State private var expanded: Bool = true
 
     init(
         board: CaseBoard,
         currentRoom: String = "",
         connectedRooms: [String] = [],
         shareURL: URL? = nil,
-        defaultAuthorMode: Bool = false
+        defaultAuthorMode: Bool = false,
+        defaultCollapsed: Bool = false
     ) {
         self.board = board
         self.currentRoom = currentRoom
         self.connectedRooms = connectedRooms
         self.shareURL = shareURL
         self.defaultAuthorMode = defaultAuthorMode
+        self.defaultCollapsed = defaultCollapsed
         _showAuthorMap = State(initialValue: defaultAuthorMode)
+        _expanded = State(initialValue: !defaultCollapsed)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
-            Text(board.objective)
-                .font(.footnote)
-                .foregroundStyle(Theme.fg)
-
-            statusBanner
-
-            if showAuthorMap {
-                authorStoryboard
+            if !expanded {
+                compactWizardBar
             } else {
-                playerStoryboard
-            }
+                header
+                Text(board.objective)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.fg)
 
-            if !connectedRooms.isEmpty {
-                Divider()
-                Text("Connected rooms: " + connectedRooms.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(Theme.dim)
-            }
+                statusBanner
 
-            if let url = shareURL {
-                Divider()
-                ShareLink(item: url) {
-                    Label("Share Story Blueprint (.phonodeck)", systemImage: "square.and.arrow.up")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                if showAuthorMap {
+                    authorStoryboard
+                } else {
+                    playerStoryboard
                 }
-                .buttonStyle(.bordered)
-                .tint(Theme.accent)
+
+                if !connectedRooms.isEmpty {
+                    Divider()
+                    Text("Connected rooms: " + connectedRooms.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(Theme.dim)
+                }
+
+                if let url = shareURL {
+                    Divider()
+                    ShareLink(item: url) {
+                        Label("Share Story Blueprint (.phonodeck)", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.accent)
+                }
             }
         }
-        .padding(12)
+        .padding(expanded ? 12 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
     }
 
-    // MARK: - Header & Status
+    // MARK: - Header, Compact Wizard & Status
 
     private var totalPoints: Int { board.clues.count + 1 }
     private var completedPoints: Int { board.discoveredCount + (board.resolved ? 1 : 0) }
+
+    private var currentWizardLabel: String {
+        if board.resolved { return "Complete" }
+        if board.isReadyForFinale { return "Finale ready" }
+        if let next = board.nextClue {
+            return next.room.isEmpty ? next.title : next.room
+        }
+        return "Story Progress"
+    }
+
+    private var compactWizardBar: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
+        } label: {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
+                        let isNext = board.nextClue?.id == clue.id
+                        wizardDot(number: idx + 1, done: clue.discovered, active: isNext && !clue.discovered)
+                        Rectangle()
+                            .fill(clue.discovered ? Color.green.opacity(0.6) : Theme.line)
+                            .frame(width: 8, height: 1.5)
+                    }
+                    wizardDot(number: totalPoints, done: board.resolved, active: board.isReadyForFinale && !board.resolved)
+                }
+                Text(currentWizardLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(board.resolved ? .green : Theme.fg)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Story progress: \(completedPoints) of \(totalPoints), \(currentWizardLabel). Tap to expand.")
+    }
+
+    private func wizardDot(number: Int, done: Bool, active: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(done ? Color.green.opacity(0.22) : (active ? Theme.accent.opacity(0.24) : Theme.fg.opacity(0.08)))
+                .frame(width: 18, height: 18)
+            if done {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.green)
+            } else {
+                Text("\(number)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(active ? Theme.accent : Theme.dim)
+            }
+        }
+        .overlay(
+            Circle().strokeBorder(done ? Color.green.opacity(0.55) : (active ? Theme.accent.opacity(0.7) : Theme.line), lineWidth: 1)
+        )
+    }
 
     private var header: some View {
         HStack(spacing: 8) {
@@ -84,7 +152,7 @@ struct PoleMapView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showAuthorMap.toggle() }
             } label: {
-                Label(showAuthorMap ? "Hide Spoilers" : "Show Plot",
+                Label(showAuthorMap ? "Hide Spoilers" : "Show Spoilers",
                       systemImage: showAuthorMap ? "eye.slash" : "eye")
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8)
@@ -96,6 +164,18 @@ struct PoleMapView: View {
                     .foregroundStyle(showAuthorMap ? Theme.accent : Theme.dim)
             }
             .buttonStyle(.plain)
+            if defaultCollapsed {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded = false }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.dim)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse story progress")
+            }
         }
     }
 

@@ -909,16 +909,33 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
-    /// Tiny cast-event specialist grammar (`event`, `who`).
-    static let castEvent: String = [
-        "root ::= \"{\" ws " + [
-            key("event") + " ev",
-            key("who") + " s45",
-        ].joined(separator: " \",\" ws ") + " ws \"}\"",
-        choice("ev", ["none", "arrival", "departure", "return"]),
-        capped("s45", 45),
-        common,
-    ].joined(separator: "\n")
+    /// Multi-character cast-event specialist grammar (`why`, `joining_existing`, `leaving`, `newcomers`).
+    static func castEvent(here: [String], elsewhere: [String]) -> String {
+        let jOpts = safe(elsewhere, max: 50)
+        let lOpts = safe(here, max: 50)
+        let joinRule = jOpts.isEmpty
+            ? #"joining ::= "[" ws "]""#
+            : #"joining ::= "[" ws ( jn ( "," ws jn ){0,4} )? ws "]""#
+        let leaveRule = lOpts.isEmpty
+            ? #"leaving ::= "[" ws "]""#
+            : #"leaving ::= "[" ws ( ln ( "," ws ln ){0,4} )? ws "]""#
+        return [
+            "root ::= \"{\" ws " + [
+                key("why") + " s110",
+                key("joining_existing") + " joining",
+                key("leaving") + " leaving",
+                key("newcomers") + " newc",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            joinRule,
+            leaveRule,
+            #"newc ::= "[" ws ( s45 ( "," ws s45 ){0,2} )? ws "]""#,
+            jOpts.isEmpty ? "" : choice("jn", jOpts),
+            lOpts.isEmpty ? "" : choice("ln", lOpts),
+            capped("s45", 45),
+            capped("s110", 110),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
 
     /// Tiny name/intro specialist grammar (`asks_name`, `player_name`).
     static let nameEvent: String = [
