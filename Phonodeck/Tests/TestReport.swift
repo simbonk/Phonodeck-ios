@@ -14,7 +14,7 @@ enum TestReport {
     }
 
     @discardableResult
-    static func write(folder: URL, began: Date, blocks: Int, turns: Int, model: String = "", suite: String = "all", usePrebuilt: Bool = true) -> URL? {
+    static func write(folder: URL, began: Date, blocks: Int, turns: Int, model: String = "", suite: String = "all", usePrebuilt: Bool = true, geminiCalls: Int = 0) -> URL? {
         guard let data = try? String(contentsOf: folder.appending(path: "results.jsonl"), encoding: .utf8) else { return nil }
         let dec = JSONDecoder()
         let results: [TestRunner.Result] = data.split(separator: "\n").compactMap { try? dec.decode(TestRunner.Result.self, from: Data($0.utf8)) }
@@ -36,10 +36,14 @@ enum TestReport {
         let hours = Date().timeIntervalSince(began) / 3600
         out.append("# Phonodeck overnight tests")
         out.append("")
+        let geminiMeta: String? = geminiCalls > 0
+            ? "Gemini: \(geminiCalls) calls (\(GeminiJudge.selectedModel.estimatedCostString(calls: geminiCalls)) est. on \(GeminiJudge.selectedModel.rawValue))"
+            : nil
         let meta = [
             model.isEmpty ? nil : "Model: \(model)",
-            "Suite: \(suite)",
+            "Mode: \(suite)",
             "Openings: \(usePrebuilt ? "prebuilt" : "fresh")",
+            geminiMeta,
             StoryEngine.build,
         ].compactMap { $0 }.joined(separator: " · ")
         out.append(meta)
@@ -120,7 +124,7 @@ enum TestReport {
                 out.append("|---|---|---|---|---|---|---|---|")
             }
             for a in arcs {
-                let badge = a.passed ? "PASS" : "FAIL (\(a.failedChecks))"
+                let badge = a.passed ? "PASS" : (a.retiredEarly == true ? "STOPPED EARLY" : "FAIL (\(a.failedChecks))")
                 let issue = a.firstIssue.isEmpty ? "—" : String(a.firstIssue.prefix(80)).replacingOccurrences(of: "|", with: "/")
                 if hasGeminiCol {
                     let feel = a.geminiScore.map { "\($0)/5 \(a.geminiVerdict ?? "")".trimmingCharacters(in: .whitespaces) } ?? "—"

@@ -12,18 +12,34 @@ import Foundation
 ///   arc / autonomous session up to `maxReviewsPerRun` (plus at most 1 brief morning synthesis).
 enum GeminiJudge {
     enum Model: String, CaseIterable, Identifiable, Sendable {
-        case flash = "gemini-2.5-flash"
         case flashLite = "gemini-2.5-flash-lite"
+        case flash = "gemini-2.5-flash"
         case pro = "gemini-2.5-pro"
 
         var id: String { rawValue }
 
         var label: String {
             switch self {
-            case .flash: "Gemini 2.5 Flash (Recommended)"
-            case .flashLite: "Gemini 2.5 Flash-Lite (Ultra-thrifty)"
-            case .pro: "Gemini 2.5 Pro (Deepest critique)"
+            case .flashLite: "2.5 Flash-Lite (~1¢ / 100 calls)"
+            case .flash: "2.5 Flash (~5¢ / 100 calls)"
+            case .pro: "2.5 Pro (~35¢ / 100 calls)"
             }
+        }
+
+        /// Conservative worst-case estimate in USD cents per 100 playtest calls (~700 in / ~180 out tokens,
+        /// with thinking disabled on Flash & Flash-Lite).
+        var centsPer100Calls: Double {
+            switch self {
+            case .flashLite: 1.4
+            case .flash: 6.5
+            case .pro: 38.0
+            }
+        }
+
+        func estimatedCostString(calls: Int) -> String {
+            let dollars = (Double(max(0, calls)) / 100.0) * (centsPer100Calls / 100.0)
+            if dollars < 0.01 { return "<$0.01" }
+            return String(format: "~$%.2f", dollars)
         }
     }
 
@@ -42,10 +58,26 @@ enum GeminiJudge {
         var topFix: String
     }
 
+    /// One reactive playtester turn: grades what the on-device model just replied, decides whether
+    /// to bail out of this story right away, and otherwise supplies the next natural player turn.
+    struct AutonomousMove: Equatable, Sendable {
+        enum Quality: String, Sendable {
+            case good = "good"
+            case minorIssue = "minor_issue"
+            case broken = "broken"
+        }
+
+        var quality: Quality
+        var reason: String
+        var abortStory: Bool
+        var did: String
+        var said: String
+    }
+
     static let keychainAccount = "geminiAPIKey"
     static let enabledKey = "geminiJudgeEnabled"
     static let modelKey = "geminiJudgeModel"
-    static let maxReviewsKey = "geminiMaxReviewsPerRun"
+    static let maxCallsKey = "geminiMaxCallsPerRun"
 
     static var apiKey: String? {
         get {
@@ -74,18 +106,19 @@ enum GeminiJudge {
 
     static var selectedModel: Model {
         get {
-            let raw = UserDefaults.standard.string(forKey: modelKey) ?? Model.flash.rawValue
-            return Model(rawValue: raw) ?? .flash
+            let raw = UserDefaults.standard.string(forKey: modelKey) ?? Model.flashLite.rawValue
+            return Model(rawValue: raw) ?? .flashLite
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: modelKey) }
     }
 
-    static var maxReviewsPerRun: Int {
+    /// Hard cap on total Gemini API calls per overnight run (autonomous turns + arc reviews + morning summary).
+    static var maxCallsPerRun: Int {
         get {
-            let v = UserDefaults.standard.object(forKey: maxReviewsKey) as? Int ?? 12
-            return max(2, min(30, v))
+            let v = UserDefaults.standard.object(forKey: maxCallsKey) as? Int ?? 80
+            return max(20, min(200, v))
         }
-        set { UserDefaults.standard.set(max(2, min(30, newValue)), forKey: maxReviewsKey) }
+        set { UserDefaults.standard.set(max(20, min(200, newValue)), forKey: maxCallsKey) }
     }
 
     /// Lightweight 1-call ping so the user can confirm their API key works right on their iPhone.
@@ -100,7 +133,7 @@ enum GeminiJudge {
             model: model,
             prompt: "Reply with the single word READY.",
             jsonMode: false,
-            maxOutputTokens: 64
+            maxOutputTokens: 32
         )
         switch res {
         case .success:
@@ -253,6 +286,109 @@ enum GeminiJudge {
         )
     }
 
+    /// One compact Gemini call that both evaluates the on-device model's latest reply AND picks
+    /// the next natural voice-player move (or aborts immediately if the story broke/stalled).
+    @MainActor
+    static func nextAutonomousMove(
+        storyTitle: String,
+        role: String,
+        currentRoom: String,
+        peopleHere: [String],
+        connectedRooms: [String],
+        statusLine: String,
+        turnInSession: Int,
+        lastPlayerInput: String,
+        lastStoryReply: String,
+        recentTurns: [String]
+    ) async -> AutonomousMove? {
+        guard isActive, let key = apiKey else { return nil }
+        let model = selectedModel.rawValue
+        let recentBlock = recentTurns.isEmpty ? "" : "\nRECENT PLAYER TURNS (do NOT repeat): " + recentTurns.joined(separator: " | ")
+        let prevInputBlock = lastPlayerInput.isEmpty ? "(opening scene — no player turn yet)" : lastPlayerInput
+
+        let prompt = """
+        You are a realistic human voice playtester playing Phonodeck (an iPhone interactive audio story running a local 4B model).
+        STORY: \(storyTitle) · TURN \(turnInSession)
+        YOUR ROLE: \(role)
+        ROOM NOW: \(currentRoom)
+        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: ", "))
+        OTHER ROOMS: \(connectedRooms.isEmpty ? "(explore / outside)" : connectedRooms.joined(separator: ", "))
+        STATUS: \(statusLine)\(recentBlock)
+
+        WHAT YOU JUST DID/SAID:
+        \(prevInputBlock)
+
+        WHAT THE ON-DEVICE MODEL JUST REPLIED:
+        \(String(lastStoryReply.suffix(1300)))
+
+        TASK (two parts in one tiny JSON):
+        1. Judge the reply above honestly:
+           - "good": grounded, natural, responds to what you did/said.
+           - "minor_issue": small prose quirk, mild repetition, or slightly off beat, but still playable.
+           - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
+           Set "abort_story": true ONLY if "quality" is "broken" so the tester stops this story right away and moves on to another story.
+        2. If NOT aborting, write your next short, natural voice-player move reacting directly to what the model just said:
+           - "do": short physical action (e.g. "I head down to engineering.", "I turn to Emil.", or "" if just speaking).
+           - "say": 1–2 crisp natural spoken sentences reacting to the character or advancing the story (never repeat a recent turn; move to the next room when STATUS names a next step, or try a fun spontaneous detour like visiting the galley after mission complete).
+
+        Output ONLY one JSON object:
+        {"quality":"good | minor_issue | broken","reason":"1 short sentence if minor_issue or broken, else empty","abort_story":false,"do":"...","say":"..."}
+        """
+
+        let response = await generate(
+            key: key,
+            model: model,
+            prompt: prompt,
+            jsonMode: true,
+            maxOutputTokens: 240,
+            temperature: 0.55
+        )
+        guard case .success(let text) = response else { return nil }
+        return parseAutonomousMove(text)
+    }
+
+    @MainActor
+    static func parseAutonomousMove(_ raw: String) -> AutonomousMove? {
+        let stripped = raw
+            .replacingOccurrences(of: #"^```(?:json)?\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*```$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let obj = JSONExtract.object(stripped) ?? {
+            let s = StoryEngine.salvageJSON(stripped)
+            return s.isEmpty ? nil : s
+        }()
+        guard let obj else { return nil }
+        let m = JSONExtract.plainKeys(obj)
+
+        let qRaw = JSONExtract.text(m["quality"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let quality: AutonomousMove.Quality = {
+            if qRaw.contains("broken") || qRaw.contains("bad") || qRaw.contains("fail") { return .broken }
+            if qRaw.contains("minor") || qRaw.contains("issue") || qRaw.contains("friction") { return .minorIssue }
+            return .good
+        }()
+
+        let abortRaw: Bool = {
+            if let b = m["abort_story"] as? Bool { return b }
+            if let b = m["abortstory"] as? Bool { return b }
+            let s = JSONExtract.text(m["abort_story"] ?? m["abortstory"]).lowercased()
+            return s == "true" || s == "yes"
+        }()
+
+        let reason = JSONExtract.text(m["reason"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let did = JSONExtract.text(m["do"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = JSONExtract.text(m["say"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldAbort = abortRaw || quality == .broken
+
+        if !shouldAbort && did.isEmpty && said.isEmpty { return nil }
+        return AutonomousMove(
+            quality: quality,
+            reason: reason,
+            abortStory: shouldAbort,
+            did: did,
+            said: said
+        )
+    }
+
     // MARK: - Minimal URLSession Transport
 
     private struct CallError: Error {
@@ -264,7 +400,8 @@ enum GeminiJudge {
         model: String,
         prompt: String,
         jsonMode: Bool,
-        maxOutputTokens: Int
+        maxOutputTokens: Int,
+        temperature: Double = 0.2
     ) async -> Swift.Result<String, CallError> {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             return .failure(CallError(message: "Invalid Gemini endpoint URL."))
@@ -276,9 +413,13 @@ enum GeminiJudge {
         req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
 
         var genConfig: [String: Any] = [
-            "temperature": 0.2,
+            "temperature": temperature,
             "maxOutputTokens": maxOutputTokens
         ]
+        // Disable hidden reasoning tokens on Flash / Flash-Lite so overnight playtests stay ~1-5¢ total.
+        if model != Model.pro.rawValue {
+            genConfig["thinkingConfig"] = ["thinkingBudget": 0]
+        }
         if jsonMode {
             genConfig["responseMimeType"] = "application/json"
         }

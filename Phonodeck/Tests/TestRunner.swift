@@ -19,20 +19,35 @@ final class TestRunner {
     nonisolated(unsafe) static var running = false
 
     enum Suite: String, CaseIterable, Identifiable {
+        case geminiPlaytest
         case playthroughs
-        case autonomous
         case regressions
-        case all
-        case core
 
         var id: String { rawValue }
+
         var label: String {
             switch self {
-            case .playthroughs: return "Playthroughs (Guided + Open arcs)"
-            case .autonomous: return "Autonomous voice player"
-            case .regressions: return "Regressions (rooms, voices, movement)"
-            case .all: return "Everything (playthroughs + regressions + core)"
-            case .core: return "Core only"
+            case .geminiPlaytest: return "Gemini Autonomous Playtest"
+            case .playthroughs: return "Scripted Playthroughs"
+            case .regressions: return "Offline Quick Checks"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .geminiPlaytest:
+                return "Gemini plays every story like a real human—reacting to what the on-device model writes, stopping broken stories immediately, and moving on to the next one."
+            case .playthroughs:
+                return "Runs curated end-to-end story arcs on-device. If your Gemini key is saved, uses it once per finished story for a morning review."
+            case .regressions:
+                return "Fast deterministic on-device checks for rooms, voices, movement, and items. Never uses your Gemini API key ($0)."
+            }
+        }
+
+        var usesGeminiKey: Bool {
+            switch self {
+            case .geminiPlaytest, .playthroughs: return true
+            case .regressions: return false
             }
         }
     }
@@ -42,10 +57,10 @@ final class TestRunner {
     var suite: Suite = .playthroughs
     /// Load prebuilt opening rooms (~3s each) instead of building all 6 baselines from scratch (~20 min).
     var usePrebuilt = true
-    /// In Playthroughs, run autonomous voice-player sessions after scripted arcs finish; in Core/All, mix in improvised turns.
-    var improvise = true
-    /// One extra yes/no question per turn: did the reply answer what the player did and said?
-    var judge = true
+    /// Stop a scenario/story immediately on its first bad reply or failed check and retire it for the rest of the run.
+    var failFast = true
+    /// Optional on-device yes/no check per turn (skipped automatically in Gemini Autonomous Playtest).
+    var judge = false
 
     private(set) var isRunning = false
     private(set) var status = ""
@@ -53,6 +68,8 @@ final class TestRunner {
     private(set) var turns = 0
     private(set) var passed = 0
     private(set) var failed = 0
+    private(set) var retiredCount = 0
+    private(set) var geminiCallsUsed = 0
     private(set) var geminiReviewsCount = 0
     private(set) var recent: [String] = []
     private(set) var runFolder: URL?
@@ -97,6 +114,7 @@ final class TestRunner {
         var transcriptFile: String
         var geminiScore: Int? = nil
         var geminiVerdict: String? = nil
+        var retiredEarly: Bool? = nil
     }
 
     static func nextMorning() -> Date {
@@ -115,7 +133,7 @@ final class TestRunner {
         guard !isRunning else { return }
         isRunning = true
         Self.running = true
-        blocks = 0; turns = 0; passed = 0; failed = 0; geminiReviewsCount = 0; recent = []; lastReport = nil
+        blocks = 0; turns = 0; passed = 0; failed = 0; retiredCount = 0; geminiCallsUsed = 0; geminiReviewsCount = 0; recent = []; lastReport = nil
         activeModelName = app.store.language?.name ?? app.store.languageID ?? "Unknown model"
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd-HHmm"
@@ -139,6 +157,7 @@ final class TestRunner {
     @ObservationIgnored private var arcFile: FileHandle?
     @ObservationIgnored private var reviewFile: FileHandle?
     @ObservationIgnored private var geminiReviews: [GeminiJudge.ArcReview] = []
+    @ObservationIgnored private var retiredKeys: Set<String> = []
     @ObservationIgnored private var tracesKept: [String: Int] = [:]
 
     private func run(app: AppModel, folder: URL) async {
@@ -146,6 +165,7 @@ final class TestRunner {
         llm = app.llm
         tracesKept = [:]
         geminiReviews = []
+        retiredKeys = []
         engine.suppressNarration = true
         engine.close()
         UIApplication.shared.isIdleTimerDisabled = true
@@ -208,45 +228,67 @@ final class TestRunner {
             return list
         }
 
-        // 2. Execute the selected suite until stopAt.
+        // 2. Execute the selected suite until stopAt (or until all scenarios are retired / Gemini cap hit).
         var rng = SystemRandomNumberGenerator()
-        if suite == .playthroughs {
+        let callCap = GeminiJudge.maxCallsPerRun
+
+        if suite == .geminiPlaytest {
+            while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
+                let remaining = baselines.filter { !retiredKeys.contains(retireKey(story: $0.setup.title, id: "gemini")) }
+                if remaining.isEmpty {
+                    status = "All stories retired after early failures."
+                    break
+                }
+                if geminiCallsUsed >= callCap - 1 {
+                    status = "Reached Gemini call cap (\(geminiCallsUsed)/\(callCap)). Wrapping up…"
+                    break
+                }
+                for base in remaining {
+                    guard !Task.isCancelled, Date() < stopAt, geminiCallsUsed < callCap - 1 else { break }
+                    await runAutonomousSession(base: base, useGeminiPlayer: true, app: app, folder: folder, began: began)
+                }
+            }
+        } else if suite == .playthroughs {
             let playlist = buildPlaythroughPlaylist()
             var round = 0
             while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
                 round += 1
-                if round == 1 || !improvise {
-                    for (base, sc) in playlist {
+                let activeArcs = playlist.filter { !retiredKeys.contains(retireKey(story: $0.0.setup.title, id: $0.1.id)) }
+                if round == 1 {
+                    if activeArcs.isEmpty { break }
+                    for (base, sc) in activeArcs {
                         guard !Task.isCancelled, Date() < stopAt else { break }
                         await runScriptedArc(base: base, scenario: sc, app: app, folder: folder, began: began)
                     }
                 } else {
-                    for base in baselines {
+                    // Follow-up rounds explore stories autonomously (skipping any retired stories).
+                    let remaining = baselines.filter { !retiredKeys.contains(retireKey(story: $0.setup.title, id: "autonomous")) }
+                    if remaining.isEmpty {
+                        status = "All follow-up stories retired after early failures."
+                        break
+                    }
+                    for base in remaining {
                         guard !Task.isCancelled, Date() < stopAt else { break }
-                        await runAutonomousSession(base: base, app: app, folder: folder, began: began)
+                        await runAutonomousSession(base: base, useGeminiPlayer: false, app: app, folder: folder, began: began)
                     }
                 }
             }
-        } else if suite == .autonomous {
-            while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
-                for base in baselines {
-                    guard !Task.isCancelled, Date() < stopAt else { break }
-                    await runAutonomousSession(base: base, app: app, folder: folder, began: began)
-                }
-            }
         } else {
-            // In .all, always run one full pass of the end-to-end Playthrough arcs first!
-            if suite == .all {
-                for (base, sc) in buildPlaythroughPlaylist() {
-                    guard !Task.isCancelled, Date() < stopAt else { break }
-                    await runScriptedArc(base: base, scenario: sc, app: app, folder: folder, began: began)
-                }
-            }
-            let rawPool = TestScenarios.scenarios(for: suite.rawValue).filter { $0.set != "playthroughs" }
+            // Offline Quick Checks (regressions): 100% on-device ($0, never calls Gemini).
+            let rawPool = TestScenarios.scenarios(for: "regressions").filter { $0.set != "playthroughs" }
             while !Task.isCancelled, Date() < stopAt, !baselines.isEmpty {
+                let anyLeft = baselines.contains { base in
+                    rawPool.contains { $0.matches(base) && !retiredKeys.contains(retireKey(story: base.setup.title, id: $0.id)) }
+                }
+                if !anyLeft {
+                    status = "All regression scenarios retired after early failures."
+                    break
+                }
                 blocks += 1
                 var base = baselines[(blocks - 1) % baselines.count]
-                let matchingPool = rawPool.filter { $0.matches(base) }
+                let matchingPool = rawPool.filter {
+                    $0.matches(base) && !retiredKeys.contains(retireKey(story: base.setup.title, id: $0.id))
+                }
                 guard !matchingPool.isEmpty else { continue }
                 base.id = UUID()
                 status = "Block \(blocks): \(base.setup.title)"
@@ -257,16 +299,10 @@ final class TestRunner {
                 var played = 0
                 var hardAbort = false
                 while played < turnsPerBlock, !hardAbort, !Task.isCancelled, Date() < stopAt {
-                    if improvise, suite != .regressions, played > 0, Int.random(in: 0..<3, using: &rng) == 0 {
-                        status = "Block \(blocks), turn \(played + 1): simulated voice player"
-                        let (d, s) = await autonomousPlayerTurn(turnInSession: played + 1)
-                        if Task.isCancelled { break }
-                        let outcome = await play(d, s, checks: [], scenario: "improvised", ctx: ctx, block: blocks)
-                        hardAbort = outcome.hardAbort
-                        played += 1
-                        continue
+                    if queue.isEmpty {
+                        queue = matchingPool.filter { !retiredKeys.contains(retireKey(story: base.setup.title, id: $0.id)) }.shuffled(using: &rng)
+                        if queue.isEmpty { break }
                     }
-                    if queue.isEmpty { queue = matchingPool.shuffled(using: &rng) }
                     let sc = queue.removeFirst()
                     guard let lines = ctx.fill(sc) else { continue }   // this room hasn't what it needs
                     for l in lines {
@@ -274,10 +310,15 @@ final class TestRunner {
                         status = "Block \(blocks), turn \(played + 1): \(sc.title)"
                         let outcome = await play(l.did, l.said, checks: l.checks, scenario: sc.id, ctx: ctx, block: blocks)
                         played += 1
-                        if outcome.hardAbort { hardAbort = true; break }
-                        // A failed step ends this scenario (so later steps like `back` don't cascade),
-                        // but keeps the block alive when the player is still in the opening room.
+                        if outcome.hardAbort {
+                            if failFast { retire(story: base.setup.title, id: sc.id) }
+                            hardAbort = true
+                            break
+                        }
+                        // A failed step ends this scenario immediately and (with failFast) retires it so
+                        // we move on to other scenarios instead of re-testing a broken one.
                         if !outcome.passed {
+                            if failFast { retire(story: base.setup.title, id: sc.id) }
                             if engine.adventure?.roomID != base.roomID { hardAbort = true }
                             break
                         }
@@ -287,12 +328,14 @@ final class TestRunner {
                 writeReport(folder: folder, began: began)
             }
         }
-        if GeminiJudge.isActive, geminiReviews.count >= 2, !Task.isCancelled {
+
+        if suite.usesGeminiKey, GeminiJudge.isActive, geminiReviews.count >= 2, geminiCallsUsed < callCap, !Task.isCancelled {
             status = "Synthesizing morning takeaways with Gemini…"
+            geminiCallsUsed += 1
             if let takeaways = await GeminiJudge.synthesizeMorningTakeaways(
                 reviews: geminiReviews,
                 storyModel: activeModelName,
-                suite: suite.rawValue
+                suite: suite.label
             ) {
                 try? takeaways.write(to: folder.appending(path: "morning-takeaways.md"), atomically: true, encoding: .utf8)
             }
@@ -300,6 +343,15 @@ final class TestRunner {
         status = "Writing the report"
         writeReport(folder: folder, began: began)
         status = Task.isCancelled ? "Stopped. The report is ready." : "Finished. The report is ready."
+    }
+
+    private func retireKey(story: String, id: String) -> String {
+        "\(story.lowercased())::\(id.lowercased())"
+    }
+
+    private func retire(story: String, id: String) {
+        retiredKeys.insert(retireKey(story: story, id: id))
+        retiredCount = retiredKeys.count
     }
 
     /// Plays one complete scripted playthrough arc from start to finish on a fresh copy of `base`,
@@ -330,6 +382,7 @@ final class TestRunner {
         var failedChecks = 0
         var firstIssue = ""
         var played = 0
+        var retiredEarly = false
         for (idx, l) in lines.enumerated() {
             guard !Task.isCancelled, Date() < stopAt else { break }
             status = "Block \(blocks) (\(sc.id)) · turn \(idx + 1)/\(lines.count): \(base.setup.title)"
@@ -342,7 +395,15 @@ final class TestRunner {
                 if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
             }
             transcript.append(outcome.transcriptBlock)
-            if outcome.hardAbort || outcome.wrongRoom { break }
+            if outcome.hardAbort || outcome.wrongRoom || (failFast && !outcome.passed) {
+                if failFast && !outcome.passed {
+                    retiredEarly = true
+                    retire(story: base.setup.title, id: sc.id)
+                    transcript.append("> ⏭️ **Stopped early & retired scenario:** \(firstIssue.isEmpty ? "check failed" : firstIssue)")
+                    transcript.append("")
+                }
+                break
+            }
         }
         let fullTranscript = transcript.joined(separator: "\n")
         let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(safe(sc.id)).md"
@@ -364,14 +425,15 @@ final class TestRunner {
         recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: sc.id, title: sc.title, turns: played,
                              avgSeconds: avgS, avgQuestions: avgQ, passed: passed, failedChecks: failedChecks,
                              firstIssue: firstIssue, transcriptFile: fileName,
-                             geminiScore: review?.score, geminiVerdict: review?.verdict))
+                             geminiScore: review?.score, geminiVerdict: review?.verdict,
+                             retiredEarly: retiredEarly ? true : nil))
         if let a = engine.adventure { engine.close(); app.library.delete(a) }
         writeReport(folder: folder, began: began)
     }
 
-    /// Plays one unscripted session using an on-device simulated voice player persona that explores
-    /// rooms, asks natural questions, and tries to complete the story's goal like a real user.
-    private func runAutonomousSession(base orig: Adventure, app: AppModel, folder: URL, began: Date) async {
+    /// Plays one unscripted session using either Gemini (reactive human playtester + immediate bad-reply
+    /// abort) or the on-device simulated voice player, retiring the story immediately on failure when `failFast` is on.
+    private func runAutonomousSession(base orig: Adventure, useGeminiPlayer: Bool, app: AppModel, folder: URL, began: Date) async {
         blocks += 1
         var base = orig
         base.id = UUID()
@@ -379,9 +441,12 @@ final class TestRunner {
         _ = await waitIdle(limit: 600)
         let ctx = Context(base)
         let isGuided = base.caseBoard != nil
+        let arcTag = useGeminiPlayer ? "gemini" : "autonomous"
+        let arcDesc = useGeminiPlayer ? "Gemini autonomous player" : "On-device autonomous player"
         let totalTurns = isGuided ? max(10, min(turnsPerBlock + 2, 14)) : max(6, min(turnsPerBlock, 12))
+        let callCap = GeminiJudge.maxCallsPerRun
         var transcript: [String] = [
-            "# \(base.setup.title) — autonomous voice player (block \(blocks))",
+            "# \(base.setup.title) — \(arcDesc) (block \(blocks))",
             "Goal: \(base.setup.goal)",
             ""
         ]
@@ -396,12 +461,69 @@ final class TestRunner {
         var firstIssue = ""
         var played = 0
         var resolvedAtTurn: Int? = nil
+        var retiredEarly = false
+        var lastInputForGemini = ""
+        var consecutiveMinorIssues = 0
+
         for turnIdx in 1...totalTurns {
             guard !Task.isCancelled, Date() < stopAt else { break }
-            status = "Block \(blocks) (autonomous) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
-            let (d, s) = await autonomousPlayerTurn(turnInSession: turnIdx)
+
+            let d: String
+            let s: String
+            if useGeminiPlayer {
+                guard GeminiJudge.isActive, geminiCallsUsed < callCap - 1 else {
+                    transcript.append("> 🛑 **Paused:** reached Gemini call cap (\(geminiCallsUsed)/\(callCap)).")
+                    transcript.append("")
+                    break
+                }
+                status = "Block \(blocks) (Gemini \(geminiCallsUsed + 1)/\(callCap)) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
+                let gMove = await requestGeminiPlayerMove(turnInSession: turnIdx, lastInput: lastInputForGemini)
+                if Task.isCancelled { break }
+                if let move = gMove {
+                    if turnIdx > 1 && move.quality == .minorIssue {
+                        consecutiveMinorIssues += 1
+                        let note = move.reason.isEmpty ? "minor narrative friction" : move.reason
+                        transcript.append("> ⚠️ **Gemini noted (turn \(turnIdx - 1)):** \(note)")
+                        transcript.append("")
+                    } else if turnIdx > 1 && move.quality == .good {
+                        consecutiveMinorIssues = 0
+                    }
+
+                    let tooManyMinor = failFast && turnIdx > 1 && consecutiveMinorIssues >= 2
+                    let brokenReply = turnIdx > 1 && (move.abortStory || move.quality == .broken)
+                    if brokenReply || tooManyMinor {
+                        let why = move.reason.isEmpty ? (tooManyMinor ? "two consecutive rough replies" : "reply broke immersion or stalled") : move.reason
+                        let r = Result(block: blocks, turn: played, story: short(base.setup.title), scenario: arcTag,
+                                       check: "gemini-reply-quality", step: "Gemini playtester",
+                                       expected: "grounded, responsive reply", got: why,
+                                       evidence: "", pass: false, input: lastInputForGemini)
+                        record(r)
+                        failedChecks += 1
+                        if firstIssue.isEmpty { firstIssue = "gemini-reply-quality: \(why)" }
+                        transcript.append("> ⏭️ **Gemini stopped this story early (turn \(played)):** \(why)")
+                        transcript.append("")
+                        if failFast {
+                            retiredEarly = true
+                            retire(story: base.setup.title, id: arcTag)
+                        }
+                        break
+                    }
+                    d = move.did
+                    s = move.said
+                } else {
+                    // Transient network hiccup: fall back gracefully to on-device player for this turn.
+                    let (fd, fs) = await autonomousPlayerTurn(turnInSession: turnIdx)
+                    d = fd; s = fs
+                }
+            } else {
+                status = "Block \(blocks) (autonomous) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
+                let (fd, fs) = await autonomousPlayerTurn(turnInSession: turnIdx)
+                d = fd; s = fs
+            }
+
             if Task.isCancelled { break }
-            let outcome = await play(d, s, checks: [], scenario: "autonomous", ctx: ctx, block: blocks)
+            let outcome = await play(d, s, checks: [], scenario: arcTag, ctx: ctx, block: blocks)
+            lastInputForGemini = [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
             played += 1
             secsList.append(outcome.seconds)
             qsList.append(outcome.questions)
@@ -410,7 +532,16 @@ final class TestRunner {
                 if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
             }
             transcript.append(outcome.transcriptBlock)
-            if outcome.hardAbort { break }
+
+            if outcome.hardAbort || (failFast && !outcome.passed) {
+                if failFast {
+                    retiredEarly = true
+                    retire(story: base.setup.title, id: arcTag)
+                    transcript.append("> ⏭️ **Stopped early & retired story:** \(firstIssue.isEmpty ? "check failed" : firstIssue)")
+                    transcript.append("")
+                }
+                break
+            }
             if engine.adventure?.caseBoard?.resolved == true {
                 if let rTurn = resolvedAtTurn, turnIdx > rTurn {
                     // Played 1 natural post-mission epilogue / wilderness turn after resolving!
@@ -419,10 +550,11 @@ final class TestRunner {
                 resolvedAtTurn = turnIdx
             }
         }
-        // In a Guided Adventure autonomous run, check whether the simulated player made real mission progress.
-        if let finalAdv = engine.adventure, let board = finalAdv.caseBoard {
+
+        // In a Guided Adventure autonomous run that ran to completion, verify real mission progress.
+        if !retiredEarly, let finalAdv = engine.adventure, let board = finalAdv.caseBoard {
             let madeProgress = board.discoveredCount >= 2 || board.resolved
-            let checkRes = Result(block: blocks, turn: played, story: short(base.setup.title), scenario: "autonomous",
+            let checkRes = Result(block: blocks, turn: played, story: short(base.setup.title), scenario: arcTag,
                                   check: "autonomous-progress", step: "Mission progress",
                                   expected: "at least 2 mission leads discovered (or resolved)",
                                   got: "\(board.discoveredCount)/\(board.clues.count) leads, resolved=\(board.resolved)",
@@ -431,10 +563,14 @@ final class TestRunner {
             if !madeProgress {
                 failedChecks += 1
                 if firstIssue.isEmpty { firstIssue = "autonomous-progress: only \(board.discoveredCount)/\(board.clues.count) leads" }
+                if failFast {
+                    retiredEarly = true
+                    retire(story: base.setup.title, id: arcTag)
+                }
             }
         }
         let fullTranscript = transcript.joined(separator: "\n")
-        let fileName = "\(blocks)-\(safe(short(base.setup.title)))-autonomous.md"
+        let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(arcTag).md"
         try? fullTranscript.write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
         let avgS = secsList.isEmpty ? 0 : secsList.reduce(0, +) / Double(secsList.count)
         let avgQ = qsList.isEmpty ? 0 : Double(qsList.reduce(0, +)) / Double(qsList.count)
@@ -442,25 +578,63 @@ final class TestRunner {
         let review = await maybeReviewArc(
             block: blocks,
             storyTitle: base.setup.title,
-            arcID: "autonomous",
-            arcTitle: "Unscripted voice player (\(played) turns)",
+            arcID: arcTag,
+            arcTitle: "\(arcDesc) (\(played) turns)",
             isGuided: isGuided,
             passedChecks: passed,
             firstIssue: firstIssue,
             transcript: fullTranscript,
             turnsPlayed: played
         )
-        recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: "autonomous",
-                             title: "Unscripted voice player (\(played) turns)", turns: played,
+        recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: arcTag,
+                             title: "\(arcDesc) (\(played) turns)", turns: played,
                              avgSeconds: avgS, avgQuestions: avgQ, passed: passed, failedChecks: failedChecks,
                              firstIssue: firstIssue, transcriptFile: fileName,
-                             geminiScore: review?.score, geminiVerdict: review?.verdict))
+                             geminiScore: review?.score, geminiVerdict: review?.verdict,
+                             retiredEarly: retiredEarly ? true : nil))
         if let a = engine.adventure { engine.close(); app.library.delete(a) }
         writeReport(folder: folder, began: began)
     }
 
-    /// Calls `GeminiJudge` sparingly (at most once per completed arc, capped at `maxReviewsPerRun`,
-    /// with up to 2 reserve slots for late-night failed arcs).
+    /// Calls `GeminiJudge.nextAutonomousMove` with full live room & spoiler-free mission state.
+    private func requestGeminiPlayerMove(turnInSession: Int, lastInput: String) async -> GeminiJudge.AutonomousMove? {
+        guard let a = engine.adventure else { return nil }
+        let lastReply = a.transcript.last { $0.role == .gm }?.text ?? ""
+        var exitList: [String] = []
+        for d in a.room?.doors ?? [] where !d.leadsTo.isEmpty {
+            if !exitList.contains(where: { $0.caseInsensitiveCompare(d.leadsTo) == .orderedSame }) { exitList.append(d.leadsTo) }
+        }
+        for r in a.rooms where r.name.caseInsensitiveCompare(a.location) != .orderedSame {
+            if !exitList.contains(where: { $0.caseInsensitiveCompare(r.name) == .orderedSame }) { exitList.append(r.name) }
+        }
+        let here = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let recentYou = a.transcript.filter { $0.role == .player }.suffix(3).map { Fovea.clip($0.text, 90) }
+        let statusLine: String = {
+            guard let b = a.caseBoard else {
+                return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone to step outside or visit a nearby spot."
+            }
+            let nextStep = b.nextStepLead(in: a, from: a.location)
+            if b.resolved { return "Mission complete! Enjoy 1 epilogue turn celebrating—or invite someone to a new spot like the galley or village square." }
+            if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear final command now to complete the mission." }
+            return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)"
+                + (nextStep.isEmpty ? " Work with the person here to uncover what's needed before leaving." : " Next step: \(nextStep).")
+        }()
+        geminiCallsUsed += 1
+        return await GeminiJudge.nextAutonomousMove(
+            storyTitle: a.setup.title,
+            role: a.setup.who,
+            currentRoom: a.location,
+            peopleHere: here,
+            connectedRooms: exitList,
+            statusLine: statusLine,
+            turnInSession: turnInSession,
+            lastPlayerInput: lastInput,
+            lastStoryReply: lastReply,
+            recentTurns: recentYou
+        )
+    }
+
+    /// Calls `GeminiJudge.reviewArc` at most once per completed arc, strictly obeying `maxCallsPerRun`.
     private func maybeReviewArc(
         block: Int,
         storyTitle: String,
@@ -472,11 +646,11 @@ final class TestRunner {
         transcript: String,
         turnsPlayed: Int
     ) async -> GeminiJudge.ArcReview? {
-        guard GeminiJudge.isActive, turnsPlayed >= 2, !Task.isCancelled else { return nil }
-        let cap = GeminiJudge.maxReviewsPerRun
-        let allowed = geminiReviewsCount < cap || (!passedChecks && geminiReviewsCount < cap + 2)
-        guard allowed else { return nil }
-        status = "Gemini playtest review (\(geminiReviewsCount + 1)/\(cap)): \(storyTitle)"
+        guard suite.usesGeminiKey, GeminiJudge.isActive, turnsPlayed >= 2, !Task.isCancelled else { return nil }
+        let cap = GeminiJudge.maxCallsPerRun
+        guard geminiCallsUsed < cap - 1 else { return nil }
+        status = "Gemini arc review (\(geminiCallsUsed + 1)/\(cap)): \(storyTitle)"
+        geminiCallsUsed += 1
         guard let review = await GeminiJudge.reviewArc(
             block: block,
             storyTitle: storyTitle,
@@ -561,7 +735,7 @@ final class TestRunner {
                 let r = expect(c, before: before, after: after, reply: reply, ctx: ctx, questions: qCount)
                 add(r.0, r.1, r.2, r.3, r.4)
             }
-            if judge, !Task.isCancelled {
+            if judge, suite != .geminiPlaytest, !Task.isCancelled {
                 let ok = await judgeAnswered(input: input, reply: reply)
                 if let ok { add("answers-the-player", "The reply", "the reply responds to what you did and said", ok ? "yes" : "the judge said no", ok) }
             }
@@ -1103,7 +1277,8 @@ final class TestRunner {
 
     func writeReport(folder: URL, began: Date) {
         let url = TestReport.write(folder: folder, began: began, blocks: blocks, turns: turns,
-                                   model: activeModelName, suite: suite.rawValue, usePrebuilt: usePrebuilt)
+                                   model: activeModelName, suite: suite.label, usePrebuilt: usePrebuilt,
+                                   geminiCalls: geminiCallsUsed)
         lastReport = url
     }
 }

@@ -1143,6 +1143,18 @@ enum ReadChecks {
                 check(parsedRev?.score == 4 && parsedRev?.verdict == "smooth" && parsedRev?.summary == "Natural pacing and crisp climax.",
                       "GeminiJudge.parseReview failed on fenced JSON: \(String(describing: parsedRev))")
 
+                // v14: GeminiJudge.parseAutonomousMove parses normal turns and fail-fast aborts cleanly.
+                let goodMove = GeminiJudge.parseAutonomousMove(#"{"quality":"good","reason":"","abort_story":false,"do":"I head down to engineering.","say":"Nadia, can we mask the pull?"}"#)
+                check(goodMove?.quality == .good && goodMove?.abortStory == false
+                      && goodMove?.did == "I head down to engineering." && goodMove?.said == "Nadia, can we mask the pull?",
+                      "GeminiJudge.parseAutonomousMove(good) failed: \(String(describing: goodMove))")
+                let brokenMove = GeminiJudge.parseAutonomousMove(#"{"quality":"broken","reason":"Emil stalled for 12 seconds again and hallucinated Nadia in the corner.","abort_story":true,"do":"","say":""}"#)
+                check(brokenMove?.quality == .broken && brokenMove?.abortStory == true
+                      && (brokenMove?.reason.contains("stalled") == true),
+                      "GeminiJudge.parseAutonomousMove(broken abort) failed: \(String(describing: brokenMove))")
+                check(GeminiJudge.Model.flashLite.estimatedCostString(calls: 80) == "~$0.01",
+                      "Flash-Lite 80-call estimate should be ~$0.01, got \(GeminiJudge.Model.flashLite.estimatedCostString(calls: 80))")
+
                 // v8: Adventure.activeThreads Codable round-trip + backward compatibility when missing.
                 speakeasyWorld.activeThreads = ["Find out why Walter keeps glancing at the back door"]
                 if let encoded = try? JSONEncoder().encode(speakeasyWorld),

@@ -1,62 +1,113 @@
 import SwiftUI
 
-/// Settings > Overnight playtests: configure overnight suites, optional sparse Gemini playtest
-/// reviews, watch live progress, and share the morning report.
+/// Settings > Overnight playtests: pick one of three clear test modes, optionally configure a
+/// penny-pinching Gemini API key & hard call cap, watch live progress, and share the morning report.
 struct TestRunView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(GeminiJudge.enabledKey) private var geminiEnabled = true
-    @AppStorage(GeminiJudge.modelKey) private var geminiModel = GeminiJudge.Model.flash.rawValue
-    @AppStorage(GeminiJudge.maxReviewsKey) private var geminiMaxReviews = 12
+    @AppStorage(GeminiJudge.modelKey) private var geminiModel = GeminiJudge.Model.flashLite.rawValue
+    @AppStorage(GeminiJudge.maxCallsKey) private var geminiMaxCalls = 80
 
     @State private var pastReports: [URL] = []
     @State private var keyDraft = ""
     @State private var hasSavedKey = GeminiJudge.hasKey
     @State private var editingKey = false
     @State private var testingKey = false
+    @State private var showMoreOptions = false
     @State private var keyTestStatus: (ok: Bool, message: String)? = nil
+
+    private var selectedGeminiModel: GeminiJudge.Model {
+        GeminiJudge.Model(rawValue: geminiModel) ?? .flashLite
+    }
 
     var body: some View {
         @Bindable var runner = TestRunner.shared
+        let needsKey = runner.suite == .geminiPlaytest && !hasSavedKey
+        let maxEstCost = selectedGeminiModel.estimatedCostString(calls: geminiMaxCalls)
+
         Form {
             Section {
-                DatePicker("Stop at", selection: $runner.stopAt, displayedComponents: [.date, .hourAndMinute])
-                Picker("Test suite", selection: $runner.suite) {
+                Picker("Mode", selection: $runner.suite) {
                     ForEach(TestRunner.Suite.allCases) { s in
                         Text(s.label).tag(s)
                     }
                 }
-                Stepper(value: $runner.turnsPerBlock, in: 6...30, step: 2) {
-                    LabeledContent("Max turns per session", value: "\(runner.turnsPerBlock)")
+                .onChange(of: runner.suite) { _, newSuite in
+                    if newSuite == .geminiPlaytest && hasSavedKey {
+                        geminiEnabled = true
+                    }
                 }
-                Toggle("Fast prebuilt openings", isOn: $runner.usePrebuilt)
-                Toggle("Autonomous follow-up rounds", isOn: $runner.improvise)
-                Toggle("On-device reply check (every turn)", isOn: $runner.judge)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: modeBadgeIcon(runner.suite))
+                            .font(.caption.bold())
+                        Text(modeBadgeText(runner.suite, maxCost: maxEstCost))
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(modeBadgeColor(runner.suite))
+                    Text(runner.suite.subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+
+                DatePicker("Stop at", selection: $runner.stopAt, displayedComponents: [.date, .hourAndMinute])
+
+                Toggle(isOn: $runner.failFast) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stop & skip broken stories")
+                        Text("Ends a story immediately on a bad reply or failed check and moves on.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                DisclosureGroup("More options", isExpanded: $showMoreOptions) {
+                    Stepper(value: $runner.turnsPerBlock, in: 6...24, step: 2) {
+                        LabeledContent("Max turns per story", value: "\(runner.turnsPerBlock)")
+                    }
+                    Toggle("Fast prebuilt openings", isOn: $runner.usePrebuilt)
+                    if runner.suite != .geminiPlaytest {
+                        Toggle("On-device reply check (every turn)", isOn: $runner.judge)
+                    }
+                }
+
                 if runner.isRunning {
                     Button("Stop now", role: .destructive) { runner.stop() }
                 } else {
-                    Button("Start overnight playtests") { runner.start(app: app) }
-                        .disabled(app.store.language == nil)
+                    Button {
+                        if runner.suite == .geminiPlaytest { geminiEnabled = true }
+                        runner.start(app: app)
+                    } label: {
+                        Text(needsKey ? "Save a Gemini API key below to start" : "Start overnight playtest")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(app.store.language == nil || needsKey)
                 }
             } header: {
-                Text("Overnight playtests")
-            } footer: {
-                Text("Plays full voice-style sessions across Guided Adventures (The Quiet Orbit full, out-of-order, early-action, and galley wilderness runs; The Apothecary's Cure) and Open Experiences—grading sequential story beats, anti-spoiler rules, dynamic room creation, turn speed, question budgets, and multi-voice casting.")
+                Text("What to run")
             }
 
-            geminiSection
+            geminiSection(runner: runner, maxEstCost: maxEstCost)
 
             if runner.isRunning || runner.turns > 0 {
                 Section("Progress") {
                     Text(runner.status)
-                    LabeledContent("Arcs / sessions played", value: "\(runner.blocks)")
+                    LabeledContent("Stories played", value: "\(runner.blocks)")
+                    if runner.retiredCount > 0 {
+                        LabeledContent("Skipped early (failed)", value: "\(runner.retiredCount)")
+                    }
                     LabeledContent("Turns", value: "\(runner.turns)")
                     LabeledContent("Checks passed", value: "\(runner.passed)")
                     LabeledContent("Checks failed", value: "\(runner.failed)")
-                    if GeminiJudge.isActive || runner.geminiReviewsCount > 0 {
-                        LabeledContent("Gemini arc reviews", value: "\(runner.geminiReviewsCount) / \(geminiMaxReviews)")
+                    if runner.geminiCallsUsed > 0 || (runner.suite.usesGeminiKey && GeminiJudge.isActive) {
+                        let est = selectedGeminiModel.estimatedCostString(calls: runner.geminiCallsUsed)
+                        LabeledContent("Gemini calls", value: "\(runner.geminiCallsUsed) / \(geminiMaxCalls) (\(est))")
                     }
                     if let r = runner.lastReport {
-                        ShareLink(item: r) { Label("Share the report", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: r) { Label("Share morning report", systemImage: "square.and.arrow.up") }
                     }
                 }
                 if !runner.recent.isEmpty {
@@ -79,26 +130,67 @@ struct TestRunView: View {
         .navigationTitle("Overnight playtests")
         .onAppear {
             hasSavedKey = GeminiJudge.hasKey
+            if hasSavedKey && !runner.isRunning && runner.turns == 0 {
+                // Keep whatever mode the user picked; don't overwrite mid-session.
+            }
             loadPast()
         }
         .onChange(of: TestRunner.shared.isRunning) { _, _ in loadPast() }
     }
 
+    private func modeBadgeIcon(_ suite: TestRunner.Suite) -> String {
+        switch suite {
+        case .geminiPlaytest: return hasSavedKey ? "sparkles" : "key.fill"
+        case .playthroughs: return (hasSavedKey && geminiEnabled) ? "sparkles" : "iphone"
+        case .regressions: return "iphone"
+        }
+    }
+
+    private func modeBadgeText(_ suite: TestRunner.Suite, maxCost: String) -> String {
+        switch suite {
+        case .geminiPlaytest:
+            return hasSavedKey
+                ? "Uses Gemini key · hard-capped at \(geminiMaxCalls) calls (\(maxCost) max)"
+                : "Requires your Gemini API key below"
+        case .playthroughs:
+            return (hasSavedKey && geminiEnabled)
+                ? "Optional Gemini arc review · capped at \(geminiMaxCalls) calls (\(maxCost) max)"
+                : "Runs 100% on-device ($0)"
+        case .regressions:
+            return "100% on-device · never uses Gemini key ($0)"
+        }
+    }
+
+    private func modeBadgeColor(_ suite: TestRunner.Suite) -> Color {
+        switch suite {
+        case .geminiPlaytest: return hasSavedKey ? .green : .orange
+        case .playthroughs: return (hasSavedKey && geminiEnabled) ? .green : .secondary
+        case .regressions: return .secondary
+        }
+    }
+
     @ViewBuilder
-    private var geminiSection: some View {
+    private func geminiSection(runner: TestRunner, maxEstCost: String) -> some View {
         Section {
             if hasSavedKey && !editingKey {
-                Toggle("Review completed arcs with Gemini", isOn: $geminiEnabled)
-                Picker("Judge model", selection: Binding(
-                    get: { GeminiJudge.Model(rawValue: geminiModel) ?? .flash },
+                if runner.suite == .playthroughs {
+                    Toggle("Review finished stories with Gemini", isOn: $geminiEnabled)
+                }
+                Picker("Gemini model", selection: Binding(
+                    get: { selectedGeminiModel },
                     set: { geminiModel = $0.rawValue; keyTestStatus = nil }
                 )) {
                     ForEach(GeminiJudge.Model.allCases) { m in
                         Text(m.label).tag(m)
                     }
                 }
-                Stepper(value: $geminiMaxReviews, in: 2...30, step: 2) {
-                    LabeledContent("Credit cap (arcs/run)", value: "\(geminiMaxReviews)")
+                Stepper(value: $geminiMaxCalls, in: 20...200, step: 20) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        LabeledContent("Hard call cap", value: "\(geminiMaxCalls) calls")
+                        Text("Worst-case overnight spend: \(maxEstCost) on \(selectedGeminiModel.rawValue)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Button {
                     testingKey = true
@@ -115,15 +207,18 @@ struct TestRunView: View {
                     }
                 }
                 .disabled(testingKey)
-                Button("Replace API key") {
-                    editingKey = true
-                    keyTestStatus = nil
-                }
-                Button("Remove API key", role: .destructive) {
-                    GeminiJudge.apiKey = nil
-                    hasSavedKey = false
-                    editingKey = false
-                    keyTestStatus = nil
+                HStack(spacing: 16) {
+                    Button("Replace key") {
+                        editingKey = true
+                        keyTestStatus = nil
+                    }
+                    Spacer()
+                    Button("Remove key", role: .destructive) {
+                        GeminiJudge.apiKey = nil
+                        hasSavedKey = false
+                        editingKey = false
+                        keyTestStatus = nil
+                    }
                 }
             } else {
                 SecureField("Paste Gemini API key (AIza…)", text: $keyDraft)
@@ -153,9 +248,9 @@ struct TestRunView: View {
                     .foregroundStyle(status.ok ? .green : .red)
             }
         } header: {
-            Text("Gemini playtest judge (optional)")
+            Text("Gemini API key & spend cap")
         } footer: {
-            Text("Uses your Gemini API key sparingly—at most once per completed playthrough arc up to your credit cap (plus 1 brief morning summary), never per turn (~1–2¢ per night on Flash). Judges clarity vs. obfuscation, stalling, spatial grounding, and character warmth, and writes a Human-Feel Review at the top of report.md. Stored only in this \(DeviceFit.deviceWord)'s Keychain.")
+            Text("Stored only in this \(DeviceFit.deviceWord)'s Keychain and never used during normal gameplay. Thinking tokens are disabled on Flash & Flash-Lite so an entire night stays around 1–5¢ (hard-stopped once the call cap is reached).")
         }
     }
 
