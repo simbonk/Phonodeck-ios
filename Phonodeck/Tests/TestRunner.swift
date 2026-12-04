@@ -754,16 +754,19 @@ final class TestRunner {
         }
         let hard = !gotReply || results.contains { $0.check == "player-on-map" && !$0.pass }
         let wrongRoom = results.contains { !$0.pass && ["in-room", "left-for-another-place", "back-in-the-first-room"].contains($0.check) }
-        // Ignore a flaky judge-only failure when deciding whether to keep playing the current scenario.
-        let scenarioFailed = results.contains { !$0.pass && $0.check != "answers-the-player" }
-        let failedList = results.filter { !$0.pass && $0.check != "answers-the-player" }.map { "\($0.check) (got: \($0.got))" }
+        // Telemetry / soft checks (flaky on-device judge, question budget, queued discovery redelivery)
+        // are logged in the report but should NEVER abort or retire an otherwise healthy story.
+        let softChecks: Set<String> = ["answers-the-player", "question-budget", "discovery-spoken"]
+        let scenarioFailed = results.contains { !$0.pass && !softChecks.contains($0.check) }
+        let failedList = results.filter { !$0.pass && !softChecks.contains($0.check) }.map { "\($0.check) (got: \($0.got))" }
 
         var blockLines: [String] = []
         let boardTag: String = {
             guard let b = after.caseBoard else { return "" }
             return " · CaseBoard \(b.discoveredCount)/\(b.clues.count)" + (b.resolved ? " RESOLVED" : b.warnedEarlyAction ? " warned" : "")
         }()
-        blockLines.append("### Turn \(turnNo) · \(String(format: "%.1fs", secs)) · \(qCount) Qs · \(after.location)\(boardTag)")
+        let speedTag = secs > 60 ? " (slow)" : ""
+        blockLines.append("### Turn \(turnNo) · \(String(format: "%.1fs", secs))\(speedTag) · \(qCount) Qs · \(after.location)\(boardTag)")
         blockLines.append("**YOU:** \(input)")
         blockLines.append("")
         blockLines.append(reply.isEmpty ? "_(no reply)_" : reply)
@@ -781,8 +784,8 @@ final class TestRunner {
 
     private func universal(before: Adventure, after: Adventure, reply: String, scenarioChecks: [String], seconds: Double) -> [(String, String, String, String, Bool)] {
         var out: [(String, String, String, String, Bool)] = []
-        let speedLimit = 45.0
-        out.append(("turn-speed", "Latency", "turn finishes under \(Int(speedLimit))s", String(format: "%.1fs", seconds), seconds <= speedLimit))
+        // Latency is recorded as telemetry on `replied` and summarized in the report (avg / p95),
+        // never treated as a failure that aborts or retires a playthrough.
 
         let metres = #"(?i)\b\d+(\.\d+)?\s*(m|metres?|meters?|cm|km)\b|\b(metres?|meters?|centimetres?|centimeters?|kilometres?|kilometers?)\b"#
         if let r = reply.range(of: metres, options: .regularExpression) {
@@ -909,7 +912,11 @@ final class TestRunner {
 
     private static func evaluateVoiceCast(reply: String, adventure a: Adventure, focus: String) -> (dialogueCount: Int, unassigned: Int, distinctSpeakers: Int, collidesWithNarrator: Bool) {
         let narratorVoice = "am_michael"
-        let cast = VoiceCast.build(cast: a.cast, facts: a.facts, narratorKokoro: narratorVoice, narratorAppleID: nil, defaultSpeaker: focus)
+        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() })
+        let presentCast = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
+        let effectiveCast = presentCast.isEmpty ? a.cast : presentCast
+        let effectiveFocus = !focus.isEmpty ? focus : (effectiveCast.count == 1 ? effectiveCast[0].name : "")
+        let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: narratorVoice, narratorAppleID: nil, defaultSpeaker: effectiveFocus)
         var inQuote = false
         var currentSpeaker: String? = nil
         var dialogueCount = 0

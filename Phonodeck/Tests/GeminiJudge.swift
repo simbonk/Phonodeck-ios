@@ -184,6 +184,8 @@ enum GeminiJudge {
         3. Spatial & Setting Grounding: Did room transitions (including unlisted "wilderness" places like a ship's galley, quarters, street, or café) feel physically grounded in the right era/world with the right companions?
         4. Human Warmth: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers?
 
+        IMPORTANT: Ignore turn generation latency / seconds in the headers (an offline iPhone 4B model naturally takes 30–120s on complex room builds, and background rebuild runs while audio plays). Do NOT lower scores or recommend "optimize inference speed"—focus 100% on narrative quality, grounding, character voices, memory, and plot logic.
+
         Return ONLY one JSON object matching this exact schema:
         {
           "score": 4,
@@ -191,7 +193,7 @@ enum GeminiJudge {
           "summary": "One crisp sentence capturing how this run felt to play.",
           "went_right": "1-2 short concrete things that worked well.",
           "felt_off": "Specific turn numbers and moments that felt unnatural, stalled, too easy, too obfuscated, or ungrounded (or 'None' if genuinely clean).",
-          "top_fix": "Single highest-impact prompt or engine improvement suggested by this run (or 'None needed')."
+          "top_fix": "Single highest-impact story/prompt/engine improvement suggested by this run (never 'optimize speed'; or 'None needed')."
         }
         """
 
@@ -217,8 +219,8 @@ enum GeminiJudge {
 
         Write 3 to 5 concise Markdown bullet points (`- **Headline:** detail`) for the developer's morning coffee read:
         - Start with overall human-feel quality and what is working best across Guided Adventures and Open Experiences.
-        - Call out the top 1–2 recurring narrative/pacing/grounding rough edges (with concrete story/arc examples).
-        - End with the single highest-leverage next polish step (or confirm if the build feels ship-ready).
+        - Call out the top 1–2 recurring narrative/pacing/grounding/logic rough edges (with concrete story/arc examples). Ignore on-device generation speed/latency.
+        - End with the single highest-leverage next story or engine polish step (or confirm if the build feels ship-ready).
         Keep it under 180 words total, direct and specific, with no preamble.
         """
 

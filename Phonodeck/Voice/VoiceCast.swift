@@ -427,13 +427,19 @@ struct VoiceCast {
                 let llmName = qIdx < quoteSpeakers.count ? quoteSpeakers[qIdx] : ""
                 qIdx += 1
                 var resolved: CharacterVoice? = nil
-                // Hard textual invariant: an explicit post-quote speech-verb tag immediately after
-                // the closing quote (`"Green light on final," Tala calls out`) beats an LLM slip.
-                if idx + 1 < spans.count, !spans[idx + 1].isDialogue,
-                   looksLikeDialogueTag(quote: span.text, after: spans[idx + 1].text) {
-                    let firstSent = spans[idx + 1].text.lowercased()
-                        .components(separatedBy: CharacterSet(charactersIn: ".!?\n")).first ?? ""
-                    resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true)
+                // Hard textual invariant: an explicit comma/lowercase post-quote dialogue tag immediately
+                // after the closing quote (`"Green light on final," Tala calls out`) beats an LLM slip,
+                // whereas a new capitalized sentence (`"Rough night." She laughs softly.`) belongs to the next beat.
+                if idx + 1 < spans.count, !spans[idx + 1].isDialogue {
+                    let qTrim = span.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let aTrim = spans[idx + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let attachedTag = qTrim.last.map({ $0 == "," || $0 == "—" || $0 == "–" }) == true
+                        || aTrim.first?.isLowercase == true
+                    if attachedTag {
+                        let firstSent = aTrim.lowercased()
+                            .components(separatedBy: CharacterSet(charactersIn: ".!?\n")).first ?? ""
+                        resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true)
+                    }
                 }
                 if resolved == nil {
                     resolved = character(matching: llmName)

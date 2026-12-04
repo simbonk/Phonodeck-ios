@@ -829,7 +829,18 @@ struct PresenceFilter {
         let endsParagraph = unit.reversed().prefix { $0.isWhitespace }.contains { $0.isNewline }
         var keep = true
         if dropping {
-            keep = false
+            let trimmed = unit.trimmingCharacters(in: .whitespacesAndNewlines)
+            let continuesAbsent = startsInQuote
+                || trimmed.hasPrefix("\"") || trimmed.hasPrefix("“")
+                || trimmed.range(of: #"^(?i)(he|she|they|his|her|their)\b"#, options: .regularExpression) != nil
+            if continuesAbsent {
+                keep = false
+            } else {
+                dropping = false
+            }
+        }
+        if !keep {
+            // Already dropped above as a continuation of an absent person's speech/action.
         } else if !isAnswer(unit), !speaksNew(unit, from: startsInQuote), said.contains(Self.key(unit)) || copied(unit) >= 0.78 || echoesPlayer(unit) {
             keep = false
             echoes += 1
