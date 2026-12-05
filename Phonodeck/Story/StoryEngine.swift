@@ -1699,7 +1699,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-03-cast-and-polish-v14"
+    static let build = "build 2026-12-04-spatial-and-poles-v15"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2218,9 +2218,9 @@ final class StoryEngine {
             decision.to = who.to
             decision.alsoTo = who.alsoTo
             decision.about = who.about
-            // If the player moved ("I head over to see Sato") and Q2 targeted someone in ANOTHER room,
-            // that is always leaving the current room—never an in-room walk beside the current partner.
-            if decision.move == .inRoom, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
+            // If the player moved ("I head over to see Sato") OR is alone in the current room and
+            // Q2 targeted someone stationed in ANOTHER room, that is always leaving the current room.
+            if (decision.move == .inRoom || herePeople.isEmpty), TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
                 decision.move = .leaveRoom
                 decision.to = ""
                 decision.about = ""
@@ -2374,12 +2374,12 @@ final class StoryEngine {
 
         QUESTION: Where does the next moment take place?
         - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
-        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES—OR goes to see a person listed in one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay", "head down to engineering" -> "Engineering Deck"). Copy ONLY the room name (without the parenthesis) from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
+        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES—including heading back inside / back to where they started, OR going to see a person listed in one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay", "head down to engineering" -> "Engineering Deck"). Copy ONLY the room name (without the parenthesis) from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
         - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, captain's quarters, observation lounge, village tavern, café, or street). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
 
         Also decide:
-        - "with_you": Exact full names from CURRENTLY TALKING WITH or IN THE BACKGROUND who leave \(a.location) WITH the player right now. If the player says someone "joins me", "comes with me", "with me", "we", "together", "let's go", or takes someone's hand, ALWAYS include that person's exact full name in "with_you" (note: rank/role phrases like "my commanding officer", "Commander", or "my First Officer" refer to the matching officer here). If the player invites or rallies everyone ("everyone to the galley, let's go", "both of you", "all of us"), include ALL names from CURRENTLY TALKING WITH and IN THE BACKGROUND. Return [] ONLY if the player goes alone ("I head down..." with nobody joining) or stays.
-        - "together": "yes" if the player and companion(s) are leaving together ("we", "together", "joins me", "let's go", holding hands, walking together); otherwise "no".
+        - "with_you": Exact full names from CURRENTLY TALKING WITH or IN THE BACKGROUND who leave \(a.location) WITH the player right now, based ONLY on THE PLAYER NOW SAYS. Include someone ONLY if the player explicitly brings or invites them ("joins me", "comes with me", "with me", "we", "together", "let's go", taking their hand; note rank/role phrases like "my commanding officer" or "Commander" match that officer). If the player rallies everyone ("everyone to the galley, let's go", "both of you", "all of us"), include ALL names from CURRENTLY TALKING WITH and IN THE BACKGROUND. Return [] whenever the player goes alone ("I head down...", "I walk to...", "I head back...") without inviting anyone—EVEN IF an NPC mentioned that room in RECENT STORY.
+        - "together": "yes" ONLY if "with_you" is non-empty and the player and companion(s) are leaving together; otherwise "no".
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -3453,20 +3453,23 @@ final class StoryEngine {
             var warnEarlyActionThisTurn = false
             var unlockedMissionLeadThisTurn = false
             if var board = a.caseBoard {
-                var newlyUnlocked: [CaseClue] = []
+                var redelivered: [CaseClue] = []
+                var freshlyUnlocked: [CaseClue] = []
                 var newlyHooked: [CaseClue] = []
+                var polePartner = partnerNow
+                let presentNames = a.whereabouts.filter { $0.here != false }.map(\.name)
                 let spokeOnArrival = !(partsThisTurn?.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if !(arrivedNow && !spokeOnArrival) {
-                    newlyUnlocked += board.takeUndelivered(room: a.location, talkingTo: partnerNow)
-                    newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
+                    redelivered += board.takeUndelivered(room: a.location, talkingTo: partnerNow)
+                    freshlyUnlocked += board.unlockOpen(room: a.location, talkingTo: partnerNow, inspectedObjects: inquiryResult.targets.objects)
                 } else if !inquiryResult.targets.objects.isEmpty {
-                    newlyUnlocked += board.unlockOpen(room: a.location, talkingTo: "", inspectedObjects: inquiryResult.targets.objects)
+                    freshlyUnlocked += board.unlockOpen(room: a.location, talkingTo: "", inspectedObjects: inquiryResult.targets.objects)
                 }
                 if !pickedThisTurn.isEmpty {
-                    newlyUnlocked += board.unlockByItem(pickedThisTurn)
+                    freshlyUnlocked += board.unlockByItem(pickedThisTurn)
                 }
                 for hand in handedOverThisTurn {
-                    newlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
+                    freshlyUnlocked += board.unlockByItem(hand.item, recipient: hand.recipient)
                 }
                 // Collaborative A→B→C→D Story Poles:
                 // - Silent arrival hooks Stage A deterministically (0 ms) so the NPC greets and frames
@@ -3474,16 +3477,20 @@ final class StoryEngine {
                 // - Speaking/acting while a local pole is unseen or hooked runs 1 fast think-first
                 //   engagement check: off-topic/quirky banter (e.g. wearing a pirate hat) stays in
                 //   Stage A with living presence; engaging the dilemma resolves Stage B→C → Stage D.
-                if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow) {
+                if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
+                    let specialist = localPole.sourceName
                     if arrivedNow && !spokeOnArrival {
-                        newlyHooked += board.hookLocal(room: a.location, talkingTo: partnerNow)
+                        let hooked = board.hookLocal(room: a.location, talkingTo: partnerNow, presentPeople: presentNames)
+                        if !hooked.isEmpty, !specialist.isEmpty { polePartner = specialist }
+                        newlyHooked += hooked
                     } else if localPole.matchesObjectInspection(in: input, inspectedObjects: inquiryResult.targets.objects),
                               let resolvedPole = board.discover(id: localPole.id) {
-                        newlyUnlocked.append(resolvedPole)
+                        if !specialist.isEmpty { polePartner = specialist }
+                        freshlyUnlocked.append(resolvedPole)
                     } else {
                         let cq = CaseBoard.collaborationPrompt(
                             clue: localPole,
-                            partner: partnerNow,
+                            partner: specialist.isEmpty ? partnerNow : specialist,
                             input: input,
                             alreadyHooked: localPole.stage == .hooked
                         )
@@ -3496,10 +3503,18 @@ final class StoryEngine {
                         noteQ("turn", "Did you trigger \(localPole.title)?", craw, since: cq0)
                         guard !Task.isCancelled else { adventure = snapshot; return }
                         if CaseBoard.parseCollaboration(craw), let resolvedPole = board.discover(id: localPole.id) {
-                            newlyUnlocked.append(resolvedPole)
+                            if !specialist.isEmpty { polePartner = specialist }
+                            freshlyUnlocked.append(resolvedPole)
                         } else if localPole.stage == .unseen {
-                            newlyHooked += board.hookLocal(room: a.location, talkingTo: partnerNow)
+                            let hooked = board.hookLocal(room: a.location, talkingTo: partnerNow, presentPeople: presentNames)
+                            if !hooked.isEmpty, !specialist.isEmpty { polePartner = specialist }
+                            newlyHooked += hooked
                         }
+                    }
+                    if !polePartner.isEmpty, polePartner.caseInsensitiveCompare(partnerNow) != .orderedSame,
+                       let idx = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(polePartner) == .orderedSame }) {
+                        a.whereabouts[idx].engaged = true
+                        adventure?.whereabouts = a.whereabouts
                     }
                 }
                 if !board.resolved, !(arrivedNow && !spokeOnArrival),
@@ -3514,23 +3529,22 @@ final class StoryEngine {
                     noteQ("turn", "Did you ask about \(candidate.title)?", raw, since: q0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     if CaseBoard.parseConfrontation(raw), let unlocked = board.discover(id: candidate.id) {
-                        newlyUnlocked.append(unlocked)
+                        freshlyUnlocked.append(unlocked)
                     }
                 }
-                unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
-                pendingDeliveryClueIDsThisTurn = newlyUnlocked.map(\.id)
                 for c in newlyHooked {
                     step("Story pole [Stage A] → " + c.title)
                 }
-                for c in newlyUnlocked {
+                for c in freshlyUnlocked {
                     step("Story pole [Stage C] → " + c.title)
                 }
                 // Detect when the player gives the final order/action:
+                // - Queued redeliveries never block a finale order once the player is ready.
                 // - If ready (or already warned once about unchecked rooms): play out the complete finale.
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 if newlyHooked.isEmpty,
-                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: newlyUnlocked.count, input: input) {
+                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, input: input) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -3544,6 +3558,8 @@ final class StoryEngine {
                         if board.isReadyForFinale || board.warnedEarlyAction {
                             executingFinaleThisTurn = true
                             pendingFinaleResolutionThisTurn = true
+                            redelivered = []
+                            for idx in board.clues.indices { board.clues[idx].needsRedelivery = false }
                             board.finaleAttempts += 1
                             maxOut = max(maxOut, 650)
                             events.removeAll {
@@ -3559,6 +3575,9 @@ final class StoryEngine {
                         }
                     }
                 }
+                let newlyUnlocked = executingFinaleThisTurn ? [] : (redelivered + freshlyUnlocked)
+                unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
+                pendingDeliveryClueIDsThisTurn = freshlyUnlocked.map(\.id)
                 a.caseBoard = board
                 adventure?.caseBoard = board
                 if !newlyUnlocked.isEmpty {
@@ -3576,7 +3595,7 @@ final class StoryEngine {
                 let missionInInquiry = inquiryResult.sections.contains(where: { $0.hasPrefix("Mission & clues status") })
                 events += board.briefingLines(
                     in: a,
-                    partner: partnerNow,
+                    partner: polePartner,
                     room: a.location,
                     newlyUnlocked: newlyUnlocked,
                     newlyHooked: newlyHooked,

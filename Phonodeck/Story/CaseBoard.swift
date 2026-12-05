@@ -299,30 +299,34 @@ struct CaseBoard: Codable, Hashable {
         }
     }
 
-    /// Active `.collaborate` plot point held by `partner` in `room` — strictly the single
-    /// `nextClue` in blueprint order so plot points always happen in sequence (1 → 2 → 3 → Finale).
-    func activeLocalPole(room: String, talkingTo partner: String) -> CaseClue? {
-        guard !partner.isEmpty, let c = nextClue else { return nil }
+    /// Active `.collaborate` plot point held by `partner` (or another present specialist in `room`) —
+    /// strictly the single `nextClue` in blueprint order so plot points always happen in sequence (1 → 2 → 3 → Finale).
+    func activeLocalPole(room: String, talkingTo partner: String, presentPeople: [String] = []) -> CaseClue? {
+        guard let c = nextClue else { return nil }
         guard c.stage != .resolved
                 && c.gateKind == .collaborate
                 && c.sourceKind == .person
-                && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
                 && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
                 && (c.gateTarget.isEmpty || clue(id: c.gateTarget)?.discovered == true)
         else { return nil }
+        let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+        let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
+        guard matchesPartner || matchesPresent else { return nil }
         return c
     }
 
     /// Marks the active `.unseen` `.collaborate` plot point (`nextClue`) in `room` as `.hooked`
     /// (present in room, hidden discovery not yet triggered)—used on silent arrivals or off-topic banter.
     @discardableResult
-    mutating func hookLocal(room: String, talkingTo partner: String) -> [CaseClue] {
-        guard !partner.isEmpty, let i = nextClueIndex else { return [] }
+    mutating func hookLocal(room: String, talkingTo partner: String, presentPeople: [String] = []) -> [CaseClue] {
+        guard let i = nextClueIndex else { return [] }
         let c = clues[i]
         guard c.stage == .unseen && c.gateKind == .collaborate && c.sourceKind == .person else { return [] }
         let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
         let prereqOK = c.gateTarget.isEmpty || (clue(id: c.gateTarget)?.discovered == true)
-        guard inRoom && prereqOK && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame else { return [] }
+        let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+        let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
+        guard inRoom && prereqOK && (matchesPartner || matchesPresent) else { return [] }
         clues[i].stage = .hooked
         return [clues[i]]
     }
@@ -748,8 +752,9 @@ struct CaseBoard: Codable, Hashable {
         STORY REPLY THAT JUST PLAYED:
         \(Fovea.clip(reply, 2000))
 
-        QUESTION: Did the reply above actually tell the player the core substance of DISCOVERY EXPECTED IN REPLY (even in different words)?
-        Answer "no" if the character stalled ("stand by", "running scan now", "wait a moment") without revealing what was found.
+        QUESTION: Did the reply above share meaningful findings or direction from DISCOVERY EXPECTED IN REPLY?
+        - Answer "yes" if the character revealed the main finding or next lead (even partially, in different words, or after an opening like "running scan now..." that then reports actual results).
+        - Answer "no" ONLY if the character stalled ("stand by", "wait a moment", "I'll let you know when it finishes") or gave small talk without sharing ANY of the actual findings.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "delivered":
         {"why":"one short sentence","delivered":"yes or no"}

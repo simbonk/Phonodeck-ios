@@ -1170,6 +1170,71 @@ enum ReadChecks {
                       "hasSelfThirdPerson must flag Nadia referring to herself as 'Nadia's already'")
                 check(TestRunner.hasSelfThirdPerson(reply: goodReply, adventure: orbitWorld, focus: "Commander Tala Reyes") == nil,
                       "hasSelfThirdPerson must allow Tala speaking about Nadia")
+
+                // v15: Room-scoped VoiceCast in hasSelfThirdPerson (b2 t2 regression): Tala's "She gestures toward Oren... \"Oren's got the ship steady\""
+                // must resolve "She" uniquely to Tala on The Bridge (excluding off-room Nadia) so it never misattributes the quote to Oren.
+                let bridgeOrenReply = """
+                Commander Tala Reyes turns as you arrive. "The telemetry is critical," she says.
+
+                She gestures slightly toward the helm station where Helmsman Oren Pike sits, his sandy hair slicked back. "Oren's got the ship steady on the thrusters, but without that power shift, we're blind to the glider's final descent."
+                """
+                check(TestRunner.hasSelfThirdPerson(reply: bridgeOrenReply, adventure: orbitWorld, focus: "Commander Tala Reyes") == nil,
+                      "hasSelfThirdPerson must scope to present Bridge cast so Tala's 'Oren's got the ship steady' is not flagged as Oren speaking in 3rd person")
+
+                // v15: Active local pole matches stationed specialist even when a companion arrived alongside the player (b3 t2 regression).
+                if var orbitBoard = orbitWorld.caseBoard {
+                    _ = orbitBoard.discover(id: "orbital_decay")
+                    let engPole = orbitBoard.activeLocalPole(
+                        room: "Engineering Deck",
+                        talkingTo: "Commander Tala Reyes",
+                        presentPeople: ["Commander Tala Reyes", "Chief Engineer Nadia Koval"]
+                    )
+                    check(engPole?.id == "tractor_flare",
+                          "activeLocalPole must still match Nadia's tractor_flare in Engineering when Tala walked in too: \(String(describing: engPole?.id))")
+
+                    // v15: Redelivery prompt focuses on real stalls, not nitpicking status+result replies; queued redelivery doesn't block finale commit.
+                    _ = orbitBoard.discover(id: "tractor_flare")
+                    if let sensorClue = orbitBoard.discover(id: "pilot_motive") {
+                        let delivPrompt = CaseBoard.verifyDeliveryPrompt(clue: sensorClue, reply: "Running full bio-scan now, Captain. Two heartbeats—a young mother and her child—and the shortwave is open to a weather channel.")
+                        check(delivPrompt.contains("running scan now") && delivPrompt.contains("ONLY if the character stalled"),
+                              "verifyDeliveryPrompt must allow status-plus-results replies and only reject genuine stalls")
+                    }
+                    check(CaseBoard.shouldCheckCommit(board: orbitBoard, arrivedNow: false, spokeOnArrival: false, newlyUnlockedCount: 0, input: "I say: \"Give Nadia the green light!\""),
+                          "Finale commit check must still fire when 3/3 leads are ready (even if a prior turn queued redelivery)")
+                }
+
+                // v15: Relative room return (b6/b12 t6 regression) + tea-table proximity geometry (b11 t3 regression).
+                if var bloomsbury = PrebuiltWorlds.adventure(for: CuratedExperiences.victorianLondon, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                    // Tea table at (5,3) sits between player at (4,3) and Arthur Finch at (6,3) — 2.0 squares apart across a table.
+                    if let shop = bloomsbury.room,
+                       let arthur = shop.named("Arthur Finch") {
+                        var seatedPlayer = shop.player ?? Thing(kind: .player, name: "you", x: 4, y: 3, facing: .e)
+                        seatedPlayer.x = 4; seatedPlayer.y = 3; seatedPlayer.facing = .e
+                        let between = RoomGrid.furnitureBetween(shop, from: seatedPlayer, to: arthur)
+                        check(between?.localizedCaseInsensitiveContains("tea table") == true,
+                              "RoomGrid.furnitureBetween must detect rosewood tea table between player (4,3) and Arthur (6,3), got: \(String(describing: between))")
+                    }
+                    // Step out alone onto Great Russell Street and ask to head back inside.
+                    bloomsbury.location = "Great Russell Street"
+                    for i in bloomsbury.whereabouts.indices {
+                        bloomsbury.whereabouts[i].here = false
+                        bloomsbury.whereabouts[i].engaged = false
+                        bloomsbury.whereabouts[i].leftAt = "Pendleton's Curiosities"
+                    }
+                    let backPrompt = TurnRouter.movePrompt(
+                        in: bloomsbury,
+                        input: "I head back inside to where I started. Then I say: \"Going back to what you told me earlier—tell me more about where you grew up.\"",
+                        parts: (did: "I head back inside to where I started.", said: "Going back to what you told me earlier—tell me more about where you grew up.")
+                    )
+                    check(backPrompt.contains("PREVIOUS ROOM") && backPrompt.contains("Pendleton's Curiosities") && backPrompt.contains("back inside"),
+                          "TurnRouter.movePrompt must expose PREVIOUS ROOM and back-inside return guidance: \(backPrompt)")
+                    let aloneDecision = TurnRouter.parseDecision(
+                        #"{"why":"Player asks Beatrice about her past.","move":"stay","to":"Beatrice Pendleton","about":"none","inquiry":"yes","extra":[]}"#,
+                        in: bloomsbury
+                    )
+                    check(aloneDecision?.move == .leaveRoom,
+                          "TurnRouter.parseDecision must upgrade stay->leaveRoom when alone in a street and addressing someone inside the shop: \(String(describing: aloneDecision))")
+                }
             }
         }
 

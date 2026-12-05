@@ -336,6 +336,18 @@ enum RoomGrid {
         return nil
     }
 
+    /// Any floor furniture (bar, counter, table, console, etc., excluding rugs and items resting on furniture)
+    /// standing directly between `a` and `b` — e.g. two people seated across a tea table or café table.
+    static func furnitureBetween(_ room: Room, from a: Thing, to b: Thing) -> String? {
+        let skip = Set([a.id, b.id] + [a.on, b.on].compactMap { $0 })
+        for c in line(Cell(x: a.x, y: a.y), Cell(x: b.x, y: b.y)) {
+            if let t = room.things.first(where: { !$0.isPerson && $0.on == nil && $0.icon != "rug" && !skip.contains($0.id) && $0.cells.contains(c) }) {
+                return t.name
+            }
+        }
+        return nil
+    }
+
     /// Whether every door can still be reached from every other one.
     static func doorsConnected(_ room: Room, solid: Set<Cell>) -> Bool {
         let starts = room.doors.map { room.cells(of: $0).first ?? Cell(x: 0, y: 0) }

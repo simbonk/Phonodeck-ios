@@ -889,7 +889,15 @@ final class TestRunner {
     /// quoted dialogue (e.g. Nadia saying `"Nadia's already capped the stabilizers"`), while
     /// allowing another speaker to talk about them (`"Nadia is monitoring the ion-flare"`).
     static func hasSelfThirdPerson(reply: String, adventure a: Adventure, focus: String) -> String? {
-        let cast = VoiceCast.build(cast: a.cast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: focus)
+        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() })
+        var presentCast = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
+        if !focus.isEmpty,
+           !presentCast.contains(where: { $0.name.caseInsensitiveCompare(focus) == .orderedSame }),
+           let focusEntry = a.cast.first(where: { !$0.isPlayer && $0.name.caseInsensitiveCompare(focus) == .orderedSame }) {
+            presentCast.append(focusEntry)
+        }
+        let effectiveCast = presentCast.isEmpty ? a.cast : presentCast
+        let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: focus)
         var inQuote = false
         var currentSpeaker: String? = nil
         for para in reply.components(separatedBy: "\n\n") {
@@ -1108,10 +1116,11 @@ final class TestRunner {
             }
             if name == "near" {
                 let dist = RoomGrid.distance(p, o)
-                // Across a bar or counter from them (the bartender stays behind it) is as close as you get.
-                let across = dist <= 3.2 && after.room.flatMap { RoomGrid.wayBlocker($0, from: p, to: o) } != nil
+                // Across a bar, counter, or tea/café table from them is sitting/standing right with them.
+                let between = after.room.flatMap { RoomGrid.furnitureBetween($0, from: p, to: o) ?? RoomGrid.wayBlocker($0, from: p, to: o) }
+                let across = dist <= 3.2 && between != nil
                 return ("walked-over", "Did you walk somewhere just now?", "next to " + o.name,
-                        String(format: "%.1f squares away", dist) + (across ? ", across a counter" : ""), dist <= 1.6 || across)
+                        String(format: "%.1f squares away", dist) + (across ? ", across \(between ?? "a table")" : ""), dist <= 1.6 || across)
             }
             let ok = RoomGrid.faces(p, o)
             return ("turned-to", "Did you turn to someone else?", "facing " + o.name, ok ? "facing them" : "facing " + p.facing.word, ok)

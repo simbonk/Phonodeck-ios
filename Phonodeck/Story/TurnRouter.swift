@@ -213,6 +213,20 @@ enum TurnRouter {
         return role.isEmpty ? name : "\(name) (\(Continuity.roleLabel(role)))"
     }
 
+    /// Most recently visited room other than the current location (for relative returns like "head back inside").
+    private static func previousPlace(in a: Adventure) -> String {
+        let cur = a.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        for f in a.frames.reversed() {
+            let p = f.place.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty, p.caseInsensitiveCompare(cur) != .orderedSame { return p }
+        }
+        for r in a.rooms {
+            let p = r.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty, p.caseInsensitiveCompare(cur) != .orderedSame { return p }
+        }
+        return ""
+    }
+
     /// Connected rooms and door destinations outside the current room (e.g. "Engineering Deck; Sensor Bay").
     private static func exitsLine(in a: Adventure) -> String {
         var out: [String] = []
@@ -288,13 +302,14 @@ enum TurnRouter {
             return a.spot.isEmpty ? "here" : a.spot
         }()
         let peopleHere = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
+        let prevPlace = previousPlace(in: a)
         let exits = exitsLine(in: a)
         let elsewhere = elsewhereLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(200)), 200)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(160)), 160)
 
         var prompt = """
         Decide ONLY whether the player stays put, moves inside \(place), or leaves \(place) for another room/outside.
@@ -303,11 +318,14 @@ enum TurnRouter {
         YOU NOW: \(youLine)
         PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: "; "))
         """
+        if !prevPlace.isEmpty {
+            prompt += "\nPREVIOUS ROOM (returning / heading back inside goes here): \(prevPlace)"
+        }
         if !exits.isEmpty {
-            prompt += "\nKNOWN EXITS / OTHER ROOMS: \(exits) (you can ALSO leave for ANY unlisted room, deck, galley, quarters, shop, or outdoor place)"
+            prompt += "\nKNOWN EXITS / OTHER ROOMS: \(exits) (can also leave for any unlisted room, galley, shop, or outside)"
         }
         if !elsewhere.isEmpty {
-            prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): \(elsewhere)"
+            prompt += "\nELSEWHERE (in OTHER rooms — going to see them is ALWAYS \"leave_room\"): \(elsewhere)"
         }
         if !recentTail.isEmpty {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
@@ -317,12 +335,12 @@ enum TurnRouter {
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
-        Pick ONE value for "move":
-        - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking a question about where to go next ("Where do I go next? Engineering or the bridge?"), polite invitation questions without stepping out yet ("Would you like to step outside for a little fresh air?", "Care to grab a drink later?"), sending OTHER people somewhere WITHOUT you ("Crew, head down to engineering while I hold the bridge"), looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating/adjusting controls, a console, or an item already right in front of you ("I make the changes in the console"). If ACTION is (none) and SAID does not state that YOU yourself are walking, moving, sitting, standing, or leaving right now, ALWAYS answer "stay".
-        - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat, table, or bar ALREADY INSIDE \(place) without leaving \(place). NEVER pick "in_room" if the player heads/walks/goes to another room, deck, galley, quarters, shop, or outdoor place—even if they ALSO mention sitting down or ordering a drink once they get there (that is ALWAYS "leave_room").
-        - "leave_room": YOU yourself heading/walking/going to ANY other room, deck, galley, mess hall, quarters, shop, building, or outdoor place—WHETHER listed in KNOWN EXITS OR a brand-new unlisted place (e.g. "I head down to the galley and order a scotch", "go to the captain's quarters", "walk into the café")—OR going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or going outside. This INCLUDES spoken statements or group rallying orders in SAID where YOU go too ("Let's go to the bridge", "Everyone to the galley, let's go have drinks!", "We can go to the sensor bay", even with minor voice typos like "goto" or "sensor bed")—"let's go" / "we're going" ALWAYS includes YOU and is ALWAYS "leave_room"!
+        Check ACTION first, then SAID. Pick ONE value for "move":
+        - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, or spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto").
+        - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
+        - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes"), asking where to go, polite invitations without leaving yet ("Would you like to step outside?"), sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" checking whether the player is heading to another room (listed or unlisted)/elsewhere person, moving inside this room, or staying put, THEN set "move":
+        Output ONLY one JSON object — first write 1 short sentence in "why" checking ACTION first, THEN set "move":
         {"why":"one short sentence","move":"stay, in_room, or leave_room"}
         The form:
         """
@@ -514,13 +532,14 @@ enum TurnRouter {
             let spot = Fovea.gridSpot(a, w.name) ?? w.at
             return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
         }
+        let prevPlace = previousPlace(in: a)
         let elsewhere = elsewhereLine(in: a)
         let exits = exitsLine(in: a)
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(220)), 220)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(180)), 180)
 
         var prompt = """
         You are the turn director for an interactive voice story. Route this turn into compact JSON.
@@ -531,8 +550,9 @@ enum TurnRouter {
         PEOPLE HERE:
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
         """
-        if !exits.isEmpty { prompt += "\nKNOWN EXITS / OTHER ROOMS: " + exits + " (you can ALSO leave for ANY unlisted room, deck, galley, quarters, shop, or outdoor place)" }
-        if !elsewhere.isEmpty { prompt += "\nELSEWHERE (in OTHER rooms — going/heading over to see ANY of these people is ALWAYS \"leave_room\"): " + elsewhere }
+        if !prevPlace.isEmpty { prompt += "\nPREVIOUS ROOM (returning / heading back inside goes here): \(prevPlace)" }
+        if !exits.isEmpty { prompt += "\nKNOWN EXITS / OTHER ROOMS: " + exits + " (can also leave for any unlisted room, galley, shop, or outside)" }
+        if !elsewhere.isEmpty { prompt += "\nELSEWHERE (in OTHER rooms — going to see them is ALWAYS \"leave_room\"): " + elsewhere }
         if !a.carrying.isEmpty { prompt += "\nHOLDING: " + a.carrying.prefix(5).joined(separator: ", ") }
         if !recentTail.isEmpty { prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)" }
         prompt += "\nACTION: \(actionLine)\nSAID: \(saidLine)\n\n"
@@ -540,11 +560,11 @@ enum TurnRouter {
             ? ", or asking about mission options/status/reports/what to do next"
             : ""
         prompt += """
-        FIELDS (think briefly in "why" first, then decide in this exact order):
+        FIELDS (check ACTION first, think briefly in "why", then decide in this exact order):
         1. move:
-           - "stay": NO physical walk or posture change by YOU—pure talking/orders ("Yes", "Engage", "Masked pull green light"), asking where to go next ("Where do I go next?"), sending OTHER people somewhere WITHOUT you, looking around or looking at a screen/readout/object right here ("I look at the bio scans"), nodding, sipping, gesturing, OR operating controls/consoles in front of you. If ACTION is (none) and SAID does not state that YOU yourself are walking, sitting, standing, or leaving, ALWAYS answer "stay".
-           - "in_room": YOU physically standing up, sitting down, walking across \(place), or approaching a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place). NEVER pick "in_room" if going to another room, deck, galley, shop, or outdoor place—even if also ordering a drink or sitting down there (that is ALWAYS "leave_room").
-           - "leave_room": YOU yourself heading/walking/going to ANY other room, deck, galley, quarters, shop, or outdoor place (WHETHER listed in KNOWN EXITS OR a brand-new unlisted place!), going to see ANY person in ELSEWHERE (e.g. "head over to see Sato"), stepping through a door/lift, or going outside. This INCLUDES spoken statements or group rallying orders in SAID where YOU go too ("Let's go to the bridge", "Everyone to the galley, let's go have drinks!", "Let's head to the sensor bay together", even with minor voice typos like "goto" or "sensor bed")—"let's go" ALWAYS includes YOU and is ALWAYS "leave_room"!
+           - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, or spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto").
+           - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
+           - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes"), asking where to go, polite invitations without leaving yet, sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
         2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.
         3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
         4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you hold, earlier dialogue\(missionHint), OR inspecting/searching for clues; "no" for walking, greetings, bare orders ("Engage", "Yes"), or ordinary chat.
@@ -567,8 +587,10 @@ enum TurnRouter {
         d.to = who.to
         d.alsoTo = who.alsoTo
         d.about = who.about
-        // Hard invariant: moving toward someone stationed in ANOTHER room is always leaving the room.
-        if d.move == .inRoom, elsewherePerson(in: raw, adventure: a) != nil {
+        // Hard spatial invariant: moving toward someone stationed in ANOTHER room—or addressing
+        // an elsewhere person while alone in the current room—means leaving this room to see them.
+        let aloneHere = !a.whereabouts.contains { $0.here != false }
+        if (d.move == .inRoom || aloneHere), elsewherePerson(in: raw, adventure: a) != nil {
             d.move = .leaveRoom
         }
         let flags = parseFlags(raw)
