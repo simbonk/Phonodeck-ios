@@ -348,12 +348,12 @@ enum TurnRouter {
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
-        Check ACTION first, then SAID. Pick ONE value for "move":
-        - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto"), OR an immediate "Let's go / Move out / Right, heading up" right after JUST SAID BEFORE THIS proposed moving to another room now.
-        - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
-        - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes"), asking where to go, polite invitations without leaving yet ("Would you like to step outside?"), sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
+        Consider BOTH ACTION and SAID (in voice mode ACTION is often "(none)", so a spoken departure or group-move command where YOU go too still counts as moving!). Pick ONE value for "move":
+        - "leave_room": YOU leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken departures or group-move orders where YOU go too ("All right, everyone, to the galley, let's go!", "Let's go to the bridge", "I'm heading down to engineering", "Come on, let's step outside", even when ACTION is "(none)" or with minor voice typos like "goto"), OR an immediate "Let's go / Move out / Right, heading up" right after JUST SAID BEFORE THIS proposed moving to another room now.
+        - "in_room": YOU stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
+        - "stay": YOU remain in \(place)—talking or in-place tactical orders ("Engage", "Yes", "Fire flares"), asking questions ("Where do we go?", "What did you find in Sensor Bay?"), polite invitations waiting for an answer before leaving ("Would you like to step outside?", "Shall we go to the café?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" checking ACTION first, THEN set "move":
+        Output ONLY one JSON object — first write 1 short sentence in "why" considering both ACTION and SAID, THEN set "move":
         {"why":"one short sentence","move":"stay, in_room, or leave_room"}
         The form:
         """

@@ -309,7 +309,7 @@ enum CuratedExperiences {
 
     static var warlencourtDossier: WorldDossier {
         WorldDossier(
-            voiceAndVocabulary: "Authentic 1916 British Army & County Durham speech (151st Brigade, 8th Battalion Durham Light Infantry — all English/Northern accents). Use real Great War terms: 'marra' (mate), 'lad', 'stand-to', 'duckboards', 'parapet', 'Brodie helmet', 'SMLE rifle', 'Fullerphone', 'Aldis lamp', 'Very flare', 'Tommy cooker', 'Blighty', 'Boche', 'Snag Trench', 'Le Sars', 'Butte de Warlencourt'. NEVER use modern US military slang ('copy that', 'roger', 'sector alpha', 'radio check'). Keep tone deeply human, stoic, dark-humored, and respectful.",
+            voiceAndVocabulary: "Authentic 1916 British Army & County Durham speech (151st Brigade, 8th Battalion Durham Light Infantry — all English/Northern accents). Use real Great War terms: 'marra' (mate), 'lad', 'stand-to', 'duckboards', 'parapet', 'Brodie helmet', 'SMLE rifle', 'Fullerphone', 'Aldis lamp', 'Very flare', 'Tommy cooker', 'Blighty', 'Boche', 'Snag Trench', 'Le Sars', 'Butte de Warlencourt'. NEVER use modern US military slang or wireless voice terms ('copy that', 'roger', 'sector alpha', 'radio', 'radio burst', 'radio check'). Keep tone deeply human, stoic, dark-humored, and respectful.",
             realismFacts: [
                 "It is 04:45 AM on 5 November 1916 during the final weeks of the Battle of the Somme, in Snag Trench north-east of Le Sars in Picardy, France.",
                 "You are a Sergeant in the 1/8th Battalion, Durham Light Infantry (151st Brigade, 50th Northumbrian Division), alongside the 6th and 9th Durham battalions.",

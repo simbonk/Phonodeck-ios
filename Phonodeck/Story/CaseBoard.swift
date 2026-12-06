@@ -488,13 +488,17 @@ struct CaseBoard: Codable, Hashable {
             let isPartialOverride = discoveredCount < readyThreshold
             if !missionInInquiry, !discoveredClues.isEmpty {
                 let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 280))" }.joined(separator: " ")
-                out.append("DISCOVERED SO FAR: \(known)")
+                if isPartialOverride {
+                    out.append("DISCOVERED SO FAR (use ONLY these — the player has overruled waiting for any unchecked rooms, so ignore any earlier mention of fetching another specialist): \(known)")
+                } else {
+                    out.append("DISCOVERED SO FAR: \(known)")
+                }
             }
             if !finalePrompt.isEmpty, !isPartialOverride {
                 out.append("CLIMAX PAYOFF: \(finalePrompt)")
             }
             if isPartialOverride {
-                out.append("EXECUTE FINALE NOW (BLIND OVERRIDE ACCEPTED — PRIORITY #1): The player ALREADY heard your warning and is explicitly ordering you to act RIGHT NOW with partial intel! Do NOT refuse again, do NOT tell them to go fetch anyone else or visit another room, and do NOT spoil unchecked rooms. Obey their command immediately, carry out the maneuver right now using ONLY what has already been discovered, and bring the crisis to a complete, vivid conclusion in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
+                out.append("EXECUTE FINALE NOW (BLIND OVERRIDE ACCEPTED — PRIORITY #1): The player has made their call as commander to act right now without waiting for unchecked rooms. Have \(who) give one brief, taut nod of acceptance (never arguing, refusing, or asking for another confirmation, and never mentioning unchecked rooms or missing scans), then immediately throw the controls and carry out the maneuver right now with real tension and rough edges from acting blind, bringing the crisis to a complete, vivid conclusion in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
             } else {
                 out.append("EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave the final order—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Start the action immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to complete success and warm, settled relief in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
             }
@@ -506,7 +510,7 @@ struct CaseBoard: Codable, Hashable {
         }
 
         if resolved {
-            out.append("MISSION COMPLETE: The story's goal is already accomplished! Share warm relief and relaxed epilogue conversation—do NOT restart any countdown, invent any pending drop-down/clearance steps, or ask for another command.")
+            out.append("MISSION COMPLETE: The crisis is completely behind you! Let characters genuinely unwind, savor the relief, and follow whatever relaxed aftermath conversation or shore-leave moment the player wants next—do NOT reopen solved technical dilemmas, restart any countdown, or ask for another operational command.")
             return out
         }
 

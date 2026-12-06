@@ -1600,8 +1600,9 @@ enum ReadChecks {
                         arrivedFrom: "Signals & Aid Sap",
                         arrivedTo: "Snag Trench Fire-Bay"
                     )
-                    check(arrivedSpeak.contains("I arrive at Snag Trench Fire-Bay and meet Corporal Alfie Briggs and say to Corporal Alfie Briggs: \"Fire two green Very flares now!\""),
-                          "Fovea.playerTurn on combined action+speech arrival must place spoken line AFTER arrival: \(arrivedSpeak)")
+                    check(arrivedSpeak.contains("I arrive at Snag Trench Fire-Bay and meet Corporal Alfie Briggs, saying: \"Fire two green Very flares now!\"")
+                          && !arrivedSpeak.contains("Alfie Briggs and say to Corporal Alfie Briggs"),
+                          "Fovea.playerTurn on combined action+speech arrival must place spoken line AFTER arrival without repeating the full name twice: \(arrivedSpeak)")
                     let pureSpokenMove = Fovea.playerTurn(
                         input: "I say: \"All right, everyone, to the galley!\"",
                         parts: (did: "", said: "All right, everyone, to the galley!"),
@@ -1639,7 +1640,7 @@ enum ReadChecks {
                         _ = b21.discover(id: "orbital_decay")
                         _ = b21.discover(id: "tractor_flare")
                         let blindExec = b21.briefingLines(in: orbit17, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                        check(blindExec.contains("BLIND OVERRIDE ACCEPTED") && blindExec.contains("Do NOT refuse again") && !blindExec.contains("CLIMAX PAYOFF:"),
+                        check(blindExec.contains("BLIND OVERRIDE ACCEPTED") && blindExec.contains("never arguing, refusing") && !blindExec.contains("CLIMAX PAYOFF:"),
                               "Partial/blind finale execution (2/3 leads) must emit BLIND OVERRIDE ACCEPTED without spoiling CLIMAX PAYOFF: \(blindExec)")
                         let partialVerify = CaseBoard.verifyResolutionPrompt(objective: b21.objective, reply: "Nadia throws the breaker and fires the masked deflector pulse.", partialExecution: true)
                         check(partialVerify.contains("execute early/blind with partial intel"),
@@ -1659,6 +1660,60 @@ enum ReadChecks {
                         let keptClara = Continuity.unnamed("Gideon describes Clara Prescott's forest-green wool shawl.", in: park21, playerTold: false)
                         check(keptClara.contains("Clara Prescott"),
                               "Once revealed via inquiry, Continuity.unnamed must preserve Clara Prescott so the storyteller never invents a fake name: \(keptClara)")
+                    }
+
+                    // 12. v22: Indoor/outdoor reconciliation, measurement stripping, CastMap companion item
+                    // permanence, voice-mode movePrompt, and post-resolution aftermath unwind.
+                    let flowerShop = StoryEngine.parseSceneTransition(
+                        #"{"move":"new","place":"Flower Shop","type":"shop","indoors":"no","with_you":[],"together":"no"}"#,
+                        currentLocation: "The Velvet Lamp", visitedPlaces: ["The Velvet Lamp"], presentPeople: []
+                    )
+                    check(flowerShop?.roomType == "shop" && flowerShop?.indoors == true,
+                          "Contradictory shop + indoors:no for 'Flower Shop' must reconcile to indoors:true: \(String(describing: flowerShop))")
+                    let backAlley = StoryEngine.parseSceneTransition(
+                        #"{"move":"new","place":"Back Alley","type":"shop","indoors":"no","with_you":[],"together":"no"}"#,
+                        currentLocation: "The Velvet Lamp", visitedPlaces: ["The Velvet Lamp"], presentPeople: []
+                    )
+                    check(backAlley?.roomType == "street" && backAlley?.indoors == false,
+                          "Outdoor-named 'Back Alley' with stray type:shop + indoors:no must reconcile to street/outdoors: \(String(describing: backAlley))")
+                    let gardenFix = RoomBuilder.reconcileIndoorOutdoor(place: "Moonlit Garden", roomType: "garden", indoors: true)
+                    check(gardenFix.roomType == "garden" && !gardenFix.indoors,
+                          "Outdoor type 'garden' with indoors:true must stay outdoors: \(gardenFix)")
+                    check(RoomBuilder.indoorOnlyIcons.contains("counter") && RoomBuilder.indoorOnlyIcons.contains("bar")
+                          && !RoomBuilder.indoorOnlyIcons.contains("lamp") && !RoomBuilder.indoorOnlyIcons.contains("table"),
+                          "RoomBuilder.indoorOnlyIcons must block indoor-only fixtures while allowing outdoor lamps/tables")
+                    let cleanedDesc = StoryEngine.stripMeasurements("A narrow passage, roughly 12 by 8 meters, smelling of damp roses a few meters away.")
+                    check(!cleanedDesc.lowercased().contains("meter") && cleanedDesc.contains("damp roses"),
+                          "stripMeasurements must remove raw dimensions while preserving sensory prose: \(cleanedDesc)")
+                    if var orbit22 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let mpVoice = TurnRouter.movePrompt(
+                            in: orbit22,
+                            input: "I say: \"All right, everyone, to the galley, let's go have drinks! That's an order.\"",
+                            parts: (did: "", said: "All right, everyone, to the galley, let's go have drinks! That's an order.")
+                        )
+                        check(mpVoice.contains("voice mode ACTION is often") && !mpVoice.contains("checking ACTION first"),
+                              "TurnRouter.movePrompt must support voice-mode spoken departures without ACTION-first bias")
+                        // Companion holding & wearing must survive CastMap.reconcileRooms across drawn rooms.
+                        if let bi = orbit22.rooms.firstIndex(where: { $0.name == "The Bridge" }),
+                           let ti = orbit22.rooms[bi].things.firstIndex(where: { $0.name == "Commander Tala Reyes" }) {
+                            orbit22.rooms[bi].things[ti].holding = ["datapad", "brass key"]
+                            orbit22.rooms[bi].things[ti].wearing = "charcoal uniform jacket"
+                        }
+                        if let wi = orbit22.whereabouts.firstIndex(where: { $0.name == "Commander Tala Reyes" }) {
+                            orbit22.whereabouts[wi].place = .inRoom("Engineering Deck")
+                        }
+                        orbit22.location = "Engineering Deck"
+                        _ = CastMap.reconcileRooms(&orbit22)
+                        let movedTala = orbit22.rooms.first(where: { $0.name == "Engineering Deck" })?.named("Commander Tala Reyes")
+                        check(movedTala?.holding == ["datapad", "brass key"] && movedTala?.wearing == "charcoal uniform jacket",
+                              "CastMap.reconcileRooms must preserve companion holding and wearing across room transitions: \(String(describing: movedTala?.holding))")
+                        // Resolved CaseBoard must omit stale crisis pending/goal items in Fovea.items.
+                        orbit22.pending = ["Check shield harmonics"]
+                        orbit22.progress = ["Need Emil's bio-scan"]
+                        orbit22.caseBoard?.resolved = true
+                        let epilogueItems = Fovea.items(orbit22, input: "Let's grab a coffee.", asking: false)
+                        check(!epilogueItems.contains(where: { $0.kind == "hanging" || $0.kind == "goal" }),
+                              "Fovea.items must skip stale pre-resolution pending/goal lines once CaseBoard is resolved")
                     }
                 }
             }

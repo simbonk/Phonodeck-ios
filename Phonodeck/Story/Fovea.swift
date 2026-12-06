@@ -317,12 +317,15 @@ enum Fovea {
         } else {
             for t in Cards.props(a).prefix(4) { add("around", "Around you: " + t) }
         }
-        for p in a.pending { add("hanging", "Still hanging: " + p) }
+        let missionResolved = a.caseBoard?.resolved == true
+        if !missionResolved {
+            for p in a.pending { add("hanging", "Still hanging: " + p) }
+        }
         if !a.spot.isEmpty { add("spot", "Where you are in the room: " + a.spot) }
         if let s = a.ambience[a.location.lowercased()], !a.location.isEmpty, !s.isEmpty { add("sound", "The background: " + s) }
         if !a.body.isEmpty { add("body", "How you are: " + a.body) }
         if !a.feels.isEmpty { add("feels", "How you feel: " + a.feels) }
-        if let p = a.progress.last { add("goal", "Toward what you came for so far: " + p) }
+        if !missionResolved, let p = a.progress.last { add("goal", "Toward what you came for so far: " + p) }
         let general = a.facts.filter { f in
             !a.cast.contains { f.hasPrefix($0.name + " uses ") || Cards.mentions($0, in: f) } && !Continuity.elsewhereFact(f, in: a)
         }
@@ -600,8 +603,10 @@ enum Fovea {
                     return "\(leavePrefix) after saying \"\(cleanSaid)\", I arrive at \(arrivedTo)\(meetTarget)."
                 }
                 // Combined action + speech ("I walk to EECOM... 'Ray, can we hold...'"): arrive first, then speak in the new room.
-                let speakTarget = to.isEmpty ? "" : " to \(to)"
-                return "\(leavePrefix) (\(did)), I arrive at \(arrivedTo)\(meetTarget) and say\(speakTarget): \"\(cleanSaid)\""
+                if !meetTarget.isEmpty {
+                    return "\(leavePrefix) (\(did)), I arrive at \(arrivedTo)\(meetTarget), saying: \"\(cleanSaid)\""
+                }
+                return "\(leavePrefix) (\(did)), I arrive at \(arrivedTo) and say: \"\(cleanSaid)\""
             } else if !did.isEmpty {
                 return "\(did.hasSuffix(".") ? did : did + ".") I arrive at \(arrivedTo)\(meetTarget). (I say nothing aloud.)"
             }

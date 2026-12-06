@@ -207,7 +207,7 @@ enum TestScenarios {
 ? stayed
 ? clue missing_patrol
 ? mentions Fire-Bay|Alfie|periscope|Butte
-? no-spoiler 200 yards|Fullerphone
+? no-spoiler 200 yards|zero-line|Gird Trench
 > I climb north up the duckboard steps to Snag Trench Fire-Bay. || Alfie, let me have a look through the box periscope toward the Butte de Warlencourt. Did you spot a signal?
 ? in-room Snag Trench Fire-Bay
 ? clue crater_signal

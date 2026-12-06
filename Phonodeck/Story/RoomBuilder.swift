@@ -10,8 +10,44 @@ enum RoomBuilder {
     static let sizes: [(String, Int, Int)] = [("small", 4, 4), ("medium", 7, 6), ("large", 10, 8), ("huge", 14, 12)]
     /// In the open air: no walls, no windows, no doors drawn (the ways on are just directions).
     static let outdoor: Set<String> = ["street", "porch", "garden", "clearing", "ship's deck", "riverbank", "open air"]
+    /// Indoor-only structural fixtures that must never be placed in open-air rooms.
+    static let indoorOnlyIcons: Set<String> = ["bar", "counter", "bed", "stove", "fireplace", "piano", "desk"]
     /// Venues where seated guests sit at tables, counters, or bars rather than isolated wall chairs.
     static let diningTypes: Set<String> = ["restaurant", "café", "dining room", "bar"]
+
+    /// Reconciles an AI-provided `(roomType, indoors)` pair against the place's own name so
+    /// contradictions like `("Flower Shop", type: "shop", indoors: false)` never create an
+    /// open-air shop with counters outside, while real outdoor spots ("Back Alley") stay outdoors.
+    static func reconcileIndoorOutdoor(place: String, roomType: String, indoors: Bool?) -> (roomType: String, indoors: Bool) {
+        let namedType = Self.type(for: place)
+        let cleanType = types.contains(roomType) ? roomType : ""
+        let explicitIndoor = !cleanType.isEmpty && cleanType != "other" && !outdoor.contains(cleanType)
+        let explicitOutdoor = outdoor.contains(cleanType)
+
+        if explicitIndoor {
+            if indoors == false, outdoor.contains(namedType) {
+                return (namedType, false)
+            }
+            return (cleanType, true)
+        }
+        if explicitOutdoor {
+            if indoors == true, namedType != "other", !outdoor.contains(namedType) {
+                return (namedType, true)
+            }
+            return (cleanType, false)
+        }
+        if let ind = indoors {
+            if !ind {
+                return (outdoor.contains(namedType) ? namedType : "open air", false)
+            }
+            let resolved = (namedType != "other" && !outdoor.contains(namedType)) ? namedType : "other"
+            return (resolved, true)
+        }
+        if namedType != "other" {
+            return (namedType, !outdoor.contains(namedType))
+        }
+        return ("other", true)
+    }
 
     /// One object of a template: its name, kind and zone.
     struct Piece { var name: String; var icon: String; var zone: Zone }

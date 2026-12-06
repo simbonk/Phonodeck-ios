@@ -881,6 +881,22 @@ enum CastMap {
 
         let meFirst = Cards.first(a.playerName).lowercased()
 
+        // Snapshot existing person states across all rooms BEFORE removing departing people,
+        // so clothing, held items, feelings, and backstory persist cleanly across room transitions.
+        var existingPeople: [String: Thing] = [:]
+        for rm in a.rooms {
+            for p in rm.things where p.kind == .person {
+                let k = p.name.lowercased()
+                if let prev = existingPeople[k] {
+                    if p.holding.count > prev.holding.count || (prev.wearing.isEmpty && !p.wearing.isEmpty) {
+                        existingPeople[k] = p
+                    }
+                } else {
+                    existingPeople[k] = p
+                }
+            }
+        }
+
         // 2. Project CastMap onto EVERY drawn room in `a.rooms`.
         for ri in a.rooms.indices {
             var r = a.rooms[ri]
@@ -941,6 +957,12 @@ enum CastMap {
                     if let c = card {
                         t.wearing = c.wears
                         t.backstory = c.desc + (c.privateLife.isEmpty ? "" : " Private: " + c.privateLife)
+                    }
+                    if let carried = existingPeople[canonicalName.lowercased()] {
+                        if !carried.wearing.isEmpty { t.wearing = carried.wearing }
+                        t.holding = carried.holding
+                        if !carried.backstory.isEmpty { t.backstory = carried.backstory }
+                        if !carried.feeling.isEmpty, a.feelings[canonicalName.lowercased()] == nil { t.feeling = carried.feeling }
                     }
                     let origin = w.errand?.originRoom ?? ""
                     placeArrival(&r, &t, fromRoom: origin, preferredZoneText: w.at, isPlayerRoom: isPlayerRoom, engaged: w.engaged == true)
