@@ -197,6 +197,8 @@ final class StoryEngine {
     /// Offscreen cast members speaking over comms/radio on this turn (exempt from PresenceFilter
     /// and included in VoiceCast attribution while remaining physically in their other room).
     private(set) var commsSpeakersThisTurn: [String] = []
+    /// Most recent GridCheck report (with gated LLM away-presence verification) for the completed turn.
+    private(set) var lastGridReport: GridCheck.Report? = nil
     /// Away cast member explicitly hailed by the player over comms/radio on this turn.
     private var commsToThisTurn = ""
     /// Everyday item name parsed by the gated plausibility check (e.g. "bottle of water") to attach
@@ -1733,7 +1735,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-05-story-studio-v19"
+    static let build = "build 2026-12-06-ai-transitions-v20"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1920,10 +1922,28 @@ final class StoryEngine {
             }
         }
 
+        let rawList: [String]
+        if let arr = m["with_you"] as? [Any] {
+            rawList = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: trim) }
+        } else {
+            let single = JSONExtract.text(m["with_you"])
+            rawList = single.isEmpty ? [] : single.components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.trimmingCharacters(in: trim) }
+        }
+        let companions = Self.resolveCompanionEntries(rawList: rawList, presentPeople: presentPeople, cast: cast)
+        let togetherFlag = JSONExtract.flag(m["together"]) ?? JSONExtract.text(m["together"]).lowercased().hasPrefix("y")
+        let together = togetherFlag && !companions.isEmpty
+
+        return SceneTransition(mode: mode, place: place, roomType: roomType, indoors: indoors, companions: companions, together: together)
+    }
+
+    /// Maps raw companion entries from LLM JSON (names, roles, titles, or group words like
+    /// "everyone" / "the retired shipwright" / "my commanding officer") to canonical present cast names.
+    static func resolveCompanionEntries(rawList: [String], presentPeople: [String], cast: [LoreEntry] = []) -> [String] {
+        let trim = CharacterSet(charactersIn: " .,\"'\n")
         let presentCast = cast.filter { c in
             !c.isPlayer && presentPeople.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame })
         }
-        func resolveCompanion(_ rawEntry: String) -> [String] {
+        func resolveOne(_ rawEntry: String) -> [String] {
             let clean = (rawEntry.components(separatedBy: "(").first ?? rawEntry).trimmingCharacters(in: trim)
             let low = clean.lowercased()
                 .replacingOccurrences(of: #"^(?:the|a|an|my|your|our)\s+"#, with: "", options: .regularExpression)
@@ -1952,8 +1972,49 @@ final class StoryEngine {
             }
             return []
         }
-
         var companions: [String] = []
+        for entry in rawList {
+            for matched in resolveOne(entry) where !companions.contains(where: { $0.caseInsensitiveCompare(matched) == .orderedSame }) {
+                companions.append(matched)
+            }
+        }
+        return companions
+    }
+
+    /// Dedicated tiny AI-first companion prompt (runs ONLY when leaving a room that has NPCs present):
+    /// resolves who leaves WITH the player from any natural phrasing (name, role, pronoun, or group).
+    static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String]) -> String {
+        let roster = presentCards.map { c -> String in
+            let role = c.role.isEmpty ? "" : " (\(Continuity.roleLabel(c.role)))"
+            let engaged = engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) ? " [talking with you]" : ""
+            return "\(c.name)\(role)\(engaged)"
+        }.joined(separator: "; ")
+        return """
+        CURRENT ROOM: \(currentLocation)
+        DESTINATION: \(destination)
+        PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)
+        THE PLAYER SAYS/DOES: \(clip(input, 320))
+
+        QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
+        - Include anyone brought along by name, role, title, or phrasing such as "<name or role> and I", "we", "together", "with me", "joins me", "comes along", "take their hand", "bring <person>", or "let's go".
+        - If the player rallies everyone ("everyone", "both of you", "all of us", "come on, lads"), include ALL names in PEOPLE CURRENTLY HERE.
+        - If the player clearly goes alone ("I head down to...", "I walk back inside", "I step outside alone") without bringing anyone, return [].
+        - Copy exact full names from PEOPLE CURRENTLY HERE (without parentheses).
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill in "with_you" and "together":
+        {"why":"one short sentence","with_you":["exact full names or empty"],"together":"yes or no"}
+        The form:
+        """
+    }
+
+    static func parseCompanions(_ raw: String, presentPeople: [String], cast: [LoreEntry] = []) -> (companions: [String], together: Bool) {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        guard let obj = JSONExtract.object(plain) ?? {
+            let s = Self.salvageJSON(plain)
+            return s.isEmpty ? nil : s
+        }() else { return ([], false) }
+        let m = JSONExtract.plainKeys(obj)
+        let trim = CharacterSet(charactersIn: " .,\"'\n")
         let rawList: [String]
         if let arr = m["with_you"] as? [Any] {
             rawList = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: trim) }
@@ -1961,16 +2022,9 @@ final class StoryEngine {
             let single = JSONExtract.text(m["with_you"])
             rawList = single.isEmpty ? [] : single.components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.trimmingCharacters(in: trim) }
         }
-        for entry in rawList {
-            for matched in resolveCompanion(entry) where !companions.contains(where: { $0.caseInsensitiveCompare(matched) == .orderedSame }) {
-                companions.append(matched)
-            }
-        }
-
+        let companions = resolveCompanionEntries(rawList: rawList, presentPeople: presentPeople, cast: cast)
         let togetherFlag = JSONExtract.flag(m["together"]) ?? JSONExtract.text(m["together"]).lowercased().hasPrefix("y")
-        let together = togetherFlag && !companions.isEmpty
-
-        return SceneTransition(mode: mode, place: place, roomType: roomType, indoors: indoors, companions: companions, together: together)
+        return (companions, !companions.isEmpty && (togetherFlag || !companions.isEmpty))
     }
 
     /// Preserves the full reply when within `max` characters; if longer, keeps a brief lead plus
@@ -2371,21 +2425,17 @@ final class StoryEngine {
             return w.here != false && !f.isEmpty && f != me && f != "you"
         }.compactMap { Cards.card(for: $0, in: a) }
         let presentNames = presentCards.map(\.name)
+        let engagedNames = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
         func label(_ c: LoreEntry) -> String {
-            c.name + (c.role.isEmpty ? "" : " (" + Continuity.roleLabel(c.role) + ")")
+            let role = c.role.isEmpty ? "" : " (" + Continuity.roleLabel(c.role) + ")"
+            let engaged = engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) ? " [talking with you]" : ""
+            return c.name + role + engaged
         }
-        let talkingCards = presentCards.filter { c in
-            a.whereabouts.first(where: { $0.name.caseInsensitiveCompare(c.name) == .orderedSame })?.engaged == true
-        }
-        let backgroundCards = presentCards.filter { c in
-            !talkingCards.contains(where: { $0.id == c.id })
-        }
-        let talkingLine = talkingCards.isEmpty ? "(nobody)" : talkingCards.map(label).joined(separator: "; ")
-        let backgroundLine = backgroundCards.isEmpty ? "(nobody)" : backgroundCards.map(label).joined(separator: "; ")
+        let peopleHereLine = presentCards.isEmpty ? "(nobody)" : presentCards.map(label).joined(separator: "; ")
 
         // Previously visited rooms, newest first, NEVER including the current room.
-        // Framed clearly as "return ONLY if explicitly going back" so the model never snaps a new
-        // destination (like "We enter the restaurant") back to an earlier room (like the bookshop).
+        // Badge PREVIOUS ROOM and STARTING ROOM clearly so relative returns ("head back inside
+        // to where I started") always resolve to "return" instead of contradicting leave_room.
         var visited: [String] = []
         let recentFrames = a.frames.reversed().map(\.place)
         for p in recentFrames + a.rooms.map(\.name) {
@@ -2394,39 +2444,43 @@ final class StoryEngine {
                   !visited.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) else { continue }
             visited.append(clean)
         }
-        let visitedAnnotated: [String] = visited.map { placeName in
+        let startingRoom = a.rooms.first?.name ?? ""
+        let visitedAnnotated: [String] = visited.enumerated().map { idx, placeName in
+            var tags: [String] = []
+            if idx == 0 { tags.append("PREVIOUS ROOM") }
+            if !startingRoom.isEmpty, placeName.caseInsensitiveCompare(startingRoom) == .orderedSame {
+                tags.append("STARTING ROOM")
+            }
             let occupants = a.whereabouts.filter {
                 $0.here == false && ($0.leftAt ?? "").caseInsensitiveCompare(placeName) == .orderedSame
             }.map(\.name)
-            return occupants.isEmpty ? placeName : "\(placeName) (where \(occupants.joined(separator: ", ")) is)"
+            if !occupants.isEmpty {
+                tags.append("where \(occupants.joined(separator: ", ")) is")
+            }
+            return tags.isEmpty ? placeName : "\(placeName) (\(tags.joined(separator: " · ")))"
         }
         let visitedLine = visitedAnnotated.isEmpty ? "(none)" : visitedAnnotated.joined(separator: "; ")
         let recentGM = a.transcript.last(where: { $0.role == .gm })?.text ?? ""
         let recentBlock = recentGM.isEmpty ? "" : "\nRECENT STORY:\n" + String(recentGM.suffix(650))
 
         let prompt = """
-        You direct scene changes in an interactive audio story. Decide where the next moment takes place.
+        You direct scene changes in an interactive audio story. The router ALREADY detected that the player appears to be leaving \(a.location). Decide the exact destination room.
 
         CURRENT SCENE: \(a.location)
-        CURRENTLY TALKING WITH: \(talkingLine)
-        IN THE BACKGROUND (ALREADY HERE in \(a.location), just not in your conversation yet): \(backgroundLine)
-        CONNECTED & VISITED PLACES (pick "return" to go to ANY of these existing rooms; use the room name before any parenthesis): \(visitedLine)\(recentBlock)
+        PEOPLE HERE IN \(a.location): \(peopleHereLine)
+        CONNECTED & VISITED PLACES (pick "return" for ANY of these; copy ONLY the room name before any parenthesis): \(visitedLine)\(recentBlock)
 
         THE PLAYER NOW SAYS: \(clip(input, 360))
 
         QUESTION: Where does the next moment take place?
-        - "stay": The player stays in \(a.location). Walking over to, sitting by, handing something to, or talking to ANY person listed in CURRENTLY TALKING WITH or IN THE BACKGROUND is ALWAYS "stay"—even if their role mentions a building (e.g., walking over to "the town schoolteacher" who is sitting right here in \(a.location) is "stay", NEVER "new" to a schoolhouse!). Asking or inviting someone about going out without actually going yet is also "stay".
-        - "return": When the player goes to ANY place listed in CONNECTED & VISITED PLACES—including heading back inside / back to where they started, OR going to see a person listed in one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay", "head down to engineering" -> "Engineering Deck"). Copy ONLY the room name (without the parenthesis) from CONNECTED & VISITED PLACES. NEVER choose "return" for a place NOT on that list.
-        - "new": ONLY when the player explicitly leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, captain's quarters, observation lounge, village tavern, café, or street). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-
-        Also decide:
-        - "with_you": Exact full names from CURRENTLY TALKING WITH or IN THE BACKGROUND who leave \(a.location) WITH the player right now, based ONLY on THE PLAYER NOW SAYS. Include someone ONLY if the player explicitly brings or invites them ("joins me", "comes with me", "with me", "we", "together", "let's go", taking their hand; note rank/role phrases like "my commanding officer" or "Commander" match that officer). If the player rallies everyone ("everyone to the galley, let's go", "both of you", "all of us"), include ALL names from CURRENTLY TALKING WITH and IN THE BACKGROUND. Return [] whenever the player goes alone ("I head down...", "I walk to...", "I head back...") without inviting anyone—EVEN IF an NPC mentioned that room in RECENT STORY.
-        - "together": "yes" ONLY if "with_you" is non-empty and the player and companion(s) are leaving together; otherwise "no".
+        - "return": The player goes to ANY place in CONNECTED & VISITED PLACES—including heading back inside, returning to PREVIOUS ROOM or STARTING ROOM ("back inside to where I started"), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay"). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
+        - "new": The player leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, street, corner café, tavern, town square). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
+        - "stay": ONLY if the player is NOT actually leaving \(a.location) yet (e.g. merely approaching someone in PEOPLE HERE, or politely asking "Would you like to step outside?" without leaving). If the player says they head/walk/step back inside or out to another place, NEVER choose "stay"!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room and whether anyone in CURRENTLY TALKING WITH or IN THE BACKGROUND comes along, THEN fill in the fields:
-        {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":["exact names of who actually comes along"],"together":"yes or no"}
+        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room, THEN fill in the fields:
+        {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":[],"together":"no"}
         The form:
         """
         let q0 = Date()
@@ -2434,7 +2488,7 @@ final class StoryEngine {
             system: nil,
             prompt: prompt,
             options: .init(
-                maxTokens: 190,
+                maxTokens: 170,
                 temperature: 0.08,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.sceneTransition(types: RoomBuilder.types, people: presentNames)
@@ -2442,7 +2496,38 @@ final class StoryEngine {
         )) ?? ""
         noteQ("turn", "Where does the next scene take place?", raw, since: q0)
         guard !Task.isCancelled else { return nil }
-        return Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: presentCards)
+        guard var tr = Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: presentCards) else {
+            return nil
+        }
+
+        // Dedicated tiny AI-first companion question (runs ONLY when leaving a room with NPCs present,
+        // ~5% of turns): cleanly resolves "<name or role> and I", "we", "together", "everyone", or solo moves.
+        if tr.mode != .stay, !presentCards.isEmpty {
+            let cp = Self.companionPrompt(
+                currentLocation: a.location,
+                destination: tr.place.isEmpty ? "the next room" : tr.place,
+                input: input,
+                presentCards: presentCards,
+                engagedNames: engagedNames
+            )
+            let cq0 = Date()
+            let craw = (try? await llm.complete(
+                system: nil,
+                prompt: cp,
+                options: .init(
+                    maxTokens: 110,
+                    temperature: 0.05,
+                    repetitionPenalty: 1.0,
+                    grammar: JSONGrammar.leavingCompanions(people: presentNames)
+                )
+            )) ?? ""
+            noteQ("turn", "Who leaves with you?", craw, since: cq0)
+            guard !Task.isCancelled else { return nil }
+            let parsed = Self.parseCompanions(craw, presentPeople: presentNames, cast: presentCards)
+            tr.companions = parsed.companions
+            tr.together = parsed.together
+        }
+        return tr
     }
 
     /// Guided 2-step AI Inquiry Mode: lets the on-device model pick from concrete categories
@@ -3679,7 +3764,9 @@ final class StoryEngine {
                             clue: localPole,
                             partner: specialist.isEmpty ? partnerNow : specialist,
                             input: input,
-                            alreadyHooked: localPole.stage == .hooked
+                            alreadyHooked: localPole.stage == .hooked,
+                            arrivedNow: arrivedNow,
+                            parts: partsThisTurn
                         )
                         let cq0 = Date()
                         let craw = (try? await llm.complete(
@@ -3914,7 +4001,9 @@ final class StoryEngine {
             let sceneCtx = Fovea.sceneContext(a, arrived: arrivedNow, roomAsked: roomAsked, talk: talk,
                                               events: events, kept: kept, talkTo: talk ? (read?.to ?? "") : nil,
                                               also: alsoTo, reach: physicalThisTurn,
-                                              inquirySections: inquiryResult.sections)
+                                              inquirySections: inquiryResult.sections,
+                                              executingFinale: executingFinaleThisTurn,
+                                              aboutOther: routedThisTurn?.about ?? "")
             system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk, executingFinale: executingFinaleThisTurn)
                 + "\n\n" + sceneCtx
             lead = Fovea.playerTurn(
@@ -4128,9 +4217,30 @@ final class StoryEngine {
         // Grid check pass: verify the prose against the room grid without choking the conversation.
         // If it passes, it flies untouched; any spatial slips become gentle grounding notes for next turn.
         var gridReport: GridCheck.Report? = nil
+        lastGridReport = nil
         if !opening {
-            let gr = GridCheck.check(reply: reply, in: a, focus: focusThisTurn, commsSpeakers: commsSpeakersThisTurn)
+            var gr = GridCheck.check(reply: reply, in: a, focus: focusThisTurn, commsSpeakers: commsSpeakersThisTurn, skipAwayRegex: true)
+            let suspectedAway = GridCheck.suspectedAwayIntrusions(reply: reply, in: a, commsSpeakers: commsSpeakersThisTurn)
+            for hit in suspectedAway {
+                let vp = GridCheck.verifyAwayPresencePrompt(
+                    person: hit.name,
+                    currentRoom: a.location,
+                    elsewhereDesc: hit.locationDesc,
+                    snippet: hit.snippet
+                )
+                let v0 = Date()
+                let vraw = (try? await llm.complete(
+                    system: nil,
+                    prompt: vp,
+                    options: .init(maxTokens: 90, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.awayPresenceCheck)
+                )) ?? ""
+                noteQ("turn", "Is \(hit.name) mistakenly depicted in \(a.location)?", vraw, since: v0)
+                if GridCheck.parseAwayPresence(vraw) {
+                    gr.hardIssues.append("\(hit.name) is elsewhere (\(hit.locationDesc)).")
+                }
+            }
             gridReport = gr
+            lastGridReport = gr
             trace("CODE", "Grid check → " + gr.summary)
             a.fixes.removeAll { $0.hasPrefix(Self.checked) }
             a.fixes += continuitySlips(a, reply: reply).map { Self.checked + $0 }

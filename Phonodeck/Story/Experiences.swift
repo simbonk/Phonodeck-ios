@@ -275,7 +275,7 @@ enum CuratedExperiences {
                     detail: "Harrison's three Durham lads are still out in the dark between Snag Trench and the chalk mound of the Butte de Warlencourt, and the creeping barrage starts in 45 minutes—before risking a blind search over the parapet, climb north up the duckboard steps to Snag Trench Fire-Bay and check the mist with Corporal Alfie Briggs.",
                     sourceKind: .person, sourceName: "Captain Arthur Halstead", room: "Company Dugout", gateKind: .collaborate,
                     trigger: "Ask Captain Halstead about the missing patrol, the 05:30 barrage, the trench map, or what to do first",
-                    pull: "Head north up the duckboard steps to Snag Trench Fire-Bay to get eyes on no-man's-land and the Butte de Warlencourt with Corporal Alfie Briggs.",
+                    pull: "Captain Halstead stays by the dugout map to hold the line—he urges you to climb north up the duckboard steps right now to Snag Trench Fire-Bay and check the box periscope with Corporal Alfie Briggs.",
                     objectKeywords: ["map", "trench map", "lantern", "crate", "orders"],
                     nextPoles: ["crater_signal"]
                 ),

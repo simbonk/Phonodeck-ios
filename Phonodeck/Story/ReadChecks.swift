@@ -166,7 +166,7 @@ enum ReadChecks {
         }
 
         // All curated PrebuiltWorlds load with valid maps, casts, doors, clocks, and clean city · year badges.
-        check(CuratedExperiences.all.count == 6, "Expected 6 curated experiences, got \(CuratedExperiences.all.count)")
+        check(CuratedExperiences.all.count == 7, "Expected 7 curated experiences, got \(CuratedExperiences.all.count)")
         for exp in CuratedExperiences.all {
             let built = PrebuiltWorlds.adventure(for: exp, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""))
             check(built != nil, "PrebuiltWorlds missing for \(exp.title)")
@@ -886,7 +886,7 @@ enum ReadChecks {
                 }
                 let foveaItems = Fovea.items(staleWhere, input: "I say: \"Let's go to the sensor bay, Nadia.\"", asking: false)
                 let nadiaItem = foveaItems.first(where: { $0.kind == "other" && $0.text.contains("Nadia") })?.text ?? ""
-                check(nadiaItem.contains("at Engineering Deck") && !nadiaItem.contains("beside you"),
+                check(nadiaItem.contains("in Engineering Deck") && !nadiaItem.contains("beside you"),
                       "Fovea.items must use leftAt for elsewhere characters, never 'beside you': \(nadiaItem)")
             }
             // Sitting in the captain's command chair while facing Tala must NOT hijack focus to Oren (even when silent move leaves targetName empty!).
@@ -923,7 +923,7 @@ enum ReadChecks {
                   "TurnRouter.isTrivialStaySpeech must match bare pure-speech acks/orders only")
             if let engRoom = orbit.rooms.first(where: { $0.name == "Engineering Deck" }) {
                 let besideNadia = Placer.cells(.beside("Chief Engineer Nadia Koval"), in: engRoom, forPeople: true)
-                check(besideNadia.contains(Cell(x: 4, y: 4)) || besideNadia.contains(Cell(x: 6, y: 4)),
+                check(besideNadia.contains(Cell(x: 5, y: 4)) || besideNadia.contains(Cell(x: 7, y: 4)),
                       "Placer.cells(.beside(Nadia)) at a console/desk must allow standing on her side (y==4), got: \(besideNadia)")
                 check(StoryEngine.shouldUseQuietRebuild(lean: true, pendingNewSceneRedraw: false, hadSpecialWorldEvent: false, playerSaid: "I head down to engineering.", focus: "Chief Engineer Nadia Koval", room: engRoom, location: "Engineering Deck"),
                       "Prebuilt room arrival should use 1-call quiet rebuild instead of 12-question heavy rebuild")
@@ -1138,7 +1138,7 @@ enum ReadChecks {
 
             // Playtest suite world-matching, v13 open-wilderness transitions, reciprocal doors, & GeminiJudge parsing.
             let arcs = TestScenarios.playthroughScenarios
-            check(arcs.count == 7, "TestScenarios.playthroughScenarios should contain 7 arcs, got \(arcs.count)")
+            check(arcs.count == 8, "TestScenarios.playthroughScenarios should contain 8 arcs, got \(arcs.count)")
             if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
                let galleyArc = arcs.first(where: { $0.id == "orbit-order-and-galley" }),
                let nasaArc = arcs.first(where: { $0.id == "nasa-full" }),
@@ -1356,8 +1356,11 @@ enum ReadChecks {
                           "Player posture can be set to standing cleanly")
                     check(Continuity.speaksForPlayer("\"Computer: locate Commander Tala Reyes,\" you repeat."),
                           "Continuity.speaksForPlayer must catch '..., you repeat.'")
-                    if let eng = orbitCast.rooms.first(where: { $0.name == "Engineering Deck" }) {
-                        orbitCast.roomID = eng.id
+                    if let engIdx = orbitCast.rooms.firstIndex(where: { $0.name == "Engineering Deck" }) {
+                        if orbitCast.rooms[engIdx].player == nil {
+                            orbitCast.rooms[engIdx].things.append(Thing(kind: .player, name: "You", icon: "", x: 4, y: 4, facing: .e))
+                        }
+                        orbitCast.roomID = orbitCast.rooms[engIdx].id
                         let postureSlip = GridCheck.check(reply: "Nadia leans back in her chair. \"While I sit here holding a wrench, Captain.\"", in: orbitCast, focus: "Chief Engineer Nadia Koval")
                         check(postureSlip.softNotes.contains(where: { $0.localizedCaseInsensitiveContains("standing on the room map") }),
                               "GridCheck must flag standing NPC described as sitting: \(postureSlip.softNotes)")
@@ -1540,6 +1543,95 @@ enum ReadChecks {
                               && postPoleLines.contains("Sensor Bay"),
                               "missionInInquiry in completed Engineering Deck must directly point to Sensor Bay: \(postPoleLines)")
                     }
+
+                    // 10. v20: AI-first companion transitions, alone-in-room resolvePerson invariant,
+                    // combined move+speak CaseBoard trigger, chronological arrival playerTurn,
+                    // arrival-turn finale execution, 3rd-person inquiry isolation, and gated LLM away check.
+                    if var alonePub = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        alonePub.location = "Flower Shop"
+                        for idx in alonePub.whereabouts.indices {
+                            alonePub.whereabouts[idx].here = false
+                            alonePub.whereabouts[idx].leftAt = "The Hidden Speakeasy"
+                        }
+                        check(TurnRouter.resolvePerson("Walter Pruitt", in: alonePub, includeElsewhere: false) == nil,
+                              "TurnRouter.resolvePerson(includeElsewhere: false) must return nil when player is alone in a room")
+                        check(TurnRouter.resolvePerson("Walter Pruitt", in: alonePub, includeElsewhere: true) == "Walter Pruitt",
+                              "TurnRouter.resolvePerson(includeElsewhere: true) must still find away Walter Pruitt")
+                    }
+                    if let park = PrebuiltWorlds.adventure(for: CuratedExperiences.civilWarPark, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let parkCast = park.cast.filter { !$0.isPlayer }
+                        let parkNames = parkCast.map(\.name)
+                        let cp = StoryEngine.companionPrompt(
+                            currentLocation: park.location,
+                            destination: "Market Street",
+                            input: "The retired shipwright and I step outside to Market Street together.",
+                            presentCards: parkCast,
+                            engagedNames: ["Gideon Ames"]
+                        )
+                        check(cp.contains("Gideon Ames") && cp.contains("<name or role> and I"),
+                              "companionPrompt must list unified PEOPLE CURRENTLY HERE and teach '<name or role> and I'")
+                        let parsedRole = StoryEngine.parseCompanions(#"{"why":"The retired shipwright goes with the player.","with_you":["the retired shipwright"],"together":"yes"}"#, presentPeople: parkNames, cast: parkCast)
+                        check(parsedRole.companions == ["Gideon Ames"] && parsedRole.together,
+                              "parseCompanions must map 'the retired shipwright' to Gideon Ames: \(parsedRole)")
+                        let parsedSolo = StoryEngine.parseCompanions(#"{"why":"Player leaves alone.","with_you":[],"together":"no"}"#, presentPeople: parkNames, cast: parkCast)
+                        check(parsedSolo.companions.isEmpty && !parsedSolo.together,
+                              "parseCompanions must keep solo moves empty: \(parsedSolo)")
+                    }
+                    if let nasa20 = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
+                       let ampClue = nasa20.caseBoard?.clue(id: "amp_margin") {
+                        let cpMoveSpeak = CaseBoard.collaborationPrompt(
+                            clue: ampClue,
+                            partner: "EECOM Ray Kowalski",
+                            input: "I walk east down the glass corridor to the EECOM Simulation Bay. Then I say: \"Ray, can we hold Odyssey-4 on a 12-amp survival bus?\"",
+                            alreadyHooked: false,
+                            arrivedNow: true,
+                            parts: (did: "I walk east down the glass corridor to the EECOM Simulation Bay.", said: "Ray, can we hold Odyssey-4 on a 12-amp survival bus?")
+                        )
+                        check(cpMoveSpeak.contains("PLAYER JUST ARRIVED AND SAYS DIRECTLY TO EECOM RAY KOWALSKI")
+                              && cpMoveSpeak.contains("12-amp survival bus")
+                              && !cpMoveSpeak.contains("just announcing heading to this room"),
+                              "collaborationPrompt on arrivedNow+spoke must focus on spoken question without movement trap: \(cpMoveSpeak)")
+                    }
+                    let arrivedSpeak = Fovea.playerTurn(
+                        input: "I hurry back up to Snag Trench Fire-Bay. Then I say: \"Fire two green Very flares now!\"",
+                        parts: (did: "I hurry back up to Snag Trench Fire-Bay.", said: "Fire two green Very flares now!"),
+                        to: "Corporal Alfie Briggs",
+                        also: "",
+                        arrivedFrom: "Signals & Aid Sap",
+                        arrivedTo: "Snag Trench Fire-Bay"
+                    )
+                    check(arrivedSpeak.contains("I arrive at Snag Trench Fire-Bay and meet Corporal Alfie Briggs and say to Corporal Alfie Briggs: \"Fire two green Very flares now!\""),
+                          "Fovea.playerTurn on combined action+speech arrival must place spoken line AFTER arrival: \(arrivedSpeak)")
+                    let pureSpokenMove = Fovea.playerTurn(
+                        input: "I say: \"All right, everyone, to the galley!\"",
+                        parts: (did: "", said: "All right, everyone, to the galley!"),
+                        to: "Commander Tala Reyes",
+                        also: "",
+                        arrivedFrom: "The Bridge",
+                        arrivedTo: "Ship's galley"
+                    )
+                    check(pureSpokenMove.hasPrefix("Leaving The Bridge after saying \"All right, everyone, to the galley!\""),
+                          "Fovea.playerTurn on pure spoken group move must keep spoken line before leaving: \(pureSpokenMove)")
+                    let finaleCtx = Fovea.sceneContext(orbit17, arrived: true, roomAsked: false, talk: false, events: [], kept: [], executingFinale: true)
+                    check(finaleCtx.contains("FOR THE FINALE: use just one brisk sentence"),
+                          "Fovea.sceneContext(arrived: true, executingFinale: true) must compress arrival prose so climax fires immediately")
+                    if var orbit20 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        if let oi = orbit20.whereabouts.firstIndex(where: { $0.name == "Helmsman Oren Pike" }) {
+                            orbit20.whereabouts[oi].here = false
+                            orbit20.whereabouts[oi].leftAt = "The Bridge"
+                        }
+                        orbit20.location = "Engineering Deck"
+                        let suspected = GridCheck.suspectedAwayIntrusions(
+                            reply: "Nadia checks the console to see if Oren is live on the bridge channel.",
+                            in: orbit20,
+                            commsSpeakers: []
+                        )
+                        check(suspected.contains(where: { $0.name == "Helmsman Oren Pike" }),
+                              "suspectedAwayIntrusions must gate away-NPC narration for LLM semantic check: \(suspected)")
+                    }
+                    check(!GridCheck.parseAwayPresence(#"{"why":"Nadia is only checking Oren's comm channel on the Bridge.","physically_here":"no"}"#)
+                          && GridCheck.parseAwayPresence(#"{"why":"Oren is depicted standing inside Engineering Deck.","physically_here":"yes"}"#),
+                          "GridCheck.parseAwayPresence must cleanly separate comms/memory mentions from physical presence")
                 }
             }
         }

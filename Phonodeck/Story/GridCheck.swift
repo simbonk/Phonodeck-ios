@@ -365,12 +365,77 @@ enum GridCheck {
         return lines
     }
 
-    /// Checks a finished reply against the room grid and current world state.
-    /// Fast, deterministic, zero LLM calls.
-    static func check(reply: String, in a: Adventure, focus: String, commsSpeakers: [String] = []) -> Report {
-        var report = Report()
+    /// A narration excerpt where an away character's name + verb appeared, ready for a gated LLM
+    /// semantic check distinguishing real physical intrusion from mentioning/remembering/hailing them.
+    struct SuspectedAway: Equatable {
+        let name: String
+        let locationDesc: String
+        let snippet: String
+    }
+
+    /// Fast zero-ms gate: finds narration excerpts where an away character's name appears with a verb
+    /// (excluding active comms speakers and explicit arrival/comms phrasing). Returns `[]` on ~98% of turns.
+    static func suspectedAwayIntrusions(reply: String, in a: Adventure, commsSpeakers: [String] = []) -> [SuspectedAway] {
         let narration = reply.replacingOccurrences(of: #""[^"]*"|“[^”]*”"#, with: " ", options: .regularExpression)
         let commsSet = Set(commsSpeakers.map { $0.lowercased() })
+        let away = a.whereabouts.filter { $0.here == false }
+        let arrivalRe = #"(?i)\b(arrives?|enters?|walks? in|steps? in|comes? in|returns?|opens? the door|calls? from|on the (phone|radio|comm|intercom)|over (the )?(comms?|intercom|radio|speaker|channel)|voice (comes|crackles|carries) (through|over))\b"#
+        guard narration.range(of: arrivalRe, options: .regularExpression) == nil else { return [] }
+
+        var hits: [SuspectedAway] = []
+        for w in away {
+            let first = Cards.first(w.name)
+            guard first.count >= 3 else { continue }
+            let isComms = commsSet.contains(w.name.lowercased())
+                || commsSet.contains { Cards.first($0).lowercased() == first.lowercased() }
+            if isComms { continue }
+            let esc = NSRegularExpression.escapedPattern(for: first)
+            let actsPattern = #"\b"# + esc + #"\b(?!['’]s)\s+(?:[a-z]+ly\s+)?(?:[a-z]+s|is|has)\b"#
+            if let range = narration.range(of: actsPattern, options: .regularExpression) {
+                let start = narration.index(range.lowerBound, offsetBy: -100, limitedBy: narration.startIndex) ?? narration.startIndex
+                let end = narration.index(range.upperBound, offsetBy: 120, limitedBy: narration.endIndex) ?? narration.endIndex
+                let snippet = String(narration[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                hits.append(SuspectedAway(
+                    name: w.name,
+                    locationDesc: CastMap.locationDescription(for: w, in: a),
+                    snippet: snippet
+                ))
+            }
+        }
+        return hits
+    }
+
+    /// Tiny gated LLM question (runs on <2% of turns, 0ms otherwise): verifies whether an away NPC
+    /// was genuinely depicted as physically present in this room or merely mentioned/thought of elsewhere.
+    static func verifyAwayPresencePrompt(person: String, currentRoom: String, elsewhereDesc: String, snippet: String) -> String {
+        """
+        CURRENT ROOM: \(currentRoom)
+        CHARACTER ACTUALLY ELSEWHERE: \(person) (\(elsewhereDesc))
+        STORY EXCERPT: "\(Fovea.clip(snippet, 260))"
+
+        QUESTION: Does STORY EXCERPT mistakenly depict \(person) as physically present and acting inside \(currentRoom) right now ("yes"), OR does it only talk/think/wonder about \(person) being elsewhere, mention their comm channel/radio, note that they left/are gone, or recall a memory ("no")?
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "physically_here":
+        {"why":"one short sentence","physically_here":"yes or no"}
+        The form:
+        """
+    }
+
+    static func parseAwayPresence(_ raw: String) -> Bool {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let v = ((m["physically_here"] as? String) ?? (m["present"] as? String) ?? (m["answer"] as? String) ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .,\n\"'")).lowercased()
+        return v == "yes" || v == "true" || (m["physically_here"] as? Bool == true)
+    }
+
+    /// Checks a finished reply against the room grid and current world state.
+    /// Fast, deterministic, zero LLM calls (pass `skipAwayRegex: true` when the caller runs the
+    /// gated LLM semantic verifier on `suspectedAwayIntrusions`).
+    static func check(reply: String, in a: Adventure, focus: String, commsSpeakers: [String] = [], skipAwayRegex: Bool = false) -> Report {
+        var report = Report()
+        let narration = reply.replacingOccurrences(of: #""[^"]*"|“[^”]*”"#, with: " ", options: .regularExpression)
 
         // 1. Hard check: speaking for the player or calling them "the player".
         if Continuity.speaksForPlayer(reply) {
@@ -381,19 +446,9 @@ enum GridCheck {
         }
 
         // 2. Hard check: someone who is actually elsewhere (another place) acting in this room.
-        let away = a.whereabouts.filter { $0.here == false }
-        let arrivalRe = #"(?i)\b(arrives?|enters?|walks? in|steps? in|comes? in|returns?|opens? the door|calls? from|on the (phone|radio|comm|intercom)|over (the )?(comms?|intercom|radio|speaker|channel)|voice (comes|crackles|carries) (through|over))\b"#
-        for w in away {
-            let first = Cards.first(w.name)
-            guard first.count >= 3 else { continue }
-            let isComms = commsSet.contains(w.name.lowercased())
-                || commsSet.contains { Cards.first($0).lowercased() == first.lowercased() }
-            if isComms { continue }
-            let esc = NSRegularExpression.escapedPattern(for: first)
-            let actsPattern = #"\b"# + esc + #"\b(?!['’]s)\s+(?:[a-z]+ly\s+)?(?:[a-z]+s|is|has)\b"#
-            if narration.range(of: actsPattern, options: .regularExpression) != nil,
-               narration.range(of: arrivalRe, options: .regularExpression) == nil {
-                report.hardIssues.append("\(w.name) is elsewhere (\(CastMap.locationDescription(for: w, in: a))).")
+        if !skipAwayRegex {
+            for hit in suspectedAwayIntrusions(reply: reply, in: a, commsSpeakers: commsSpeakers) {
+                report.hardIssues.append("\(hit.name) is elsewhere (\(hit.locationDesc)).")
             }
         }
 

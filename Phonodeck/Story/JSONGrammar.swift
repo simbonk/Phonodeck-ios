@@ -629,6 +629,36 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
+    /// Dedicated tiny companion question (runs ONLY when leaving a room that has NPCs present):
+    /// decides cleanly who leaves WITH the player based on any natural phrasing (name, role, pronoun, or group).
+    static func leavingCompanions(people: [String]) -> String {
+        let who = safe(people, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("why") + " s110",
+                key("with_you") + " wy",
+                key("together") + " yn",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            who.isEmpty ? #"wy ::= "[" ws "]""# : #"wy ::= "[" ws ( nm ( "," ws nm ){0,4} )? ws "]""#,
+            who.isEmpty ? "" : choice("nm", who),
+            choice("yn", ["yes", "no"]),
+            capped("s110", 110),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Gated semantic check (runs ONLY when an away NPC's name + verb appears in narration):
+    /// distinguishes genuine spatial intrusion from merely mentioning/remembering/hailing them elsewhere.
+    static let awayPresenceCheck = [
+        "root ::= \"{\" ws " + [
+            key("why") + " s110",
+            key("physically_here") + " yn",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("yn", ["yes", "no"]),
+        capped("s110", 110),
+        common,
+    ].joined(separator: "\n")
+
     /// New-scene redraw Q1a: concise scene description and interior ambience (separate from furniture so neither truncates the other).
     static let redrawPlaceEssence = [
         "root ::= \"{\" ws " + [

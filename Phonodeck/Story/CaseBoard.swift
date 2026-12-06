@@ -492,7 +492,7 @@ struct CaseBoard: Codable, Hashable {
             if !finalePrompt.isEmpty, discoveredCount >= readyThreshold {
                 out.append("CLIMAX PAYOFF: \(finalePrompt)")
             }
-            var exec = "EXECUTE FINALE NOW: The player gave the final order! Play out the ENTIRE, vivid resolution from start to complete success in THIS single reply (about 160–240 words)—show the plan working all the way through until everyone is safe / the goal is fully accomplished, and end on warm, settled relief. NEVER stall with 'stand by', 'thirty seconds', or 'waiting for clearance/drop-down', NEVER invent extra errands or send crew to another room, and do NOT ask for another confirmation or green light at the end! Remember: write narration in second person ('you'), NEVER 'I' outside quotes."
+            var exec = "EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave the final order—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Start the action immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to complete success and warm, settled relief in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes."
             if discoveredCount < clues.count {
                 exec += " Note: some reports were never checked—reflect only what was actually discovered."
             }
@@ -643,15 +643,37 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Clean 1-question trigger check: did the player do or ask something that uncovers this plot point's hidden discovery?
-    static func collaborationPrompt(clue: CaseClue, partner: String, input: String, alreadyHooked: Bool) -> String {
+    /// Separates physical arrival/action from spoken dialogue so combined "walk in + ask specialist" turns
+    /// evaluate the player's actual question/request to `partner` instead of tripping on the walking prefix.
+    static func collaborationPrompt(
+        clue: CaseClue,
+        partner: String,
+        input: String,
+        alreadyHooked: Bool,
+        arrivedNow: Bool = false,
+        parts: (did: String, said: String)? = nil
+    ) -> String {
         let surface = clue.hook.isEmpty ? clue.title : clue.hook
         let topic = clue.trigger.isEmpty ? clue.title : clue.trigger
+        let split = TurnRouter.splitTurn(input: input, parts: parts)
+        let playerBlock: String = {
+            if arrivedNow, !split.said.isEmpty {
+                return "PLAYER JUST ARRIVED AND SAYS DIRECTLY TO \(partner.uppercased()): \"\(Fovea.clip(split.said, 240))\""
+            }
+            if !split.did.isEmpty, !split.said.isEmpty {
+                return "PLAYER ACTION: \(Fovea.clip(split.did, 150))\nPLAYER SAYS TO \(partner.uppercased()): \"\(Fovea.clip(split.said, 200))\""
+            }
+            if !split.said.isEmpty {
+                return "PLAYER SAYS TO \(partner.uppercased()): \"\(Fovea.clip(split.said, 240))\""
+            }
+            return "PLAYER ACTION: \(Fovea.clip(input, 260))"
+        }()
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
-        PLAYER NOW: \(Fovea.clip(input, 260))
+        \(playerBlock)
 
-        Decide ONLY whether the player did or asked something that reasonably matches the trigger above (including checking a relevant console/object, offering hands-on help, asking what to do, or asking \(partner) about the situation → "yes"), OR whether they are just announcing heading to this room while leaving the previous room (without yet asking or acting with \(partner)), making unrelated small talk, joking around, or doing something off-topic (→ "no").
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including asking \(partner) about the situation/options/plan, checking a relevant console/object, or offering hands-on help → "yes"), OR whether it is merely a departure remark meant for the previous room ("I'll be there in a minute"), unrelated small talk, joking around, or off-topic banter (→ "no").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}

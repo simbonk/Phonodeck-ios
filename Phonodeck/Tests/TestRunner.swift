@@ -868,11 +868,11 @@ final class TestRunner {
             out.append(("indoor-furnished", "Build the room", "indoor room has furniture (≥2 objects)", "\(room.objects.count) object(s) in \(room.name) (\(room.type))", furnished))
         }
 
-        // Spatial & reality check (speaking for the player, or an absent NPC acting in this room;
-        // respects active commsSpeakers so remote voice-only replies never false-fail).
+        // Spatial & reality check (speaking for the player, or an absent NPC physically acting here;
+        // reuses StoryEngine's gated LLM-verified GridCheck report so real gameplay & tests stay 100% in sync).
         let comms = engine.commsSpeakersThisTurn
         let focus = after.whereabouts.first(where: { $0.engaged == true })?.name ?? ""
-        let grid = GridCheck.check(reply: reply, in: after, focus: focus, commsSpeakers: comms)
+        let grid = engine.lastGridReport ?? GridCheck.check(reply: reply, in: after, focus: focus, commsSpeakers: comms)
         out.append(("grid-hard", "The reply", "no reality breaks (speaking for player / absent NPC acting here)",
                     grid.hardIssues.isEmpty ? "clean" : grid.hardIssues.joined(separator: "; "), grid.hardIssues.isEmpty))
 

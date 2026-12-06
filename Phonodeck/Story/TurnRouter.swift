@@ -149,9 +149,10 @@ enum TurnRouter {
             return nil
         }
 
+        let hasWhereabouts = !a.whereabouts.isEmpty
         let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
         let pool: [LoreEntry] = a.cast.filter { c in
-            !c.isPlayer && (includeElsewhere || hereNames.isEmpty || hereNames.contains(c.name.lowercased()))
+            !c.isPlayer && (includeElsewhere || !hasWhereabouts || hereNames.contains(c.name.lowercased()))
         }
         guard !pool.isEmpty else { return nil }
 
@@ -348,7 +349,7 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         Check ACTION first, then SAID. Pick ONE value for "move":
-        - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, or spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto").
+        - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto"), OR an immediate "Let's go / Move out / Right, heading up" right after JUST SAID BEFORE THIS proposed moving to another room now.
         - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
         - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes"), asking where to go, polite invitations without leaving yet ("Would you like to step outside?"), sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
 

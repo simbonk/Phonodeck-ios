@@ -417,7 +417,8 @@ enum Fovea {
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
         - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
-        - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
+        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """ : """
@@ -430,7 +431,8 @@ enum Fovea {
         - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting exist naturally, but if the player refers to something that clearly does not exist here, let characters push back naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
-        - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
+        - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
+        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """
@@ -471,7 +473,9 @@ enum Fovea {
     static func sceneContext(_ a: Adventure, arrived: Bool, roomAsked: Bool, talk: Bool,
                              events: [String], kept: [Item], talkTo: String? = nil,
                              also: String = "", reach showReach: Bool = false,
-                             inquirySections: [String] = []) -> String {
+                             inquirySections: [String] = [],
+                             executingFinale: Bool = false,
+                             aboutOther: String = "") -> String {
         var sections: [String] = []
 
         // 1. Who the player is with right now.
@@ -492,19 +496,25 @@ enum Fovea {
             sections.append("## RIGHT NOW\n" + ground.joined(separator: "\n"))
         }
 
-        // 3. Arriving in a new place: paint it vividly in natural order.
+        // 3. Arriving in a new place: paint it vividly in natural order (kept to 1 brief transition
+        //    sentence on finale execution so the climax fires immediately without hesitation).
         if arrived {
-            let y = year(a)
-            let time = a.storyTime.isEmpty ? (a.clock.map { Continuity.clockText($0) } ?? "") : a.storyTime
-            let when = [y, time].filter { !$0.isEmpty }.joined(separator: ", ")
-            let r = a.room.flatMap { $0.name.caseInsensitiveCompare(a.location) == .orderedSame ? $0 : nil }
-            var arrive = "ARRIVING AT " + (a.location.isEmpty ? "A NEW PLACE" : a.location.uppercased())
-                + ": bring the place to life in vivid, sensory prose ("
-                + [when.isEmpty ? "" : when, (r?.outside ?? "").isEmpty ? "" : "outside: " + clip(r!.outside, 100), (r?.inside ?? "").isEmpty ? "" : "inside: " + clip(r!.inside, 100)]
-                    .filter { !$0.isEmpty }.joined(separator: "; ")
-                + ")."
-            if let card = Cards.placeCard(a), !card.desc.isEmpty { arrive += " " + clip(card.desc, 200) }
-            sections.append(arrive)
+            if executingFinale {
+                sections.append("ARRIVING AT " + (a.location.isEmpty ? "THE SCENE" : a.location.uppercased())
+                    + " FOR THE FINALE: use just one brisk sentence for stepping into " + a.location + ", then launch straight into carrying out the player's final order all the way through to success.")
+            } else {
+                let y = year(a)
+                let time = a.storyTime.isEmpty ? (a.clock.map { Continuity.clockText($0) } ?? "") : a.storyTime
+                let when = [y, time].filter { !$0.isEmpty }.joined(separator: ", ")
+                let r = a.room.flatMap { $0.name.caseInsensitiveCompare(a.location) == .orderedSame ? $0 : nil }
+                var arrive = "ARRIVING AT " + (a.location.isEmpty ? "A NEW PLACE" : a.location.uppercased())
+                    + ": bring the place to life in vivid, sensory prose ("
+                    + [when.isEmpty ? "" : when, (r?.outside ?? "").isEmpty ? "" : "outside: " + clip(r!.outside, 100), (r?.inside ?? "").isEmpty ? "" : "inside: " + clip(r!.inside, 100)]
+                        .filter { !$0.isEmpty }.joined(separator: "; ")
+                    + ")."
+                if let card = Cards.placeCard(a), !card.desc.isEmpty { arrive += " " + clip(card.desc, 200) }
+                sections.append(arrive)
+            }
         }
 
         // 4. The person(s) you're with: living portrait (who they are, voice, motivation, relationship, inner life).
@@ -522,7 +532,7 @@ enum Fovea {
                     line += ": " + d + (d.hasSuffix(".") || d.hasSuffix("!") || d.hasSuffix("?") ? "" : ".")
                 }
                 if let c {
-                    if arrived {
+                    if arrived && !executingFinale {
                         line += presence(c)
                     } else {
                         let bits = [c.voice.isEmpty ? "" : "Voice: " + clip(c.voice, 140), c.habit.isEmpty ? "" : "Habit: " + clip(c.habit, 120)].filter { !$0.isEmpty }
@@ -536,7 +546,18 @@ enum Fovea {
                 who.append(line)
             }
             let facingWords = Continuity.wordSet(who.joined(separator: " "))
-            let kept1 = kept.filter { !Continuity.grounded($0.text, in: facingWords, share: 0.75) }
+            let askingAboutThirdParty = !aboutOther.isEmpty && !inquirySections.isEmpty
+            let kept1 = kept.filter { item in
+                guard !Continuity.grounded(item.text, in: facingWords, share: 0.75) else { return false }
+                // When Inquiry is answering a specific question about a THIRD person (e.g. Walter describing
+                // Dolores), keep the speaker's unrelated biography/name trivia out of the adjacent prompt
+                // so a small model never cross-wires the speaker's name onto the third person's pronouns.
+                if askingAboutThirdParty, item.kind == "fact",
+                   !item.text.localizedCaseInsensitiveContains(Cards.first(aboutOther)) {
+                    return false
+                }
+                return true
+            }
             if !kept1.isEmpty {
                 who += kept1.map { "- " + $0.text }
             }
@@ -551,7 +572,7 @@ enum Fovea {
             sections.append("## GROUND TRUTH FOR THIS QUESTION\n" + cleanInquiry.joined(separator: "\n\n"))
         }
 
-        // 6. Real events or lookups for this moment (only when non-empty).
+        // 6. Real events or lookups for this moment (placed last for strongest recency on finale & unlocked clues).
         let cleanEvents = events.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if !cleanEvents.isEmpty {
             sections.append("## THIS MOMENT\n" + cleanEvents.map { "- " + $0 }.joined(separator: "\n"))
@@ -562,8 +583,9 @@ enum Fovea {
 
     /// The player's actual turn as the final `user` message: clean and natural so it matches the
     /// preceding conversation history, without wrapping it in a 600-token meta-form.
-    /// When `arrivedFrom` is non-empty (`arrivedNow == true`), attributes any spoken departure line
-    /// to leaving the previous room rather than mistakenly addressing it to the new room's NPC.
+    /// Preserves chronological order: pure spoken group moves ("Everyone to the galley!") happen
+    /// while leaving, whereas combined action+speech turns ("I walk to X. 'Ray, ...'") arrive first
+    /// and speak directly to the person in the new room.
     static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String,
                            arrivedFrom: String = "", arrivedTo: String = "", commsTo: String = "") -> String {
         if !arrivedTo.isEmpty {
@@ -572,8 +594,14 @@ enum Fovea {
             let leavePrefix = arrivedFrom.isEmpty ? "Leaving the previous room" : "Leaving \(arrivedFrom)"
             let meetTarget = to.isEmpty ? "" : " and meet \(to)"
             if !said.isEmpty {
-                let actNote = did.isEmpty ? "" : " (\(did))"
-                return "\(leavePrefix)\(actNote) after saying \"\(said.replacingOccurrences(of: "\"", with: "'"))\", I arrive at \(arrivedTo)\(meetTarget)."
+                let cleanSaid = said.replacingOccurrences(of: "\"", with: "'")
+                if did.isEmpty {
+                    // Pure spoken move (e.g. "All right, everyone, to the galley!"): spoken before/while moving.
+                    return "\(leavePrefix) after saying \"\(cleanSaid)\", I arrive at \(arrivedTo)\(meetTarget)."
+                }
+                // Combined action + speech ("I walk to EECOM... 'Ray, can we hold...'"): arrive first, then speak in the new room.
+                let speakTarget = to.isEmpty ? "" : " to \(to)"
+                return "\(leavePrefix) (\(did)), I arrive at \(arrivedTo)\(meetTarget) and say\(speakTarget): \"\(cleanSaid)\""
             } else if !did.isEmpty {
                 return "\(did.hasSuffix(".") ? did : did + ".") I arrive at \(arrivedTo)\(meetTarget). (I say nothing aloud.)"
             }
