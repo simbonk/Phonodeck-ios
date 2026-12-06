@@ -417,6 +417,9 @@ struct StoryView: View {
                 targetStrip(a)
                 unifiedInputCard
             } else {
+                if !engine.handsFree {
+                    targetStrip(a)
+                }
                 TextField(engine.handsFree ? "Say \"\(Dictation.sendPhrase)\" to send" : "What do you do or say?", text: $input, axis: .vertical)
                     .lineLimit(1...5)
                     .focused($focused, equals: .single)
@@ -471,33 +474,47 @@ struct StoryView: View {
         .background(Theme.bg.overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) })
     }
 
-    /// Subtle live strip above the composer showing who you're facing and letting you turn to
-    /// anyone else in the room with a single tap.
+    /// Subtle live strip above the composer showing who you're facing, letting you turn to anyone
+    /// else in the room, or radio teammates reachable on local ship/facility comms with one tap.
     @ViewBuilder
     private func targetStrip(_ a: Adventure) -> some View {
         let here = a.whereabouts.filter { $0.here != false }
-        if !here.isEmpty {
+        let radioable = CastMap.radioablePeople(in: a)
+        if !here.isEmpty || !radioable.isEmpty {
             let active = here.first { $0.engaged == true }
+            let trimmedAction = actionInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isRadioAction = trimmedAction.lowercased().hasPrefix("i radio ")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(here, id: \.name) { w in
-                        let isActive = w.name == active?.name
+                        let isActive = w.name == active?.name && !isRadioAction
                         let label: String = {
                             let shown = a.nameless ? Continuity.unnamed(w.name, in: a) : w.name
                             return shown.caseInsensitiveCompare(w.name) == .orderedSame ? Cards.first(w.name) : shown
                         }()
                         Button {
-                            if !isActive {
-                                let target = label.hasPrefix("The ") ? "the " + String(label.dropFirst(4)) : label
-                                actionInput = "I turn to " + target
+                            let target = label.hasPrefix("The ") ? "the " + String(label.dropFirst(4)) : label
+                            if splitTyping {
+                                if w.name == active?.name {
+                                    if isRadioAction || trimmedAction.lowercased().hasPrefix("i turn to ") {
+                                        actionInput = ""
+                                    }
+                                } else {
+                                    actionInput = "I turn to " + target
+                                }
+                                focused = .say
+                            } else {
+                                if w.name != active?.name {
+                                    input = "I turn to \(target). "
+                                }
+                                focused = .single
                             }
-                            focused = .say
                         } label: {
                             HStack(spacing: 4) {
                                 Circle()
                                     .fill(isActive ? Theme.accent : Theme.dim.opacity(0.4))
                                     .frame(width: 6, height: 6)
-                                Text(isActive ? "With " + label : "Turn to " + label)
+                                Text(w.name == active?.name ? "With " + label : "Turn to " + label)
                                     .font(.caption.weight(isActive ? .semibold : .regular))
                                     .lineLimit(1)
                             }
@@ -509,6 +526,48 @@ struct StoryView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(engine.busy)
+                    }
+
+                    if !here.isEmpty && !radioable.isEmpty {
+                        Rectangle()
+                            .fill(Theme.line)
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
+                    }
+
+                    ForEach(radioable, id: \.name) { w in
+                        let label = Cards.first(w.name)
+                        let radioCmd = "I radio " + label
+                        let isSelected = splitTyping
+                            ? trimmedAction.caseInsensitiveCompare(radioCmd) == .orderedSame
+                            : input.lowercased().hasPrefix("i radio " + label.lowercased())
+                        let roomHint = w.place?.roomName ?? w.leftAt ?? ""
+                        Button {
+                            if splitTyping {
+                                actionInput = isSelected ? "" : radioCmd
+                                focused = .say
+                            } else {
+                                input = isSelected ? "" : "\(radioCmd): "
+                                focused = .single
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "wave.3.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Theme.accent : Theme.dim)
+                                Text("Radio " + label)
+                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(isSelected ? Theme.fg : Theme.dim)
+                            .background(isSelected ? Theme.accent.opacity(0.14) : Theme.panel, in: Capsule())
+                            .overlay(Capsule().stroke(isSelected ? Theme.accent.opacity(0.45) : Theme.line, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.busy)
+                        .accessibilityLabel(roomHint.isEmpty ? "Radio \(label)" : "Radio \(label) in \(roomHint)")
                     }
                 }
             }

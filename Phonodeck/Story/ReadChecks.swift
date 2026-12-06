@@ -1715,6 +1715,83 @@ enum ReadChecks {
                         check(!epilogueItems.contains(where: { $0.kind == "hanging" || $0.kind == "goal" }),
                               "Fovea.items must skip stale pre-resolution pending/goal lines once CaseBoard is resolved")
                     }
+
+                    // 13. v23: Local team Radio pill rules (hasComms, canRadio, radioablePeople),
+                    // pure comms routing (no false leave_room teleports), name-mashup rejection,
+                    // and ON THE COMM LINK voice grounding.
+                    if var orbit23 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        check(CastMap.hasComms(in: orbit23), "The Quiet Orbit must support ship comms")
+                        let radioNames = CastMap.radioablePeople(in: orbit23).map(\.name)
+                        check(radioNames.contains("Chief Engineer Nadia Koval")
+                              && radioNames.contains("Dr. Emil Sato")
+                              && !radioNames.contains("Commander Tala Reyes")
+                              && !radioNames.contains("Helmsman Oren Pike"),
+                              "On The Bridge, radioablePeople must list away crew (Nadia, Emil) and exclude people already here: \(radioNames)")
+                        // Hard boundary rules: cannot radio someone on another ship, hostile/enemy, or offstage glider pilot.
+                        orbit23.lore.append(LoreEntry(name: "Captain Vance", kind: .person, desc: "Commander aboard another ship in outer orbit", role: "Rival captain on another ship"))
+                        orbit23.whereabouts.append(Whereabout(name: "Captain Vance", at: "another ship", here: false, leftAt: "Engineering Deck", engaged: false, place: .inRoom("Engineering Deck")))
+                        orbit23.lore.append(LoreEntry(name: "Kael", kind: .person, desc: "Pilot of the primitive glider above Caldera IV", role: "Uncontacted glider pilot"))
+                        orbit23.whereabouts.append(Whereabout(name: "Kael", at: "in the upper atmosphere", here: false, engaged: false, place: .offstage("primitive glider")))
+                        let filteredRadio = CastMap.radioablePeople(in: orbit23).map(\.name)
+                        check(!filteredRadio.contains("Captain Vance") && !filteredRadio.contains("Kael"),
+                              "radioablePeople must exclude people on another ship and uncontacted/offstage pilots: \(filteredRadio)")
+                        // Pure radio calls must stay put in 0 ms (never trigger leave_room), while walking still moves.
+                        check(TurnRouter.isPureCommsCall(
+                            input: "I say: \"Bridge to engineering: Nadia you have my permission to continue.\"",
+                            parts: (did: "", said: "Bridge to engineering: Nadia you have my permission to continue."),
+                            in: orbit23
+                        ) == "Chief Engineer Nadia Koval",
+                              "Pure comms hail 'Bridge to engineering: Nadia...' must stay put and target Nadia")
+                        check(TurnRouter.isPureCommsCall(
+                            input: "I radio Nadia. Then I say: \"Are you aware of what's happening?\"",
+                            parts: (did: "I radio Nadia", said: "Are you aware of what's happening?"),
+                            in: orbit23
+                        ) == "Chief Engineer Nadia Koval",
+                              "Radio pill command 'I radio Nadia' must stay put and target Nadia")
+                        check(TurnRouter.isPureCommsCall(
+                            input: "I say: \"Bridge to Sensor Bay, what are you reading?\"",
+                            parts: (did: "", said: "Bridge to Sensor Bay, what are you reading?"),
+                            in: orbit23
+                        ) == "Dr. Emil Sato",
+                              "Station callsign 'Bridge to Sensor Bay' must resolve to stationed teammate Dr. Emil Sato")
+                        check(TurnRouter.isPureCommsCall(
+                            input: "I walk north to Engineering Deck. Then I say: \"Bridge to engineering, I'm on my way!\"",
+                            parts: (did: "I walk north to Engineering Deck.", said: "Bridge to engineering, I'm on my way!"),
+                            in: orbit23
+                        ) == nil,
+                              "Walking to Engineering Deck while announcing over comms must NOT be blocked from moving")
+                        // Cross-character name mashup ("Nadia Reyes") must NOT drag Commander Tala Reyes!
+                        let mashupComp = StoryEngine.resolveCompanionEntries(
+                            rawList: ["Nadia Reyes"],
+                            presentPeople: ["Commander Tala Reyes", "Helmsman Oren Pike"],
+                            cast: orbit23.cast
+                        )
+                        check(mashupComp.isEmpty && TurnRouter.resolvePerson("Nadia Reyes", in: orbit23, includeElsewhere: false) == nil,
+                              "Cross-character mashup 'Nadia Reyes' must never match Commander Tala Reyes: \(mashupComp)")
+                        // Comms speaker card & CaseBoard radio call guidance.
+                        let commsCtx = Fovea.sceneContext(orbit23, arrived: false, roomAsked: false, talk: false, events: [], kept: [], commsSpeakers: ["Chief Engineer Nadia Koval"])
+                        check(commsCtx.contains("## ON THE COMM LINK") && commsCtx.contains("Chief Engineer Nadia Koval") && commsCtx.contains("Voice:"),
+                              "Fovea.sceneContext(commsSpeakers:) must include ON THE COMM LINK voice card for Nadia")
+                        if var b23 = orbit23.caseBoard {
+                            _ = b23.discover(id: "orbital_decay")
+                            let radioBrief = b23.briefingLines(in: orbit23, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], commsTo: "Chief Engineer Nadia Koval").joined(separator: "\n")
+                            check(radioBrief.contains("RADIO CALL WITH NADIA") && !radioBrief.contains("Have Tala answer"),
+                                  "CaseBoard.briefingLines(commsTo:) must let Nadia answer her own radio call: \(radioBrief)")
+                        }
+                    }
+                    if let nasa23 = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let nasaRadio = CastMap.radioablePeople(in: nasa23).map(\.name)
+                        check(CastMap.hasComms(in: nasa23) && nasaRadio.contains("EECOM Ray Kowalski") && nasaRadio.contains("Dr. Hannah Cho"),
+                              "NASA Tranquility Loop must allow radioing Ray and Dr. Hannah Cho over Flight loop: \(nasaRadio)")
+                    }
+                    if let war23 = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        check(!CastMap.hasComms(in: war23) && CastMap.radioablePeople(in: war23).isEmpty,
+                              "1916 Butte de Warlencourt trenches must NOT enable voice radio pills")
+                    }
+                    if let bar23 = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        check(!CastMap.hasComms(in: bar23) && CastMap.radioablePeople(in: bar23).isEmpty,
+                              "1925 Speakeasy must NOT enable voice radio pills")
+                    }
                 }
             }
         }

@@ -479,7 +479,8 @@ struct CaseBoard: Codable, Hashable {
         newlyHooked: [CaseClue] = [],
         executingFinale: Bool = false,
         warnEarlyAction: Bool = false,
-        missionInInquiry: Bool = false
+        missionInInquiry: Bool = false,
+        commsTo: String = ""
     ) -> [String] {
         var out: [String] = []
         let who = partner.isEmpty ? "the character" : Cards.first(partner)
@@ -517,7 +518,24 @@ struct CaseBoard: Codable, Hashable {
         if warnEarlyAction {
             let pending = pendingLeadsSummary(in: a, excluding: room)
             let uncheckedText = pending.isEmpty ? "another room" : pending
-            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly—do NOT launch yet—remind them \(uncheckedText) still hasn't reported in, and ask once if they want to check there first or proceed anyway.")
+            out.append("EARLY COMMAND — WARN ONCE IN CHARACTER: The player is giving the go-ahead before checking \(uncheckedText). Have \(who) pause calmly—do NOT start or engage the final sequence yet—explicitly mention aloud in spoken quotes that \(uncheckedText) still hasn't reported in, and ask once if they want to check there first or proceed blind anyway.")
+            return out
+        }
+
+        // Outgoing radio/comms call to an away officer: let THAT officer answer directly over the
+        // speaker in their own voice without spoiling their room's hidden breakthrough remotely or
+        // letting a local bystander hijack the call.
+        if !commsTo.isEmpty, newlyUnlocked.isEmpty {
+            let remoteName = Cards.first(commsTo)
+            if let next = nextClue,
+               !next.discovered,
+               next.sourceName.caseInsensitiveCompare(commsTo) == .orderedSame {
+                let surface = next.hook.isEmpty ? next.hint : next.hook
+                let destRoom = next.room.isEmpty ? "their station" : next.room
+                out.append("RADIO CALL WITH \(remoteName.uppercased()): Have \(remoteName) answer directly over the comm speaker in their own voice (do NOT let someone else in \(room) hijack the reply!). \(remoteName) is busy with the hands-on situation in \(destRoom) (\(Fovea.clip(surface, 170)))—let them react naturally, keep the hidden breakthrough secret over comms, and ask you to come to \(destRoom) in person so you can work through it together.")
+            } else {
+                out.append("RADIO CALL WITH \(remoteName.uppercased()): Have \(remoteName) answer directly over the comm speaker in their own voice (VOICE ONLY—they are NOT in \(room)), keeping any undiscovered secrets in their room unspoiled.")
+            }
             return out
         }
 

@@ -579,15 +579,90 @@ enum CastMap {
 
     // MARK: - Offscreen Errand Progression (0 LLM calls)
 
-    /// Detects whether the current story world supports remote ship/radio/phone comms.
+    /// Detects whether the current story world supports two-way remote crew/team comms
+    /// (ship intercom, flight headsets, walkie-talkies, phones), while avoiding false positives
+    /// on pre-radio eras (e.g. 1916 trenches) or non-comms words like river "bridge" or jazz "radio".
     static func hasComms(in a: Adventure) -> Bool {
         let blob = ([a.setup.world, a.setup.describe, a.bible]
             + a.facts
             + a.rooms.flatMap { [$0.inside, $0.sound] + $0.objects.map { $0.name + " " + $0.makeup } })
             .joined(separator: " ")
             .lowercased()
-        let pattern = #"\b(comms?|comm\s*keys?|intercom|starship|bridge|vessel|spaceship|spacecraft|radio|shortwave|walkie|transceiver|headset|telephone|phone|smartphone|cellphone|pager)\b"#
+        let noCommsPattern = #"\b(no\s+(?:portable\s+)?(?:voice\s+)?(?:wireless|radio|comms)|without\s+(?:radio|comms)|pre-radio|comms\s+(?:are\s+)?(?:offline|down|dead))\b"#
+        if blob.range(of: noCommsPattern, options: .regularExpression) != nil {
+            return false
+        }
+        let pattern = #"\b(comms?|comm\s*(?:keys?|link|station|channel|badge)|intercom|flight\s+loop|headset|starship|spaceship|spacecraft|mission\s+control|mocr|two-way\s+radio|radio\s+(?:channel|link|set|net|loop)|shortwave\s+(?:receiver|transceiver|radio)|walkie[\s-]?talkie|transceiver|smartphone|cellphone|pager)\b"#
         return blob.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// True when an away character can realistically be reached over local ship/facility/team comms:
+    /// - The world supports two-way comms (`hasComms`).
+    /// - They are currently away from the player's room (present people use `With` / `Turn to`).
+    /// - They are in a known local room/transit of this ship or facility (not `.offstage` or on another ship/craft).
+    /// - They are on your crew/team/network (never enemies, rivals, uncontacted outsiders, bystanders, or another ship).
+    static func canRadio(_ w: Whereabout, in a: Adventure) -> Bool {
+        guard hasComms(in: a), w.here == false else { return false }
+        let meFirst = Cards.first(a.playerName).lowercased()
+        let wFirst = Cards.first(w.name).lowercased()
+        guard !wFirst.isEmpty, wFirst != meFirst, wFirst != "you" else { return false }
+
+        // Must be physically located in a local room or moving between local rooms (never offstage/remote ship).
+        let localRoomName: String
+        switch w.place {
+        case .inRoom(let roomName):
+            localRoomName = roomName
+        case .inTransit(_, let toRoom, _):
+            localRoomName = toRoom
+        case .offstage, .none:
+            if let left = w.leftAt, !left.isEmpty,
+               w.at.caseInsensitiveCompare("gone out") != .orderedSame {
+                localRoomName = left
+            } else {
+                return false
+            }
+        }
+        let knownLocalRooms: [String] = a.rooms.map(\.name)
+            + a.rooms.flatMap { $0.doors.map(\.leadsTo) }
+            + a.places
+        let isLocalRoom = !localRoomName.isEmpty && knownLocalRooms.contains {
+            !$0.isEmpty && ($0.caseInsensitiveCompare(localRoomName) == .orderedSame
+                || $0.localizedCaseInsensitiveContains(localRoomName)
+                || localRoomName.localizedCaseInsensitiveContains($0))
+        }
+        guard isLocalRoom else { return false }
+
+        let card = Cards.card(for: w, in: a)
+        let canonical = card?.name ?? w.name
+        if a.nameless, let card, !card.known, !card.byPlayer { return false }
+
+        // Hard exclusion: never radio anyone on another ship/craft, hostile/enemy, outsider, or offline.
+        let profile = [canonical, card?.role ?? "", card?.desc ?? "", card?.ties ?? "", w.at, localRoomName]
+            .joined(separator: " ")
+            .lowercased()
+        let blockedPattern = #"\b(another\s+(?:ship|vessel|craft|boat|station)|other\s+(?:ship|vessel|craft)|enemy|hostile|adversary|villain|rival|pirate|raider|alien|uncontacted|glider\s+pilot|primitive\s+glider|off-ship|off\s+ship|not\s+on\s+(?:your|the)\s+team|prisoner|captive|suspect|stranger|outsider|bystander|patron|customer|waiter|bartender|shopkeeper|no\s+comms|comms\s+offline|signal\s+lost|out\s+of\s+range)\b"#
+        if profile.range(of: blockedPattern, options: .regularExpression) != nil {
+            return false
+        }
+
+        // Positive team/crew/network membership: ally setup, dossier cast, crew/team role, or stationed in a drawn ship room.
+        let allies = a.setup.allies.lowercased()
+        let firstLow = Cards.first(canonical).lowercased()
+        let inAllies = !allies.isEmpty && (allies.contains(canonical.lowercased()) || (firstLow.count >= 3 && allies.contains(firstLow)))
+        let inDossier = a.setup.dossier?.characters.contains {
+            $0.name.caseInsensitiveCompare(canonical) == .orderedSame
+                || Cards.first($0.name).caseInsensitiveCompare(Cards.first(canonical)) == .orderedSame
+        } ?? false
+        let inDrawnShipRoom = a.rooms.contains { $0.name.caseInsensitiveCompare(localRoomName) == .orderedSame }
+        let teamRolePattern = #"\b(officer|commander|captain|engineer|helmsman|science|doctor|surgeon|flight|capcom|eecom|fido|crew|crewmate|pilot|navigator|medic|specialist|lieutenant|ensign|sergeant|corporal|agent|detective|partner|teammate|colleague|technician|operator|analyst|security|comms|dispatch|chief)\b"#
+        let hasTeamRole = profile.range(of: teamRolePattern, options: .regularExpression) != nil
+        return inAllies || inDossier || hasTeamRole || inDrawnShipRoom
+    }
+
+    /// Away teammates/crew currently reachable over local ship/facility comms, in stable cast order.
+    static func radioablePeople(in a: Adventure) -> [Whereabout] {
+        guard hasComms(in: a) else { return [] }
+        return a.whereabouts.filter { canRadio($0, in: a) }
     }
 
     /// Starts a summoned away character walking toward `targetRoom` (e.g. ordered over comms

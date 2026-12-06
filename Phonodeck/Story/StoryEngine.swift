@@ -1739,7 +1739,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-06-ai-polish-v22"
+    static let build = "build 2026-12-06-ai-polish-v23"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1976,7 +1976,14 @@ final class StoryEngine {
                 return presentPeople
             }
             let byName = Looks.person(clean, in: presentPeople)
-            if !byName.isEmpty { return [byName] }
+            if !byName.isEmpty {
+                let tokens = low.split(separator: " ").map(String.init)
+                let byFirst = Cards.first(byName).lowercased()
+                let isMashup = tokens.count >= 2 && tokens[0].count >= 3 && tokens[0] != byFirst
+                    && cast.contains { !$0.isPlayer && $0.name.caseInsensitiveCompare(byName) != .orderedSame && Cards.first($0.name).lowercased() == tokens[0] }
+                if !isMashup { return [byName] }
+                return []
+            }
             if !presentCast.isEmpty, low.count >= 2 {
                 let roleHits = presentCast.filter { c in
                     let role = Continuity.roleLabel(c.role).lowercased()
@@ -2277,13 +2284,21 @@ final class StoryEngine {
             )) ?? ""
             noteQ("turn", "Route turn", raw, since: q0)
             guard !Task.isCancelled else { return nil }
-            return TurnRouter.parseDecision(raw, in: a, input: input)
+            var combined = TurnRouter.parseDecision(raw, in: a, input: input)
+            if let pureComms = TurnRouter.isPureCommsCall(input: input, parts: parts, in: a) {
+                combined.move = .stay
+                combined.commsTo = pureComms
+                combined.to = ""
+                combined.alsoTo = ""
+            }
+            return combined
         }
 
         var decision = TurnRouter.Decision()
+        let pureCommsTarget = TurnRouter.isPureCommsCall(input: input, parts: parts, in: a)
 
         // Q1: Movement / posture / room-exit check (think-first + context-aware via lastReply).
-        if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
+        if pureCommsTarget != nil || TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
             decision.move = .stay
         } else {
             let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts, lastReply: lastReply)
@@ -2308,8 +2323,10 @@ final class StoryEngine {
             return decision
         }
 
-        // Q2: Target / about check (think-first + context-aware; skip in 0 ms when nobody or solo NPC).
-        if herePeople.count == 1 && elsewherePeople.isEmpty {
+        // Q2: Target / about check (think-first + context-aware; skip in 0 ms on pure radio calls or solo NPC).
+        if let pureCommsTarget {
+            decision.commsTo = pureCommsTarget
+        } else if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
             let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts, lastReply: lastReply)
@@ -2520,7 +2537,7 @@ final class StoryEngine {
         )) ?? ""
         noteQ("turn", "Where does the next scene take place?", raw, since: q0)
         guard !Task.isCancelled else { return nil }
-        guard var tr = Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: presentCards) else {
+        guard var tr = Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: a.cast) else {
             return nil
         }
 
@@ -2547,7 +2564,7 @@ final class StoryEngine {
             )) ?? ""
             noteQ("turn", "Who leaves with you?", craw, since: cq0)
             guard !Task.isCancelled else { return nil }
-            let parsed = Self.parseCompanions(craw, presentPeople: presentNames, cast: presentCards)
+            let parsed = Self.parseCompanions(craw, presentPeople: presentNames, cast: a.cast)
             tr.companions = parsed.companions
             tr.together = parsed.together
         }
@@ -3931,7 +3948,7 @@ final class StoryEngine {
                 }
                 let missionInInquiry = inquiryResult.sections.contains(where: { $0.hasPrefix("Mission & clues status") })
                 let nextInOtherRoom = board.nextClue.map { !$0.room.isEmpty && $0.room.caseInsensitiveCompare(a.location) != .orderedSame } ?? false
-                if missionInInquiry && newlyUnlocked.isEmpty && (board.isReadyForFinale || nextInOtherRoom) {
+                if warnEarlyActionThisTurn || (missionInInquiry && newlyUnlocked.isEmpty && (board.isReadyForFinale || nextInOtherRoom)) {
                     missionGuidanceThisTurn = true
                 }
                 events += board.briefingLines(
@@ -3942,7 +3959,8 @@ final class StoryEngine {
                     newlyHooked: newlyHooked,
                     executingFinale: executingFinaleThisTurn,
                     warnEarlyAction: warnEarlyActionThisTurn,
-                    missionInInquiry: missionInInquiry
+                    missionInInquiry: missionInInquiry,
+                    commsTo: commsToThisTurn
                 )
             } else if !a.activeThreads.isEmpty {
                 events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
@@ -4048,7 +4066,8 @@ final class StoryEngine {
                                               also: alsoTo, reach: physicalThisTurn,
                                               inquirySections: inquiryResult.sections,
                                               executingFinale: executingFinaleThisTurn,
-                                              aboutOther: routedThisTurn?.about ?? "")
+                                              aboutOther: routedThisTurn?.about ?? "",
+                                              commsSpeakers: commsSpeakersThisTurn)
             system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk, executingFinale: executingFinaleThisTurn)
                 + "\n\n" + sceneCtx
             lead = Fovea.playerTurn(

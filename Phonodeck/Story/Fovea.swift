@@ -478,7 +478,8 @@ enum Fovea {
                              also: String = "", reach showReach: Bool = false,
                              inquirySections: [String] = [],
                              executingFinale: Bool = false,
-                             aboutOther: String = "") -> String {
+                             aboutOther: String = "",
+                             commsSpeakers: [String] = []) -> String {
         var sections: [String] = []
 
         // 1. Who the player is with right now.
@@ -567,6 +568,31 @@ enum Fovea {
             sections.append("## WHO YOU'RE WITH\n" + who.joined(separator: "\n"))
         } else if !kept.isEmpty {
             sections.append("## RELEVANT DETAILS\n" + kept.map { "- " + $0.text }.joined(separator: "\n"))
+        }
+
+        // 4b. Active remote speaker(s) on the comm/radio link: give the storyteller their authentic
+        //     voice and station so radio replies sound unmistakably like that character (voice only).
+        if !commsSpeakers.isEmpty {
+            var commLines: [String] = []
+            for speaker in commsSpeakers {
+                guard !faced.contains(where: { $0.name.caseInsensitiveCompare(speaker) == .orderedSame }) else { continue }
+                let c = a.cast.first { $0.name.caseInsensitiveCompare(speaker) == .orderedSame }
+                let name = c?.name ?? speaker
+                let w = a.whereabouts.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                let station = w?.place?.roomName ?? w?.leftAt ?? "another station"
+                var line = "\(name)"
+                if let role = c?.role, !role.isEmpty { line += " (\(role))" }
+                let pr = Cards.pronoun(name, in: a)
+                if !pr.isEmpty { line += ", \(pr)" }
+                line += " [in \(station), voice over speaker only]:"
+                if let c, !c.desc.isEmpty { line += " " + clip(c.desc, 140) }
+                if let c, !c.voice.isEmpty { line += " Voice: " + clip(c.voice, 110) + "." }
+                if let c, !c.wants.isEmpty { line += " Focus: " + clip(c.wants, 110) + "." }
+                commLines.append("- " + line)
+            }
+            if !commLines.isEmpty {
+                sections.append("## ON THE COMM LINK (VOICE ONLY — NOT IN THIS ROOM)\n" + commLines.joined(separator: "\n"))
+            }
         }
 
         // 5. Guided Inquiry Mode ground truth (exact outfits, sightlines, ties, object cards, or recalled dialogue).

@@ -165,16 +165,28 @@ enum TurnRouter {
         if let hit = pool.first(where: { $0.name.caseInsensitiveCompare(beforeParen) == .orderedSame }) {
             return hit.name
         }
-        // 3. Exact first name or surname
+        // 3. Exact first name or surname (rejecting cross-character mashups like "Nadia Reyes" -> "Tala Reyes").
         let bare = beforeParen.lowercased()
             .replacingOccurrences(of: #"^(?:the|a|an|mr\.?|mrs\.?|ms\.?|miss)\s+"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bareTokens = bare.split(separator: " ").map(String.init)
+        let nonPlayerAll = a.cast.filter { !$0.isPlayer }
+        func isMashup(_ candidate: LoreEntry) -> Bool {
+            guard bareTokens.count >= 2 else { return false }
+            let lead = bareTokens[0]
+            let candFirst = Cards.first(candidate.name).lowercased()
+            guard lead.count >= 3, lead != candFirst else { return false }
+            return nonPlayerAll.contains { other in
+                other.name.caseInsensitiveCompare(candidate.name) != .orderedSame
+                    && Cards.first(other.name).lowercased() == lead
+            }
+        }
         if bare.count >= 2 {
             let firstMatches = pool.filter { Cards.first($0.name).lowercased() == bare }
             if firstMatches.count == 1 { return firstMatches[0].name }
             let lastMatches = pool.filter {
                 let parts = $0.name.split(separator: " ")
-                return parts.count >= 2 && parts.last?.lowercased() == bare
+                return parts.count >= 2 && parts.last?.lowercased() == bare && !isMashup($0)
             }
             if lastMatches.count == 1 { return lastMatches[0].name }
         }
@@ -189,9 +201,9 @@ enum TurnRouter {
             }
             if roleMatches.count == 1 { return roleMatches[0].name }
         }
-        // 5. Substring of full name (unique match)
+        // 5. Substring of full name (unique match, excluding cross-character mashups)
         if bare.count >= 3 {
-            let subMatches = pool.filter { $0.name.lowercased().contains(bare) }
+            let subMatches = pool.filter { $0.name.lowercased().contains(bare) && !isMashup($0) }
             if subMatches.count == 1 { return subMatches[0].name }
         }
         return nil
@@ -343,6 +355,9 @@ enum TurnRouter {
         if !recentTail.isEmpty {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
+        let commsStayNote = CastMap.hasComms(in: a)
+            ? " Hailing or talking to someone in another room over ship/team radio or comms (\"Bridge to engineering...\", \"I radio Nadia\", \"Calling Emil on comms\") is ALWAYS \"stay\" unless YOU explicitly say you walk/head/go to that room yourself!"
+            : ""
         prompt += """
 
         ACTION: \(actionLine)
@@ -351,7 +366,7 @@ enum TurnRouter {
         Consider BOTH ACTION and SAID (in voice mode ACTION is often "(none)", so a spoken departure or group-move command where YOU go too still counts as moving!). Pick ONE value for "move":
         - "leave_room": YOU leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken departures or group-move orders where YOU go too ("All right, everyone, to the galley, let's go!", "Let's go to the bridge", "I'm heading down to engineering", "Come on, let's step outside", even when ACTION is "(none)" or with minor voice typos like "goto"), OR an immediate "Let's go / Move out / Right, heading up" right after JUST SAID BEFORE THIS proposed moving to another room now.
         - "in_room": YOU stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
-        - "stay": YOU remain in \(place)—talking or in-place tactical orders ("Engage", "Yes", "Fire flares"), asking questions ("Where do we go?", "What did you find in Sensor Bay?"), polite invitations waiting for an answer before leaving ("Would you like to step outside?", "Shall we go to the café?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
+        - "stay": YOU remain in \(place)—talking or in-place tactical orders ("Engage", "Yes", "Fire flares"), asking questions ("Where do we go?", "What did you find in Sensor Bay?"), polite invitations waiting for an answer before leaving ("Would you like to step outside?", "Shall we go to the café?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.\(commsStayNote)
 
         Output ONLY one JSON object — first write 1 short sentence in "why" considering both ACTION and SAID, THEN set "move":
         {"why":"one short sentence","move":"stay, in_room, or leave_room"}
@@ -408,7 +423,7 @@ enum TurnRouter {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
         let commsRule = (CastMap.hasComms(in: a) && !elsewhereNames.isEmpty)
-            ? " If the player hails or speaks to someone in ELSEWHERE over ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"Tala, report to engineering\"), put THAT person's exact name in \"to\"."
+            ? " If the player hails or speaks to someone in ELSEWHERE over ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"I radio Nadia\", \"Tala, report to engineering\"), put THAT person's exact name in \"to\"."
             : ""
         prompt += """
 
@@ -427,32 +442,32 @@ enum TurnRouter {
     }
 
     /// True when the player's own words explicitly reference a communicator, intercom, radio,
-    /// or callsign hail (e.g. "Bridge to Nadia", "Presses communicator", "over the intercom").
+    /// or callsign hail (e.g. "Bridge to Nadia", "I radio Nadia", "Presses communicator", "over the intercom").
     static func hasCommsCue(_ input: String) -> Bool {
-        let pattern = #"(?i)\b(comm(s|unicator|link)?|intercom|radio|hail(ing)?|speaker|channel|transceiver|walkie|phone|bridge\s+to|engineering\s+to|sensor\s+bay\s+to|sickbay\s+to|captain\s+to)\b"#
+        let pattern = #"(?i)\b(comm(s|unicator|link)?|intercom|radio|hail(ing)?|speaker|channel|transceiver|walkie|phone|key\s+comms|bridge\s+to|engineering\s+to|sensor\s+bay\s+to|sickbay\s+to|captain\s+to|flight\s+to|mocr\s+to)\b"#
         return input.range(of: pattern, options: .regularExpression) != nil
     }
 
-    /// Detects direct player-initiated comms hailing an away cast member (e.g. "Bridge to Nadia.
-    /// Can you hear me?" or "Presses communicator. Tala, report to engineering.") even if a small
-    /// model routed `"to"` back to a local partner.
+    /// Detects direct player-initiated comms hailing a locally radioable away teammate
+    /// (e.g. "Bridge to Nadia", "I radio Nadia", "Bridge to Engineering: status?", or
+    /// "Tala, report to engineering.") while enforcing `CastMap.canRadio` so enemies,
+    /// uncontacted outsiders, or people on other ships are never silently connected.
     static func detectDirectCommsTarget(input: String, in a: Adventure) -> String? {
-        let commsWorld = CastMap.hasComms(in: a)
+        guard CastMap.hasComms(in: a) else { return nil }
         let explicitCue = hasCommsCue(input)
-        guard commsWorld || explicitCue else { return nil }
-        let away = a.whereabouts.filter { $0.here == false }
-        guard !away.isEmpty else { return nil }
+        let radioable = CastMap.radioablePeople(in: a)
+        guard !radioable.isEmpty else { return nil }
         let present = a.whereabouts.filter { $0.here != false }
 
         // Never mistake walking to another room for a comms hail.
-        let walkToOther = #"(?i)\b(i\s+(go|head|walk|step|run|stride|hurry)\s+(to|over\s+to|down\s+to|up\s+to|into))\b"#
+        let walkToOther = #"(?i)\b(i\s+(go|head|walk|step|run|stride|hurry|climb|duck|leave|return)\s+(to|over\s+to|down\s+to|up\s+to|into|back))\b"#
         if !explicitCue && input.range(of: walkToOther, options: .regularExpression) != nil {
             return nil
         }
 
-        // 1. "<Place/Captain> to <AwayName>" or explicit comms action + away cast member.
+        // 1. Explicit comms cue ("I radio Nadia", "Bridge to Engineering: Nadia...", "Bridge to Sensor Bay").
         if explicitCue {
-            let awayHits = away.compactMap { w -> String? in
+            let awayHits = radioable.compactMap { w -> String? in
                 guard let c = Cards.card(for: w, in: a) else { return nil }
                 return Cards.mentions(c, in: input) ? c.name : nil
             }
@@ -463,10 +478,10 @@ enum TurnRouter {
                     return Cards.mentions(c, in: input) ? c.name : nil
                 }
                 if presentHits.isEmpty { return awayHits[0] }
-                // Even if a present person is mentioned later, "<Place> to <AwayName>" wins.
+                // Even if a present person is mentioned later, explicit "radio/to <AwayName>" wins.
                 let firstAway = Cards.first(awayHits[0])
                 let lastAway = awayHits[0].split(separator: " ").last.map(String.init) ?? ""
-                let hailPat = "(?i)\\bto\\s+(commander|chief|engineer|doctor|dr\\.?|helmsman|captain|officer)?\\s*("
+                let hailPat = "(?i)\\b(to|radio|hail|call)\\s+(commander|chief|engineer|doctor|dr\\.?|helmsman|captain|officer|eecom|capcom|fido)?\\s*("
                     + NSRegularExpression.escapedPattern(for: firstAway)
                     + (lastAway.count >= 3 ? "|" + NSRegularExpression.escapedPattern(for: lastAway) : "")
                     + ")\\b"
@@ -474,27 +489,59 @@ enum TurnRouter {
                     return awayHits[0]
                 }
             }
+            // 1b. Room callsign ("Bridge to Engineering, status?", "Bridge to Sensor Bay, what do you see?"):
+            //     if the hail names a station room with exactly one radioable teammate inside, connect them!
+            if awayHits.isEmpty {
+                let low = input.lowercased()
+                let roomMatches = radioable.filter { w in
+                    guard let rn = w.place?.roomName ?? w.leftAt, !rn.isEmpty else { return false }
+                    let short = rn.lowercased()
+                        .replacingOccurrences(of: #"^(?:the)\s+"#, with: "", options: .regularExpression)
+                    let stem = short.replacingOccurrences(of: #"\s+(?:deck|bay|room|loft|trench|station)$"#, with: "", options: .regularExpression)
+                    let targetWords = [short, stem].filter { $0.count >= 4 }
+                    return targetWords.contains { tw in
+                        let pat = #"(?i)\b(?:to|radio|hail|call)\s+(?:the\s+)?"# + NSRegularExpression.escapedPattern(for: tw) + #"\b"#
+                        return low.range(of: pat, options: .regularExpression) != nil
+                    }
+                }
+                if roomMatches.count == 1 {
+                    return Cards.card(for: roomMatches[0], in: a)?.name ?? roomMatches[0].name
+                }
+            }
         }
 
-        // 2. Spoken vocative directly addressing an away cast member at the start of speech
+        // 2. Spoken vocative directly addressing a radioable away teammate at the start of speech
         //    (e.g. `"Tala, report to engineering."` or `"Nadia, can you hear me?"`) when no present
         //    person is addressed by that vocative.
-        if commsWorld {
-            let split = splitTurn(input: input, parts: nil)
-            let speech = split.said.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !speech.isEmpty {
-                let openingChunk = String(speech.prefix(48))
-                if let vocMatch = openingChunk.range(of: #"^(?:[A-Za-z][A-Za-z .'-]{1,28}?)(?=[,:\.\?!])"#, options: .regularExpression) {
-                    let voc = String(openingChunk[vocMatch]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if resolvePerson(voc, in: a, includeElsewhere: false) == nil,
-                       let awayMatch = resolvePerson(voc, in: a, includeElsewhere: true),
-                       away.contains(where: { $0.name.caseInsensitiveCompare(awayMatch) == .orderedSame }) {
-                        return awayMatch
-                    }
+        let split = splitTurn(input: input, parts: nil)
+        let speech = split.said.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !speech.isEmpty {
+            let openingChunk = String(speech.prefix(48))
+            if let vocMatch = openingChunk.range(of: #"^(?:[A-Za-z][A-Za-z .'-]{1,28}?)(?=[,:\.\?!])"#, options: .regularExpression) {
+                let voc = String(openingChunk[vocMatch]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if resolvePerson(voc, in: a, includeElsewhere: false) == nil,
+                   let awayMatch = resolvePerson(voc, in: a, includeElsewhere: true),
+                   radioable.contains(where: { $0.name.caseInsensitiveCompare(awayMatch) == .orderedSame }) {
+                    return awayMatch
                 }
             }
         }
         return nil
+    }
+
+    /// 0 ms safety check for pure outgoing radio/comms calls ("I radio Nadia...", "Bridge to
+    /// engineering: Nadia you have my permission to continue.") with no physical departure action:
+    /// prevents `Did you move?` from mistaking a radio call for physically leaving the room.
+    static func isPureCommsCall(input: String, parts: (did: String, said: String)?, in a: Adventure) -> String? {
+        guard hasCommsCue(input),
+              let target = detectDirectCommsTarget(input: input, in: a) else { return nil }
+        let split = splitTurn(input: input, parts: parts)
+        let playerLocomotion = #"(?i)\b(i(?:'m|\s+am)?\s+(?:walk|walking|go|going|head|heading|step|stepping|run|running|stride|striding|hurry|hurrying|climb|climbing|duck|ducking|leav|leaving|return|returning|mov|moving)\b|let'?s\s+(?:go|head|walk|step|leave)\b|everyone\b.*\bto\s+the\b|all\s+of\s+us\s+(?:go|head|step|leave)\b|take\s+the\s+lift\b|on\s+my\s+way\s+to\b)"#
+        if split.did.range(of: playerLocomotion, options: .regularExpression) != nil
+            || split.said.range(of: playerLocomotion, options: .regularExpression) != nil {
+            return nil
+        }
+        return target
     }
 
     static func parseWho(_ raw: String, in a: Adventure, input: String = "") -> (to: String, alsoTo: String, about: String, commsTo: String) {
@@ -528,8 +575,8 @@ enum TurnRouter {
             to = resolved
         } else if !["nobody", "none", "no one"].contains(toLow) {
             if let awayResolved = resolvePerson(toRaw, in: a, includeElsewhere: true),
-               a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(awayResolved) == .orderedSame }),
-               (CastMap.hasComms(in: a) || hasCommsCue(input)) {
+               let awayW = a.whereabouts.first(where: { $0.here == false && $0.name.caseInsensitiveCompare(awayResolved) == .orderedSame }),
+               CastMap.canRadio(awayW, in: a) {
                 commsTo = awayResolved
             } else {
                 let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
@@ -537,7 +584,7 @@ enum TurnRouter {
             }
         }
 
-        // If the player explicitly hailed an away character over comms ("Bridge to Nadia"),
+        // If the player explicitly hailed an away teammate over comms ("Bridge to Nadia", "I radio Nadia"),
         // honor that even if the small model filled "to" with whoever was in the room.
         if commsTo.isEmpty, !input.isEmpty, let directComms = detectDirectCommsTarget(input: input, in: a) {
             commsTo = directComms
