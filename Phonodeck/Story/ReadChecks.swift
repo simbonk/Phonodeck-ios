@@ -1362,8 +1362,8 @@ enum ReadChecks {
                         name: "Helmsman Oren Pike",
                         to: "The Galley",
                         contextText: "Oren, go to the galley and get me a bottle of water.",
-                        fetchItem: "bottle of water",
-                        elapsedMinutes: 3
+                        elapsedMinutes: 3,
+                        fetchItem: "bottle of water"
                     )
                     check(galleyNote.contains("The Galley"), "CastMap.depart must track plausible undrawn errand room The Galley: \(galleyNote)")
                     let undrawn = CastMap.undrawnOccupiedRooms(in: orbit17)
