@@ -69,8 +69,20 @@ enum TurnRouter {
         var to: String = ""
         var alsoTo: String = ""
         var about: String = ""
+        /// Away cast member addressed remotely over comms/radio (never hijacked back to local partner).
+        var commsTo: String = ""
         var inquiry: Bool = false
         var extras: Set<Extra> = []
+    }
+
+    struct PlausibilityResult: Equatable {
+        enum Verdict: String, Equatable {
+            case plausible
+            case contradicts
+        }
+        var verdict: Verdict = .plausible
+        var pushback: String = ""
+        var fetchItem: String = ""
     }
 
     struct ItemAction: Equatable {
@@ -394,13 +406,16 @@ enum TurnRouter {
         if !recentTail.isEmpty {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
+        let commsRule = (CastMap.hasComms(in: a) && !elsewhereNames.isEmpty)
+            ? " If the player hails or speaks to someone in ELSEWHERE over ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"Tala, report to engineering\"), put THAT person's exact name in \"to\"."
+            : ""
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         RULES:
-        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule)
         - "about": exact name from PEOPLE HERE or ELSEWHERE ONLY if the player stays talking to "to" and asks them ABOUT a different named cast member (e.g. "what is that lady over there wearing?"). NEVER put the same person as "to" into "about", and NEVER map an unnamed outsider, stranger, pilot, or object onto a cast member—use "none" instead.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":
@@ -410,7 +425,78 @@ enum TurnRouter {
         return prompt
     }
 
-    static func parseWho(_ raw: String, in a: Adventure) -> (to: String, alsoTo: String, about: String) {
+    /// True when the player's own words explicitly reference a communicator, intercom, radio,
+    /// or callsign hail (e.g. "Bridge to Nadia", "Presses communicator", "over the intercom").
+    static func hasCommsCue(_ input: String) -> Bool {
+        let pattern = #"(?i)\b(comm(s|unicator|link)?|intercom|radio|hail(ing)?|speaker|channel|transceiver|walkie|phone|bridge\s+to|engineering\s+to|sensor\s+bay\s+to|sickbay\s+to|captain\s+to)\b"#
+        return input.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// Detects direct player-initiated comms hailing an away cast member (e.g. "Bridge to Nadia.
+    /// Can you hear me?" or "Presses communicator. Tala, report to engineering.") even if a small
+    /// model routed `"to"` back to a local partner.
+    static func detectDirectCommsTarget(input: String, in a: Adventure) -> String? {
+        let commsWorld = CastMap.hasComms(in: a)
+        let explicitCue = hasCommsCue(input)
+        guard commsWorld || explicitCue else { return nil }
+        let away = a.whereabouts.filter { $0.here == false }
+        guard !away.isEmpty else { return nil }
+        let present = a.whereabouts.filter { $0.here != false }
+
+        // Never mistake walking to another room for a comms hail.
+        let walkToOther = #"(?i)\b(i\s+(go|head|walk|step|run|stride|hurry)\s+(to|over\s+to|down\s+to|up\s+to|into))\b"#
+        if !explicitCue && input.range(of: walkToOther, options: .regularExpression) != nil {
+            return nil
+        }
+
+        // 1. "<Place/Captain> to <AwayName>" or explicit comms action + away cast member.
+        if explicitCue {
+            let awayHits = away.compactMap { w -> String? in
+                guard let c = Cards.card(for: w, in: a) else { return nil }
+                return Cards.mentions(c, in: input) ? c.name : nil
+            }
+            if awayHits.count == 1 {
+                // Only treat as comms if the player isn't telling a PRESENT person to hail/go see them.
+                let presentHits = present.compactMap { w -> String? in
+                    guard let c = Cards.card(for: w, in: a) else { return nil }
+                    return Cards.mentions(c, in: input) ? c.name : nil
+                }
+                if presentHits.isEmpty { return awayHits[0] }
+                // Even if a present person is mentioned later, "<Place> to <AwayName>" wins.
+                let firstAway = Cards.first(awayHits[0])
+                let lastAway = awayHits[0].split(separator: " ").last.map(String.init) ?? ""
+                let hailPat = "(?i)\\bto\\s+(commander|chief|engineer|doctor|dr\\.?|helmsman|captain|officer)?\\s*("
+                    + NSRegularExpression.escapedPattern(for: firstAway)
+                    + (lastAway.count >= 3 ? "|" + NSRegularExpression.escapedPattern(for: lastAway) : "")
+                    + ")\\b"
+                if input.range(of: hailPat, options: .regularExpression) != nil {
+                    return awayHits[0]
+                }
+            }
+        }
+
+        // 2. Spoken vocative directly addressing an away cast member at the start of speech
+        //    (e.g. `"Tala, report to engineering."` or `"Nadia, can you hear me?"`) when no present
+        //    person is addressed by that vocative.
+        if commsWorld {
+            let split = splitTurn(input: input, parts: nil)
+            let speech = split.said.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !speech.isEmpty {
+                let openingChunk = String(speech.prefix(48))
+                if let vocMatch = openingChunk.range(of: #"^(?:[A-Za-z][A-Za-z .'-]{1,28}?)(?=[,:\.\?!])"#, options: .regularExpression) {
+                    let voc = String(openingChunk[vocMatch]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if resolvePerson(voc, in: a, includeElsewhere: false) == nil,
+                       let awayMatch = resolvePerson(voc, in: a, includeElsewhere: true),
+                       away.contains(where: { $0.name.caseInsensitiveCompare(awayMatch) == .orderedSame }) {
+                        return awayMatch
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    static func parseWho(_ raw: String, in a: Adventure, input: String = "") -> (to: String, alsoTo: String, about: String, commsTo: String) {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
         let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
         let m = JSONExtract.plainKeys(obj)
@@ -428,6 +514,7 @@ enum TurnRouter {
 
         var to = ""
         var alsoTo = ""
+        var commsTo = ""
         let toRaw = str("to", "target", "speaking_to")
         let toLow = toRaw.lowercased()
         if ["both", "everyone", "everybody", "all"].contains(toLow) {
@@ -439,18 +526,33 @@ enum TurnRouter {
         } else if let resolved = resolvePerson(toRaw, in: a, includeElsewhere: false) {
             to = resolved
         } else if !["nobody", "none", "no one"].contains(toLow) {
-            let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
-            if engaged.count == 1 { to = engaged[0].name }
+            if let awayResolved = resolvePerson(toRaw, in: a, includeElsewhere: true),
+               a.whereabouts.contains(where: { $0.here == false && $0.name.caseInsensitiveCompare(awayResolved) == .orderedSame }),
+               (CastMap.hasComms(in: a) || hasCommsCue(input)) {
+                commsTo = awayResolved
+            } else {
+                let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
+                if engaged.count == 1 { to = engaged[0].name }
+            }
+        }
+
+        // If the player explicitly hailed an away character over comms ("Bridge to Nadia"),
+        // honor that even if the small model filled "to" with whoever was in the room.
+        if commsTo.isEmpty, !input.isEmpty, let directComms = detectDirectCommsTarget(input: input, in: a) {
+            commsTo = directComms
+            to = ""
+            alsoTo = ""
         }
 
         var about = ""
         let aboutRaw = str("about", "asking_about")
         if let resolvedAbout = resolvePerson(aboutRaw, in: a, includeElsewhere: true),
-           resolvedAbout.caseInsensitiveCompare(to) != .orderedSame {
+           resolvedAbout.caseInsensitiveCompare(to) != .orderedSame,
+           resolvedAbout.caseInsensitiveCompare(commsTo) != .orderedSame {
             about = resolvedAbout
         }
 
-        return (to, alsoTo, about)
+        return (to, alsoTo, about, commsTo)
     }
 
     // MARK: - Individual Question 3: Dedicated Inquiry & Specialist Flags (think-first)
@@ -559,13 +661,16 @@ enum TurnRouter {
         let missionHint = a.caseBoard != nil
             ? ", or asking about mission options/status/reports/what to do next"
             : ""
+        let commsHint = (CastMap.hasComms(in: a) && !elsewhere.isEmpty)
+            ? " Or if hailing someone in ELSEWHERE over ship/radio comms (e.g. \"Bridge to Nadia\"), put their exact name in \"to\"."
+            : ""
         prompt += """
         FIELDS (check ACTION first, think briefly in "why", then decide in this exact order):
         1. move:
            - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, or spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto").
            - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
            - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes"), asking where to go, polite invitations without leaving yet, sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
-        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.
+        2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.\(commsHint)
         3. about: exact name ONLY if asking "to" ABOUT a different third person; otherwise "none".
         4. inquiry: "yes" ONLY if asking about someone's clothes/looks/life/ties, what is in this room, an object, weather, what you hold, earlier dialogue\(missionHint), OR inspecting/searching for clues; "no" for walking, greetings, bare orders ("Engage", "Yes"), or ordinary chat.
         5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"] ("item" ONLY for physically picking up, setting down, or handing over a concrete portable object — NOT verbal commands or consoles).
@@ -577,20 +682,25 @@ enum TurnRouter {
         return prompt
     }
 
-    static func parseDecision(_ raw: String, in a: Adventure) -> Decision? {
+    static func parseDecision(_ raw: String, in a: Adventure, input: String = "") -> Decision? {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
         let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
         guard !obj.isEmpty else { return nil }
         var d = Decision()
         d.move = parseMove(raw)
-        let who = parseWho(raw, in: a)
+        let who = parseWho(raw, in: a, input: input)
         d.to = who.to
         d.alsoTo = who.alsoTo
         d.about = who.about
-        // Hard spatial invariant: moving toward someone stationed in ANOTHER room—or addressing
-        // an elsewhere person while alone in the current room—means leaving this room to see them.
+        d.commsTo = who.commsTo
+        // Hard spatial invariant: physically moving toward someone stationed in ANOTHER room—
+        // or addressing an elsewhere person while alone in a non-comms world—means leaving this room.
+        // Hailing over comms while staying put keeps `move == .stay` and `commsTo` populated.
         let aloneHere = !a.whereabouts.contains { $0.here != false }
-        if (d.move == .inRoom || aloneHere), elsewherePerson(in: raw, adventure: a) != nil {
+        if d.move == .inRoom, elsewherePerson(in: raw, adventure: a) != nil {
+            d.move = .leaveRoom
+            d.commsTo = ""
+        } else if aloneHere, d.commsTo.isEmpty, elsewherePerson(in: raw, adventure: a) != nil {
             d.move = .leaveRoom
         }
         let flags = parseFlags(raw)
@@ -860,4 +970,112 @@ enum TurnRouter {
                        && !["none", "empty", "no change", "same", "unchanged", "n/a"].contains(wRaw.lowercased())) ? wRaw : ""
         return TimeWeatherAction(skipsHours: hours, weather: weather)
     }
+
+    // MARK: - Specialist 5: Gated Reality / Plausibility Check (0 ms on normal turns)
+
+    /// Fast deterministic gate: returns `true` ONLY when the player issues an errand, fetch,
+    /// board, or go-to directive naming a place, entity, or item NOT already grounded in the
+    /// known rooms, cast, room props, or world facts (e.g. "go to the galley and get me a bottle
+    /// of water" or "go to the alien ship and retrieve the ambassador"). Ordinary turns and
+    /// commands targeting known rooms/crew return `false` in 0 ms.
+    static func needsPlausibilityCheck(input: String, in a: Adventure) -> Bool {
+        let directiveCue = #"(?i)\b(go\s+to|goto|head\s+(to|over\s+to|down\s+to|up\s+to)|walk\s+(over\s+)?to|send\b.{0,30}\bto|fetch|retrieve|bring\s+(me|us|back)|get\s+(me|us)|grab\s+(me|us)|pick\s+up|board\s+(the|that|an?)|beam\s+(up|down|over|aboard)|transport\s+(to|aboard)|summon)\b"#
+        guard input.range(of: directiveCue, options: .regularExpression) != nil else { return false }
+
+        // Build the grounded vocabulary already established in this world.
+        var groundedBlob: [String] = []
+        groundedBlob += a.rooms.map(\.name)
+        groundedBlob += a.rooms.flatMap(\.doors).map(\.leadsTo)
+        groundedBlob += a.places
+        groundedBlob += a.cast.map { $0.name + " " + $0.role }
+        groundedBlob += (a.room?.objects ?? []).map(\.name)
+        groundedBlob += Cards.props(a)
+        groundedBlob += a.carrying
+        groundedBlob += a.facts
+        if let desc = Cards.placeCard(a)?.desc { groundedBlob.append(desc) }
+        let groundedWords = Continuity.wordSet(groundedBlob.joined(separator: " "))
+
+        let stopWords: Set<String> = [
+            "that", "this", "with", "from", "into", "onto", "over", "down", "back", "here",
+            "there", "where", "when", "what", "then", "than", "them", "they", "their", "your",
+            "mine", "ours", "some", "more", "most", "much", "very", "just", "only", "also",
+            "even", "still", "right", "left", "near", "next", "soon", "once", "now", "please",
+            "okay", "sure", "well", "good", "fine", "quick", "quickly", "fast", "immediately",
+            "goto", "head", "walk", "step", "come", "going", "send", "sent", "fetch", "retrieve",
+            "bring", "grab", "pick", "board", "beam", "transport", "summon", "check", "report",
+            "status", "help", "work", "look", "find", "take", "give", "make", "tell", "talk",
+            "speak", "meet", "join", "wait", "stay", "keep", "need", "want", "have", "will",
+            "would", "could", "should", "must", "about", "after", "before", "around", "through",
+            "under", "above", "below", "inside", "outside", "presses", "says", "said", "asks",
+            "captain", "commander", "chief", "officer", "doctor", "helmsman", "engineer",
+            "someone", "anyone", "everyone", "somebody", "anybody", "nobody", "something",
+            "anything", "nothing", "thing", "things", "place", "room", "deck", "door", "lift"
+        ]
+
+        // Check whether the player's directive introduces any ungrounded concrete noun/target.
+        let words = Continuity.wordSet(input).filter { $0.count >= 4 && !stopWords.contains($0) }
+        let novel = words.subtracting(groundedWords)
+        return !novel.isEmpty
+    }
+
+    /// Concise think-first plausibility check (MLX JSON schema explicit in plain text).
+    /// Distinguishes plausible everyday setting details ("the galley", "a bottle of water")
+    /// from things that genuinely contradict the premise or facts ("alien ship", "ambassador").
+    static func plausibilityPrompt(in a: Adventure, input: String) -> String {
+        let premise = Fovea.clip(Cards.premise(a), 320)
+        let facts = a.facts.prefix(10).map { "- " + Fovea.clip($0, 120) }.joined(separator: "\n")
+        let rooms = a.rooms.map(\.name).joined(separator: ", ")
+        let cast = a.cast.filter { !$0.isPlayer }.map(\.name).joined(separator: ", ")
+
+        var prompt = """
+        Check whether what the player just asked for is plausible in this story world or contradicts established reality.
+
+        PREMISE: \(premise.isEmpty ? "(open setting)" : premise)
+        """
+        if !facts.isEmpty { prompt += "\nESTABLISHED FACTS:\n\(facts)" }
+        if !rooms.isEmpty { prompt += "\nKNOWN ROOMS: \(rooms)" }
+        if !cast.isEmpty { prompt += "\nCAST: \(cast)" }
+        prompt += """
+
+        PLAYER REQUEST: \(Fovea.clip(input, 240))
+
+        RULES:
+        - "plausible": ordinary everyday rooms, facilities, or portable items that naturally exist in this setting even if not drawn yet (e.g. a galley, kitchen, medbay, bathroom, bottle of water, coffee, towel, wrench).
+        - "contradicts": places, people, factions, vehicles, or impossible things that do NOT exist here or contradict PREMISE / ESTABLISHED FACTS (e.g. an alien warship or ambassador when there is only a primitive glider; a helicopter in 1894; a secret person who doesn't exist).
+        - If "contradicts", write ONE short plain sentence in "pushback" stating what is actually true in this world.
+        - If "plausible" and the player asked someone to fetch/bring an everyday item, write the short item name in "fetch_item" (e.g. "bottle of water"); otherwise "".
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set the fields:
+        {"why":"one short sentence","verdict":"plausible or contradicts","pushback":"short plain truth if contradicts, else empty","fetch_item":"short item name if fetching an everyday item, else empty"}
+        The form:
+        """
+        return prompt
+    }
+
+    static func parsePlausibility(_ raw: String) -> PlausibilityResult {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        guard !obj.isEmpty else { return PlausibilityResult() }
+        let m = JSONExtract.plainKeys(obj)
+        let trim = CharacterSet(charactersIn: " .,\n\"'")
+        let skip: Set<String> = ["none", "nothing", "empty", "n/a", "null", "short plain truth if contradicts, else empty", "short item name if fetching an everyday item, else empty"]
+
+        let vRaw = ((m["verdict"] as? String) ?? (m["plausible"] as? String) ?? "").trimmingCharacters(in: trim).lowercased()
+        let isContradict = vRaw.contains("contradict") || vRaw == "no" || vRaw == "false" || vRaw == "impossible" || vRaw == "implausible"
+
+        var pushback = ((m["pushback"] as? String) ?? (m["reason"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \n\"'"))
+        if pushback.count < 4 || skip.contains(pushback.lowercased()) || StoryEngine.echoesPrompt(pushback) {
+            pushback = ""
+        }
+        var fetchItem = ((m["fetch_item"] as? String) ?? (m["item"] as? String) ?? "").trimmingCharacters(in: trim)
+        if fetchItem.count < 2 || fetchItem.count > 48 || skip.contains(fetchItem.lowercased()) || StoryEngine.echoesPrompt(fetchItem) {
+            fetchItem = ""
+        }
+
+        if isContradict {
+            return PlausibilityResult(verdict: .contradicts, pushback: pushback, fetchItem: "")
+        }
+        return PlausibilityResult(verdict: .plausible, pushback: "", fetchItem: fetchItem)
+    }
 }
+

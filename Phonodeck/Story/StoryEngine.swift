@@ -197,6 +197,11 @@ final class StoryEngine {
     /// Offscreen cast members speaking over comms/radio on this turn (exempt from PresenceFilter
     /// and included in VoiceCast attribution while remaining physically in their other room).
     private var commsSpeakersThisTurn: [String] = []
+    /// Away cast member explicitly hailed by the player over comms/radio on this turn.
+    private var commsToThisTurn = ""
+    /// Everyday item name parsed by the gated plausibility check (e.g. "bottle of water") to attach
+    /// to an NPC's errand when they leave to fetch it.
+    private var pendingFetchItemThisTurn = ""
     /// The player asked who is here (or about the room): everyone here is in the moment, and the
     /// reply names them all.
     private var roomAskedThisTurn = false
@@ -1725,7 +1730,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-05-cast-map-v16"
+    static let build = "build 2026-12-05-cast-map-v17"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2191,7 +2196,7 @@ final class StoryEngine {
             )) ?? ""
             noteQ("turn", "Route turn", raw, since: q0)
             guard !Task.isCancelled else { return nil }
-            return TurnRouter.parseDecision(raw, in: a)
+            return TurnRouter.parseDecision(raw, in: a, input: input)
         }
 
         var decision = TurnRouter.Decision()
@@ -2240,13 +2245,21 @@ final class StoryEngine {
             )) ?? ""
             noteQ("turn", "Who are you talking to?", whoRaw, since: w0)
             guard !Task.isCancelled else { return nil }
-            let who = TurnRouter.parseWho(whoRaw, in: a)
+            let who = TurnRouter.parseWho(whoRaw, in: a, input: input)
             decision.to = who.to
             decision.alsoTo = who.alsoTo
             decision.about = who.about
-            // If the player moved ("I head over to see Sato") OR is alone in the current room and
-            // Q2 targeted someone stationed in ANOTHER room, that is always leaving the current room.
-            if (decision.move == .inRoom || herePeople.isEmpty), TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
+            decision.commsTo = who.commsTo
+            // If the player physically moved ("I head over to see Sato") OR is alone in a non-comms
+            // room and Q2 targeted someone in ANOTHER room, that is leaving the current room.
+            // Hailing over comms while staying put keeps `move == .stay` and `commsTo` populated.
+            if decision.move == .inRoom, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
+                decision.move = .leaveRoom
+                decision.to = ""
+                decision.about = ""
+                decision.commsTo = ""
+                return decision
+            } else if herePeople.isEmpty, decision.commsTo.isEmpty, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
                 decision.move = .leaveRoom
                 decision.to = ""
                 decision.about = ""
@@ -2625,6 +2638,7 @@ final class StoryEngine {
             }
             CastMap.reconcileRooms(&a)
         }
+        CastMap.pruneStaleFixes(&a)
         lastRead = "to " + (read.to.isEmpty ? "nobody" : read.to) + "; " + (leaving ? "going: " + a.location : "staying")
     }
 
@@ -2798,6 +2812,8 @@ final class StoryEngine {
         leaversThisTurn = []
         returnersThisTurn = []
         commsSpeakersThisTurn = []
+        commsToThisTurn = ""
+        pendingFetchItemThisTurn = ""
         roomAskedThisTurn = false
         gotBackThisTurn = ""
         walkedThisTurn = false
@@ -2908,12 +2924,55 @@ final class StoryEngine {
                 let routeTags = [
                     "move=" + d.move.rawValue,
                     "to=" + (d.to.isEmpty ? "nobody" : d.to),
+                    d.commsTo.isEmpty ? "" : "comms=" + d.commsTo,
                     d.alsoTo.isEmpty ? "" : "also=" + d.alsoTo,
                     d.about.isEmpty ? "" : "about=" + d.about,
                     d.inquiry ? "inquiry=yes" : "",
                     d.extras.isEmpty ? "" : "extra=" + d.extras.map(\.rawValue).sorted().joined(separator: "+"),
                 ].filter { !$0.isEmpty }.joined(separator: ", ")
                 step("Route → " + routeTags)
+
+                // 1a-0. Record player-initiated remote comms target (exempt from PresenceFilter +
+                // included in VoiceCast attribution; actual summon runs after `advanceErrands` so
+                // they answer over comms on THIS turn and walk in on the NEXT turn).
+                if !d.commsTo.isEmpty {
+                    commsToThisTurn = d.commsTo
+                    if !commsSpeakersThisTurn.contains(where: { $0.caseInsensitiveCompare(d.commsTo) == .orderedSame }) {
+                        commsSpeakersThisTurn.append(d.commsTo)
+                    }
+                }
+
+                // 1a-1. Gated Reality / Plausibility Check (0 ms on normal turns; fires ONLY when
+                // the player orders/fetches/boards a place, person, or item NOT already in the world).
+                if TurnRouter.needsPlausibilityCheck(input: input, in: a) {
+                    let pq = TurnRouter.plausibilityPrompt(in: a, input: input)
+                    let p0 = Date()
+                    let praw = (try? await llm.complete(
+                        system: nil,
+                        prompt: pq,
+                        options: .init(maxTokens: 130, temperature: 0.05, repetitionPenalty: 1.0)
+                    )) ?? ""
+                    noteQ("turn", "Does this exist in the world?", praw, since: p0)
+                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    let pres = TurnRouter.parsePlausibility(praw)
+                    if pres.verdict == .contradicts {
+                        let truth = pres.pushback.isEmpty
+                            ? "That does not exist in this story's reality."
+                            : pres.pushback
+                        extra.append("REALITY CHECK: \(truth) Have the character push back naturally and respectfully in-character based on what actually exists here—do NOT pretend it exists, do NOT agree to go there, and stay in the room.")
+                        if d.move == .leaveRoom {
+                            d.move = .stay
+                            r.going = ""
+                            r.newPlace = ""
+                        }
+                        step("Reality check → contradicts: " + truth)
+                    } else if !pres.fetchItem.isEmpty {
+                        pendingFetchItemThisTurn = pres.fetchItem
+                        step("Plausibility → plausible (fetch: \(pres.fetchItem))")
+                    } else {
+                        step("Plausibility → plausible")
+                    }
+                }
 
                 // 1a. Name / Introduction specialist (0 ms unless tagged).
                 if d.extras.contains(.name) {
@@ -3201,10 +3260,13 @@ final class StoryEngine {
                 // Resolve any errand targeting the room the player just walked into.
                 _ = CastMap.advanceErrands(&a)
             } else {
-                // Player stayed in the same room: advance any offscreen NPC errands (0 LLM calls).
+                // Player stayed in the same room: expire stale unacted headings and advance offscreen errands (0 LLM calls).
+                CastMap.tickHeadings(&a)
                 let pulse = CastMap.advanceErrands(&a)
                 for hail in pulse.commsHails {
-                    commsSpeakersThisTurn.append(hail.name)
+                    if !commsSpeakersThisTurn.contains(where: { $0.caseInsensitiveCompare(hail.name) == .orderedSame }) {
+                        commsSpeakersThisTurn.append(hail.name)
+                    }
                     let withColleagues = hail.colleagues.isEmpty ? "" : " alongside " + hail.colleagues.joined(separator: " and ")
                     extra.append("INCOMING COMMS (\(hail.fromRoom)): \(hail.name) hails you over ship/radio comms from \(hail.fromRoom) (VOICE ONLY—\(hail.name) is NOT physically in \(a.location); never describe them walking over or touching you here). \(hail.name) is in \(hail.fromRoom)\(withColleagues) and briefly tells you over the speaker why they need you down in \(hail.fromRoom) in person right now.")
                     step("Offscreen comms → \(hail.name) from \(hail.fromRoom)")
@@ -3213,9 +3275,38 @@ final class StoryEngine {
                     if !returnersThisTurn.contains(where: { $0.caseInsensitiveCompare(ret.name) == .orderedSame }) {
                         returnersThisTurn.append(ret.name)
                     }
+                    if !ret.broughtAlong.isEmpty,
+                       !returnersThisTurn.contains(where: { $0.caseInsensitiveCompare(ret.broughtAlong) == .orderedSame }) {
+                        returnersThisTurn.append(ret.broughtAlong)
+                    }
                     let doorPhrase = ret.doorWall.map { "through the \($0) door " } ?? ""
-                    extra.append("RETURNING: \(ret.name) walks back into \(a.location) \(doorPhrase)from \(ret.fromRoom) (now physically back in the room, standing near the entrance) to report back about: \(ret.task).")
-                    step("Returned → \(ret.name) from \(ret.fromRoom)")
+                    let fetchPhrase = ret.fetchedItem.isEmpty ? "" : " carrying \(ret.fetchedItem)"
+                    let withPhrase = ret.broughtAlong.isEmpty ? "" : " together with \(ret.broughtAlong)"
+                    extra.append("RETURNING: \(ret.name) walks back into \(a.location) \(doorPhrase)from \(ret.fromRoom)\(withPhrase)\(fetchPhrase) (now physically back in the room, standing near the entrance) to report back about: \(ret.task).")
+                    step("Returned → \(ret.name)\(withPhrase)\(fetchPhrase) from \(ret.fromRoom)")
+                }
+                // Player-initiated outgoing comms: runs AFTER advanceErrands so a summoned officer
+                // answers over comms on THIS turn and walks in on the NEXT turn (never teleporting).
+                if !commsToThisTurn.isEmpty,
+                   !returnersThisTurn.contains(where: { $0.caseInsensitiveCompare(commsToThisTurn) == .orderedSame }) {
+                    let awayRoom: String = {
+                        if let w = a.whereabouts.first(where: { $0.name.caseInsensitiveCompare(commsToThisTurn) == .orderedSame }) {
+                            return w.place?.roomName ?? w.leftAt ?? "another room"
+                        }
+                        return "another room"
+                    }()
+                    let summonCue = #"(?i)\b(report\s+(to|down|up|in\s+person)|come\s+(down|up|over|here|to)|get\s+(down|up|over|here)|join\s+me|head\s+(down|up|over|here|to)|meet\s+me)\b"#
+                    if input.range(of: summonCue, options: .regularExpression) != nil,
+                       !a.location.isEmpty,
+                       CastMap.summonOverComms(&a, name: commsToThisTurn, to: a.location, task: "reporting to \(a.location)") {
+                        extra.append("OUTGOING COMMS (\(commsToThisTurn) is in \(awayRoom)): You hail \(commsToThisTurn) over ship/radio comms. \(commsToThisTurn) answers clearly over the speaker (VOICE ONLY—\(commsToThisTurn) is NOT physically in \(a.location) yet; never describe them standing beside you here), acknowledges your order, and says they are heading to \(a.location) right now.")
+                        step("Comms summon → \(commsToThisTurn) heading to \(a.location)")
+                    } else {
+                        extra.append("OUTGOING COMMS (\(commsToThisTurn) is in \(awayRoom)): You hail \(commsToThisTurn) over ship/radio comms. \(commsToThisTurn) answers clearly over the speaker (VOICE ONLY—\(commsToThisTurn) is NOT physically in \(a.location); never describe them walking beside you or touching controls here).")
+                        step("Outgoing comms → \(commsToThisTurn) (in \(awayRoom))")
+                    }
+                    adventure?.whereabouts = a.whereabouts
+                    adventure?.rooms = a.rooms
                 }
                 if !pulse.commsHails.isEmpty || !pulse.returningNow.isEmpty {
                     adventure?.whereabouts = a.whereabouts
@@ -3776,6 +3867,16 @@ final class StoryEngine {
             // Skip during mission climax, early-action warning, or fresh mission lead briefings so
             // briefings stay crisp and finales resolve completely instead of stopping to chat.
             let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
+            let aloneNoVoice = !someoneHere && commsSpeakersThisTurn.isEmpty && returnersThisTurn.isEmpty
+            if aloneNoVoice {
+                events.removeAll {
+                    $0.hasPrefix("THE PLAYER ASKED A QUESTION:")
+                        || $0.hasPrefix("SCENE HERE:")
+                        || $0.hasPrefix("SCENE HERE (STILL OPEN):")
+                }
+                let placeLabel = a.location.isEmpty ? "this room" : a.location
+                events.append("YOU ARE ALONE IN \(placeLabel) RIGHT NOW: nobody else is physically in \(placeLabel) with you. Describe the quiet room and answer any question plainly from GROUND TRUTH without inventing anyone speaking or bursting through the door.")
+            }
             if !executingFinaleThisTurn, !warnEarlyActionThisTurn, !unlockedMissionLeadThisTurn,
                someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
                !Self.hasSpokenQuestion(lastReply) {
@@ -3796,7 +3897,8 @@ final class StoryEngine {
                 to: read?.to ?? "",
                 also: alsoTo,
                 arrivedFrom: arrivedNow ? placeBeforeTurn : "",
-                arrivedTo: arrivedNow ? a.location : ""
+                arrivedTo: arrivedNow ? a.location : "",
+                commsTo: commsToThisTurn
             )
             roomSent = sceneCtx.components(separatedBy: "\n").filter { $0.hasPrefix("When and where:") || $0.hasPrefix("The room:") || $0.hasPrefix("You are ") || $0.hasPrefix("In view") }
             let shown: String = talk ? "conversation with " + (read?.to ?? "them") + (alsoTo.isEmpty ? "" : " and " + alsoTo) + " (light grid anchor)" : kept.isEmpty ? "room and who you face" : kept.map { Fovea.clip($0.text, 50) }.joined(separator: "; ")
@@ -4659,6 +4761,7 @@ final class StoryEngine {
                 if let leftName = TurnRouter.resolvePerson(leftRaw, in: start, includeElsewhere: false),
                    let leftCard = start.cast.first(where: { $0.name.caseInsensitiveCompare(leftName) == .orderedSame }),
                    Cards.mentions(leftCard, in: reply) {
+                    let fetchHint = pendingFetchItemThisTurn
                     commit { now in
                         let note = CastMap.depart(
                             &now,
@@ -4666,14 +4769,21 @@ final class StoryEngine {
                             to: toRaw.isEmpty ? nil : toRaw,
                             contextText: playerSaid + " " + reply,
                             task: doingHint,
-                            elapsedMinutes: elapsedMin
+                            elapsedMinutes: elapsedMin,
+                            fetchItem: fetchHint
                         )
                         if !note.isEmpty { filed.append("Cast map: " + note) }
                     }
                 } else if !toRaw.isEmpty, !Self.echoesPrompt(toRaw), !focus.isEmpty {
-                    commit { now in
-                        CastMap.setHeading(&now, name: focus, to: toRaw)
+                    let declineCue = #"(?i)\b(can't leave|cannot leave|staying (here|put|at)|not going|doesn't exist|no such|isn't any|no alien)\b"#
+                    if reply.range(of: declineCue, options: .regularExpression) == nil {
+                        commit { now in
+                            CastMap.setHeading(&now, name: focus, to: toRaw)
+                        }
                     }
+                }
+                commit { now in
+                    CastMap.pruneStaleFixes(&now)
                 }
                 // AI-detected sitting/standing posture changes on a quiet turn (0 ms player wait).
                 let youPostRaw = JSONExtract.text(m["posture_you"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4924,7 +5034,7 @@ final class StoryEngine {
                             CastMap.arrive(&now, name: c.name, in: now.location, engaged: false, clearErrand: true)
                             filed.append("Came into view: " + c.name)
                         } else if !isListed, now.whereabouts[i].here != false {
-                            let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, elapsedMinutes: 3)
+                            let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, elapsedMinutes: 3, fetchItem: pendingFetchItemThisTurn)
                             if !note.isEmpty { filed.append(note) }
                         }
                     } else if isListed {
@@ -5084,7 +5194,7 @@ final class StoryEngine {
                     // that is not leaving you. Only someone walking out of where you are now has gone.
                     let arrivedTogether = !placeBeforeTurn.isEmpty && now.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
                     if whereSaid == Self.goneOut, !arrivedTogether {
-                        let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, task: doing, elapsedMinutes: 3)
+                        let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, task: doing, elapsedMinutes: 3, fetchItem: pendingFetchItemThisTurn)
                         if !note.isEmpty { filed.append(note) }
                         return
                     }
@@ -6407,14 +6517,13 @@ final class StoryEngine {
         return nil
     }
 
-    /// Whether a reply shows someone actually there (arriving, speaking, doing something), not
-    /// only waited for or talked about.
+    /// Whether a reply shows someone physically present (arriving, following, speaking, acting),
+    /// rather than only being waited for, talked about, or heard remotely over comms.
     static func showsArriving(_ c: LoreEntry, in reply: String) -> Bool {
-        let acts = #"(?i)\b(arrives?|enters?|walks? (in|over|up)|comes? (in|through|over|up)|steps? (in|inside|through|up)|appears?|returns?|joins?|says|asks|replies|nods|looks|smiles|sets|stands|sits|pours|turns)\b"#
-        let waits = #"(?i)\b(wait(s|ing|ed)? for|until|elsewhere|not here|talk(s|ing|ed)? about|think(s|ing)? of|mention(s|ed)?)\b"#
+        let notHere = #"(?i)\b(wait(s|ing|ed)? for|until\b|elsewhere|not here|isn't here|aren't here|talk(s|ing|ed)? about|think(s|ing)? of|mention(s|ed)?|over (the )?(comms?|intercom|radio|speaker|channel)|through the (comms?|speaker|intercom)|on the (comms?|radio|intercom)|crackl(es|ing) (over|through)|static)\b"#
         for s in PresenceFilter.sentences(reply) where Cards.mentions(c, in: s) {
-            if s.range(of: waits, options: .regularExpression) != nil { continue }
-            if s.range(of: acts, options: .regularExpression) != nil { return true }
+            if s.range(of: notHere, options: .regularExpression) != nil { continue }
+            return true
         }
         return false
     }
@@ -7841,13 +7950,19 @@ extension StoryEngine {
         switch along { case "flush": "long side against the wall"; case "staff": "long side to the wall, walkway behind"; case "end": "end against the wall"; default: "stands free" }
     }
 
-    /// Whether something can be in someone's hands: never fixed fixtures, heavy appliances, or
-    /// furniture (taps, lamps, gramophones, benches, counters, tables, trees), and otherwise only
-    /// small or worn things as sorted by the model.
+    /// Whether something can be in someone's hands: never fixed fixtures, heavy appliances,
+    /// furniture, or worn clothing/belts (taps, lamps, benches, counters, utility belts, coats).
     static func holdable(_ name: String) -> Bool {
         let low = name.lowercased()
         let immovable = #"(?i)\b(street\s*lamp|bar\s*lamp|floor\s*lamp|table\s*lamp|desk\s*lamp|park\s*lamp|shaded\s*lamp|lamp\s*post|lamppost|streetlamp|chandelier|sconce|brass\s*taps?|taps?|faucet|spigot|gramophone|phonograph|record\s*player|jukebox|radio|cash\s*register|register|till|clock|mirror|sink|bandstand|bench|fountain|statue|hydrant|tree|bush|mailbox|postbox|awning|signpost|kiosk|newsstand|newspaper\s*rack|rack|counter|table|chair|stool|booth|sofa|couch|bed|desk|shelf|shelves|bookshelf|bookcase|cabinet|wardrobe|dresser|piano|stove|fireplace|hearth|pillar|column|stairs|staircase|crate|barrel|bar)\b"#
         if low.range(of: immovable, options: .regularExpression) != nil { return false }
+        let wornGear: Set<String> = [
+            "belt", "belts", "pouch", "pouches", "pocket", "pockets", "buckle", "collar",
+            "sleeve", "sleeves", "coveralls", "jumpsuit", "uniform", "uniforms", "tunic",
+            "glasses", "spectacles", "holster", "strap", "lanyard", "badge", "epaulettes"
+        ]
+        let headWord = low.split(whereSeparator: { !$0.isLetter }).last.map(String.init) ?? ""
+        if Rules.clothing.contains(headWord) || wornGear.contains(headWord) { return false }
         let known = whatIsKnown[low] ?? whatIsKnown[Fovea.bare(name).lowercased()]
         guard let w = known else { return true }
         return w.hasPrefix("small") || w.hasPrefix("worn")

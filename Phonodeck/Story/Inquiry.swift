@@ -372,7 +372,26 @@ enum Inquiry {
                 }
                 if candidatePeople.count >= 3 {
                     let namedInInput = candidatePeople.filter(mentionedInInput)
-                    candidatePeople = !namedInInput.isEmpty ? namedInInput : (partner.isEmpty ? [] : [partner])
+                    let collectiveCue = #"(?i)\b(everyone|everybody|anyone|anybody|crew|officers?|all of (them|us|you)|where (is|are) (they|everyone|everybody|the crew|every))\b"#
+                    if !namedInInput.isEmpty {
+                        candidatePeople = namedInInput
+                    } else if lowInput.range(of: collectiveCue, options: .regularExpression) != nil {
+                        // Collective whereabouts query ("Where is everyone?"): emit one crisp Cast Map roll call!
+                        let rollCall: [String] = a.whereabouts.compactMap { w in
+                            let c = Cards.card(for: w, in: a)
+                            let name = c?.name ?? w.name
+                            let f = Cards.first(name).lowercased()
+                            guard !f.isEmpty, f != "you", f != Cards.first(a.playerName).lowercased() else { return nil }
+                            return "  - \(name): \(CastMap.locationDescription(for: w, in: a))."
+                        }
+                        if !rollCall.isEmpty {
+                            res.sections.append("Where everyone is right now (Cast Map ground truth — invent nobody here who is elsewhere):\n" + rollCall.joined(separator: "\n"))
+                            summaryParts.append("cast map (\(rollCall.count))")
+                        }
+                        candidatePeople = []
+                    } else {
+                        candidatePeople = partner.isEmpty ? [] : [partner]
+                    }
                 } else {
                     candidatePeople = candidatePeople.filter { name in
                         let isPartner = !partner.isEmpty && name.caseInsensitiveCompare(partner) == .orderedSame

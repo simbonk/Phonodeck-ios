@@ -71,6 +71,52 @@ struct Errand: Codable, Hashable, Sendable {
     var turnsElapsed: Int = 0
     /// Ensures a remote comms ping fires at most once (never nagging every turn).
     var hasReported: Bool = false
+    /// Optional everyday item being fetched (e.g. "bottle of water"), placed in their hands on return.
+    var fetchItem: String = ""
+    /// Optional colleague to bring back along with them (e.g. "Commander Tala Reyes").
+    var bringBack: String = ""
+
+    init(
+        task: String,
+        originRoom: String,
+        targetRoom: String,
+        phase: Phase = .enRoute,
+        startedClock: Int? = nil,
+        arriveAtClock: Int? = nil,
+        turnsElapsed: Int = 0,
+        hasReported: Bool = false,
+        fetchItem: String = "",
+        bringBack: String = ""
+    ) {
+        self.task = task
+        self.originRoom = originRoom
+        self.targetRoom = targetRoom
+        self.phase = phase
+        self.startedClock = startedClock
+        self.arriveAtClock = arriveAtClock
+        self.turnsElapsed = turnsElapsed
+        self.hasReported = hasReported
+        self.fetchItem = fetchItem
+        self.bringBack = bringBack
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case task, originRoom, targetRoom, phase, startedClock, arriveAtClock, turnsElapsed, hasReported, fetchItem, bringBack
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        task = (try? c.decode(String.self, forKey: .task)) ?? ""
+        originRoom = (try? c.decode(String.self, forKey: .originRoom)) ?? ""
+        targetRoom = (try? c.decode(String.self, forKey: .targetRoom)) ?? ""
+        phase = (try? c.decodeIfPresent(Phase.self, forKey: .phase)) ?? .enRoute
+        startedClock = try? c.decodeIfPresent(Int.self, forKey: .startedClock)
+        arriveAtClock = try? c.decodeIfPresent(Int.self, forKey: .arriveAtClock)
+        turnsElapsed = (try? c.decodeIfPresent(Int.self, forKey: .turnsElapsed)) ?? 0
+        hasReported = (try? c.decodeIfPresent(Bool.self, forKey: .hasReported)) ?? false
+        fetchItem = (try? c.decodeIfPresent(String.self, forKey: .fetchItem)) ?? ""
+        bringBack = (try? c.decodeIfPresent(String.self, forKey: .bringBack)) ?? ""
+    }
 }
 
 // MARK: - CastMap Engine (Conservation of Characters + Multi-Room Reconciliation)
@@ -89,6 +135,8 @@ enum CastMap {
             var fromRoom: String
             var doorWall: String?
             var task: String
+            var fetchedItem: String = ""
+            var broughtAlong: String = ""
         }
         var commsHails: [CommsHail] = []
         var returningNow: [ReturningNPC] = []
@@ -292,12 +340,14 @@ enum CastMap {
         let resolved = resolveRoomName(clean, in: a, excluding: currentRoom) ?? clean
         if resolved.caseInsensitiveCompare(currentRoom) != .orderedSame {
             a.whereabouts[idx].heading = resolved
+            a.whereabouts[idx].headingTurns = 0
         }
     }
 
     /// Moves a character out of their current room toward a destination.
-    /// Guarantees Conservation of Characters: they ALWAYS land in a known room, in transit to
-    /// a known room, or explicitly offstage with a real destination—never stuck in the room they left.
+    /// Supports both drawn rooms (e.g. "Engineering Deck") AND plausible undrawn errand rooms
+    /// (e.g. "The Galley" to fetch a bottle of water), as well as fetching another cast member
+    /// (`bringBack`) or an everyday item (`fetchItem`).
     @discardableResult
     static func depart(
         _ a: inout Adventure,
@@ -305,7 +355,9 @@ enum CastMap {
         to rawDestination: String? = nil,
         contextText: String = "",
         task: String = "",
-        elapsedMinutes: Int = 0
+        elapsedMinutes: Int = 0,
+        fetchItem: String = "",
+        bringBack: String = ""
     ) -> String {
         ensureInitialized(&a)
         guard let idx = index(of: name, in: a) else { return "" }
@@ -318,27 +370,57 @@ enum CastMap {
             return ""
         }
 
-        // Destination resolution priority chain:
-        // 1. Explicit `rawDestination` matching a known room
-        // 2. Previously recorded `heading` matching a known room
-        // 3. Connected room named in `contextText` (reply + player input)
-        // 4. Explicit non-room offstage destination (rawDestination or heading)
-        // 5. Safe fallback offstage description ("left <fromRoom>")
         let explicitDest = (rawDestination ?? "").trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,\"'")))
         let knownRoom: String? =
             resolveRoomName(explicitDest, in: a, excluding: fromRoom)
             ?? resolveRoomName(a.whereabouts[idx].heading, in: a, excluding: fromRoom)
             ?? inferMentionedRoom(in: contextText, adventure: a, excluding: fromRoom)
 
+        let cleanFetch = fetchItem.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Plausible undrawn interior errand destination (e.g. "The Galley", "Medbay", "Kitchen"):
+        // when someone goes on a fetch/check errand to an undrawn room of the setting, keep them
+        // on an active Errand so they appear on the Cast Map and walk back when done!
+        let permanentExitCue = #"(?i)\b(home|night|rain|street|outside|gone out|away|leaving the (ship|building|bar|shop)|for the (night|evening))\b"#
+        let looksLikeErrandRoom: Bool = {
+            guard knownRoom == nil, !explicitDest.isEmpty,
+                  explicitDest.caseInsensitiveCompare(fromRoom) != .orderedSame,
+                  !["none", "nothing", "gone out", "left", "away"].contains(explicitDest.lowercased()),
+                  explicitDest.range(of: permanentExitCue, options: .regularExpression) == nil else { return false }
+            if !cleanFetch.isEmpty || !bringBack.isEmpty { return true }
+            let fetchCue = #"(?i)\b(get|fetch|grab|bring|check|pick up|find|pour|make|retrieve)\b"#
+            return (contextText + " " + task).range(of: fetchCue, options: .regularExpression) != nil
+        }()
+
+        let errandDestRoom: String? = knownRoom ?? (looksLikeErrandRoom ? explicitDest : nil)
+
+        // Auto-detect `bringBack` when the order asks to fetch/bring another cast member who is in `errandDestRoom`.
+        let resolvedBringBack: String = {
+            if !bringBack.isEmpty { return bringBack }
+            guard let dest = errandDestRoom else { return "" }
+            let fetchPersonCue = #"(?i)\b(bring|fetch|get|grab|summon|escort|tell .* to come)\b"#
+            guard contextText.range(of: fetchPersonCue, options: .regularExpression) != nil else { return "" }
+            for other in a.cast where !other.isPlayer && other.name.caseInsensitiveCompare(canonicalName) != .orderedSame {
+                guard Cards.mentions(other, in: contextText),
+                      let ow = a.whereabouts.first(where: { matches($0, name: other.name, in: a) }),
+                      ow.place?.isIn(dest) == true else { continue }
+                return other.name
+            }
+            return ""
+        }()
+
         let clockNow = a.clock
         let timeTag = clockNow.map { " at " + Continuity.clockText($0) } ?? ""
 
-        if let destRoom = knownRoom {
+        if let destRoom = errandDestRoom {
             let arriveImmediately = elapsedMinutes >= 3
             let cleanTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
-            let errandTask = cleanTask.isEmpty
-                ? (a.whereabouts[idx].doing.isEmpty ? "handling things in \(destRoom)" : a.whereabouts[idx].doing)
-                : cleanTask
+            let defaultTask: String = {
+                if !cleanFetch.isEmpty { return "getting \(cleanFetch)" }
+                if !resolvedBringBack.isEmpty { return "bringing \(resolvedBringBack) back" }
+                return a.whereabouts[idx].doing.isEmpty ? "handling things in \(destRoom)" : a.whereabouts[idx].doing
+            }()
+            let errandTask = cleanTask.isEmpty ? defaultTask : cleanTask
             let eta = clockNow.map { $0 + 2 }
             let errand = Errand(
                 task: errandTask,
@@ -348,12 +430,15 @@ enum CastMap {
                 startedClock: clockNow,
                 arriveAtClock: arriveImmediately ? clockNow : eta,
                 turnsElapsed: 0,
-                hasReported: false
+                hasReported: false,
+                fetchItem: cleanFetch,
+                bringBack: resolvedBringBack
             )
             a.whereabouts[idx].errand = errand
             a.whereabouts[idx].engaged = false
             a.whereabouts[idx].posture = .standing
             a.whereabouts[idx].seatName = nil
+            a.whereabouts[idx].headingTurns = 0
 
             if arriveImmediately {
                 a.whereabouts[idx].place = .inRoom(destRoom)
@@ -385,6 +470,7 @@ enum CastMap {
             }()
             a.whereabouts[idx].place = .offstage(offText)
             a.whereabouts[idx].heading = ""
+            a.whereabouts[idx].headingTurns = 0
             a.whereabouts[idx].errand = nil
             a.whereabouts[idx].engaged = false
             a.whereabouts[idx].posture = .standing
@@ -413,6 +499,7 @@ enum CastMap {
             let prevRoom = a.whereabouts[idx].place?.roomName ?? a.whereabouts[idx].errand?.targetRoom ?? ""
             a.whereabouts[idx].place = .inRoom(canonicalRoom)
             a.whereabouts[idx].heading = ""
+            a.whereabouts[idx].headingTurns = 0
             a.whereabouts[idx].at = canonicalRoom
             if clearErrand { a.whereabouts[idx].errand = nil }
             if !prevRoom.isEmpty, prevRoom.caseInsensitiveCompare(canonicalRoom) != .orderedSame {
@@ -429,6 +516,7 @@ enum CastMap {
             a.whereabouts.append(w)
         }
         reconcileRooms(&a)
+        pruneStaleFixes(&a)
     }
 
     /// Updates sitting/standing posture for either the player (`personName == nil`) or an NPC
@@ -502,25 +590,145 @@ enum CastMap {
         return blob.range(of: pattern, options: .regularExpression) != nil
     }
 
+    /// Starts a summoned away character walking toward `targetRoom` (e.g. ordered over comms
+    /// "Tala, report to engineering") so they arrive through the connecting door on the next turn.
+    @discardableResult
+    static func summonOverComms(_ a: inout Adventure, name: String, to targetRoom: String, task: String = "") -> Bool {
+        ensureInitialized(&a)
+        guard !targetRoom.isEmpty, let idx = index(of: name, in: a) else { return false }
+        let fromRoom = a.whereabouts[idx].place?.roomName ?? ""
+        guard fromRoom.caseInsensitiveCompare(targetRoom) != .orderedSame else { return false }
+        let eta = a.clock.map { $0 + 1 }
+        let cleanTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        a.whereabouts[idx].errand = Errand(
+            task: cleanTask.isEmpty ? "reporting to \(targetRoom)" : cleanTask,
+            originRoom: fromRoom,
+            targetRoom: targetRoom,
+            phase: .returning,
+            startedClock: a.clock,
+            arriveAtClock: eta,
+            turnsElapsed: 0,
+            hasReported: false
+        )
+        a.whereabouts[idx].place = .inTransit(from: fromRoom.isEmpty ? "elsewhere" : fromRoom, to: targetRoom, arriveAt: eta)
+        a.whereabouts[idx].heading = targetRoom
+        a.whereabouts[idx].headingTurns = 0
+        a.whereabouts[idx].engaged = false
+        a.whereabouts[idx].posture = .standing
+        a.whereabouts[idx].seatName = nil
+        a.whereabouts[idx].at = "on the way to " + targetRoom
+        syncLegacyFlags(&a.whereabouts[idx], playerLocation: a.location)
+        reconcileRooms(&a)
+        return true
+    }
+
+    /// Expires unacted `heading` intentions after 2 turns in the same room so stale headings
+    /// (like Tala still showing "heading → Engineering Deck" 9 turns later) clear automatically.
+    static func tickHeadings(_ a: inout Adventure) {
+        for i in a.whereabouts.indices {
+            if case .inTransit = a.whereabouts[i].place { continue }
+            guard !a.whereabouts[i].heading.isEmpty else {
+                a.whereabouts[i].headingTurns = 0
+                continue
+            }
+            a.whereabouts[i].headingTurns += 1
+            if a.whereabouts[i].headingTurns >= 2 {
+                a.whereabouts[i].heading = ""
+                a.whereabouts[i].headingTurns = 0
+            }
+        }
+    }
+
+    /// Removes stale `CORRECTION: <Name> is elsewhere...` entries from `a.fixes` for anyone
+    /// currently present in `a.location`, preventing a character standing right in front of you
+    /// from being told they are in another room.
+    static func pruneStaleFixes(_ a: inout Adventure) {
+        guard !a.fixes.isEmpty else { return }
+        let presentNames = a.whereabouts.filter { $0.here != false }.map { w -> String in
+            (Cards.card(for: w, in: a)?.name ?? w.name).lowercased()
+        }
+        guard !presentNames.isEmpty else { return }
+        a.fixes.removeAll { fix in
+            let low = fix.lowercased()
+            guard low.contains("is elsewhere") else { return false }
+            return presentNames.contains { low.contains($0) }
+        }
+    }
+
+    /// An undrawn plausible room currently holding one or more cast members on an errand.
+    struct UndrawnRoom: Identifiable, Hashable {
+        var id: String { room.lowercased() }
+        var room: String
+        var people: [Whereabout]
+    }
+
+    /// Undrawn plausible rooms that currently hold one or more cast members on an errand
+    /// (e.g. Oren in "The Galley" fetching a bottle of water), for display in `CastMapView`.
+    static func undrawnOccupiedRooms(in a: Adventure) -> [UndrawnRoom] {
+        let drawn = Set(a.rooms.map { $0.name.lowercased() })
+        var buckets: [String: [Whereabout]] = [:]
+        var order: [String] = []
+        for w in a.whereabouts {
+            guard case .inRoom(let r) = w.place, !r.isEmpty, !drawn.contains(r.lowercased()) else { continue }
+            let key = r.lowercased()
+            if buckets[key] == nil { order.append(r) }
+            buckets[key, default: []].append(w)
+        }
+        return order.compactMap { name in
+            guard let list = buckets[name.lowercased()], !list.isEmpty else { return nil }
+            return UndrawnRoom(room: name, people: list)
+        }
+    }
+
     /// Advances active NPC errands by one player turn (pure Swift, 0 LLM calls).
     /// - Resolves `.inTransit` → `.inRoom(targetRoom)` when clock/turns allow or player enters `targetRoom`.
     /// - Fires at most ONE remote comms hail (when comms exist and the player is needed at `targetRoom`).
-    /// - Or physically returns the NPC through the connecting door when no comms exist or the errand finishes.
+    /// - Or physically returns the NPC (along with any `fetchItem` or `bringBack` colleague!) through the door.
     static func advanceErrands(_ a: inout Adventure) -> ErrandPulse {
         ensureInitialized(&a)
         var pulse = ErrandPulse()
         let commsAvailable = hasComms(in: a)
         let nextPoleRoom = a.caseBoard?.nextClue?.room ?? ""
+        var fetchedItemsToHold: [(name: String, item: String)] = []
+        var companionsToBring: [(name: String, fromRoom: String)] = []
 
         for i in a.whereabouts.indices {
             guard var errand = a.whereabouts[i].errand else { continue }
             let name = Cards.card(for: a.whereabouts[i], in: a)?.name ?? a.whereabouts[i].name
 
-            // If the player is already in the errand's target room, resolve transit and clear the errand!
+            // Summoned NPC arriving into the player's current room (e.g. ordered over comms).
+            if errand.phase == .returning,
+               !a.location.isEmpty,
+               errand.targetRoom.caseInsensitiveCompare(a.location) == .orderedSame {
+                let fromRoom = errand.originRoom
+                let doorWall = a.room?.doors.first(where: {
+                    $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame
+                })?.wall.rawValue
+                a.whereabouts[i].errand = nil
+                a.whereabouts[i].place = .inRoom(a.location)
+                a.whereabouts[i].heading = ""
+                a.whereabouts[i].headingTurns = 0
+                a.whereabouts[i].at = a.location
+                a.whereabouts[i].lastMovedNote = fromRoom.isEmpty ? "arrived" : "came from \(fromRoom)"
+                syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+                pulse.returningNow.append(.init(
+                    name: name,
+                    fromRoom: fromRoom.isEmpty ? "outside" : fromRoom,
+                    doorWall: doorWall,
+                    task: errand.task,
+                    fetchedItem: errand.fetchItem,
+                    broughtAlong: ""
+                ))
+                if !errand.fetchItem.isEmpty { fetchedItemsToHold.append((name, errand.fetchItem)) }
+                continue
+            }
+
+            // If the player walked into the errand's target room, resolve transit and clear the errand!
             if !a.location.isEmpty && errand.targetRoom.caseInsensitiveCompare(a.location) == .orderedSame {
                 if case .inTransit = a.whereabouts[i].place {
                     a.whereabouts[i].place = .inRoom(errand.targetRoom)
                     a.whereabouts[i].heading = ""
+                    a.whereabouts[i].headingTurns = 0
                     a.whereabouts[i].at = errand.targetRoom
                 }
                 a.whereabouts[i].errand = nil
@@ -539,15 +747,18 @@ enum CastMap {
                 errand.phase = .working
                 a.whereabouts[i].place = .inRoom(errand.targetRoom)
                 a.whereabouts[i].heading = ""
+                a.whereabouts[i].headingTurns = 0
                 a.whereabouts[i].at = errand.targetRoom
                 syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
             }
 
             // Step 2: Once working for >= 2 turns (and hasn't reported yet), either hail over comms
-            // or walk back in person.
+            // or walk back in person (bringing any requested item or colleague).
             if errand.phase == .working && !errand.hasReported && errand.turnsElapsed >= 2 {
                 let playerNeededAtTarget = !nextPoleRoom.isEmpty
                     && nextPoleRoom.caseInsensitiveCompare(errand.targetRoom) == .orderedSame
+                    && errand.fetchItem.isEmpty
+                    && errand.bringBack.isEmpty
 
                 if playerNeededAtTarget && commsAvailable {
                     // One-shot remote comms hail from targetRoom: NPC stays in targetRoom waiting for you.
@@ -566,23 +777,33 @@ enum CastMap {
                     ))
                     a.whereabouts[i].errand = errand
                 } else {
-                    // No comms available (e.g. village/historical) OR non-blocking errand complete:
-                    // NPC physically returns through the connecting door into the player's room!
+                    // Physically return through the connecting door into the player's room!
                     let fromRoom = errand.targetRoom
                     let doorWall = a.room?.doors.first(where: {
                         $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame
                     })?.wall.rawValue
+                    var broughtName = ""
+                    if !errand.bringBack.isEmpty,
+                       let bi = index(of: errand.bringBack, in: a),
+                       a.whereabouts[bi].place?.isIn(fromRoom) == true {
+                        broughtName = Cards.card(for: a.whereabouts[bi], in: a)?.name ?? a.whereabouts[bi].name
+                        companionsToBring.append((broughtName, fromRoom))
+                    }
                     a.whereabouts[i].errand = nil
                     a.whereabouts[i].place = .inRoom(a.location)
                     a.whereabouts[i].heading = ""
+                    a.whereabouts[i].headingTurns = 0
                     a.whereabouts[i].at = a.location
                     a.whereabouts[i].lastMovedNote = "returned from \(fromRoom)"
                     syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+                    if !errand.fetchItem.isEmpty { fetchedItemsToHold.append((name, errand.fetchItem)) }
                     pulse.returningNow.append(.init(
                         name: name,
                         fromRoom: fromRoom,
                         doorWall: doorWall,
-                        task: errand.task
+                        task: errand.task,
+                        fetchedItem: errand.fetchItem,
+                        broughtAlong: broughtName
                     ))
                 }
                 continue
@@ -591,7 +812,34 @@ enum CastMap {
             a.whereabouts[i].errand = errand
         }
 
+        // Move any brought-along colleague into the player's room together with the fetcher.
+        for comp in companionsToBring {
+            if let bi = index(of: comp.name, in: a) {
+                a.whereabouts[bi].errand = nil
+                a.whereabouts[bi].place = .inRoom(a.location)
+                a.whereabouts[bi].heading = ""
+                a.whereabouts[bi].headingTurns = 0
+                a.whereabouts[bi].at = a.location
+                a.whereabouts[bi].lastMovedNote = "came from \(comp.fromRoom)"
+                syncLegacyFlags(&a.whereabouts[bi], playerLocation: a.location)
+            }
+        }
+
         reconcileRooms(&a)
+
+        // Put any fetched everyday item (e.g. "bottle of water") directly in the returning NPC's hands!
+        if !fetchedItemsToHold.isEmpty, var curRoom = a.room {
+            for (who, item) in fetchedItemsToHold {
+                if let t = curRoom.named(who), let ti = curRoom.index(t.id) {
+                    if !curRoom.things[ti].holding.contains(where: { $0.caseInsensitiveCompare(item) == .orderedSame }) {
+                        curRoom.things[ti].holding.append(item)
+                    }
+                }
+            }
+            a.room = curRoom
+        }
+
+        pruneStaleFixes(&a)
         return pulse
     }
 
@@ -609,12 +857,14 @@ enum CastMap {
         let beforeRooms = a.rooms
         let beforeWhere = a.whereabouts
 
-        // 1. Resolve in-transit arrivals whose ETA passed or whose destination is the player's current room.
+        // 1. Resolve in-transit arrivals whose ETA passed or whose destination is the player's current room
+        //    (except summoned `.returning` officers, who stay in transit until the next turn's `advanceErrands`).
         for i in a.whereabouts.indices {
             if case .inTransit(let from, let to, let arriveAt) = a.whereabouts[i].place {
+                let isSummonedReturning = a.whereabouts[i].errand?.phase == .returning
                 let clockReached = arriveAt.flatMap { eta in a.clock.map { $0 >= eta } } ?? false
                 let playerEnteredDest = !a.location.isEmpty && to.caseInsensitiveCompare(a.location) == .orderedSame
-                if clockReached || playerEnteredDest {
+                if !isSummonedReturning && (clockReached || playerEnteredDest) {
                     a.whereabouts[i].place = .inRoom(to)
                     a.whereabouts[i].heading = ""
                     a.whereabouts[i].at = to

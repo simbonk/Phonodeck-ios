@@ -18,9 +18,10 @@ struct CastMapView: View {
 
     var body: some View {
         let rooms = adventure.rooms
+        let undrawn = CastMap.undrawnOccupiedRooms(in: adventure)
         let inTransit = transitEntries()
         let offstage = offstageEntries()
-        if !rooms.isEmpty || !inTransit.isEmpty || !offstage.isEmpty {
+        if !rooms.isEmpty || !undrawn.isEmpty || !inTransit.isEmpty || !offstage.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "person.3.sequence.fill")
@@ -36,11 +37,14 @@ struct CastMapView: View {
                         .foregroundStyle(Theme.dim)
                 }
 
-                if !rooms.isEmpty {
+                if !rooms.isEmpty || !undrawn.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 8) {
                             ForEach(rooms) { r in
                                 roomCard(r)
+                            }
+                            ForEach(undrawn) { bucket in
+                                undrawnRoomCard(name: bucket.room, people: bucket.people)
                             }
                         }
                     }
@@ -83,6 +87,42 @@ struct CastMapView: View {
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
         }
+    }
+
+    @ViewBuilder
+    private func undrawnRoomCard(name: String, people: [Whereabout]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.caption2)
+                    .foregroundStyle(Self.transitTint)
+                Text(name)
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.fg)
+                    .lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(people) { w in
+                    HStack(spacing: 4) {
+                        Image(systemName: "figure.walk")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Self.transitTint)
+                        Text(displayName(w.name))
+                            .font(.caption2)
+                            .foregroundStyle(Theme.fg)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minWidth: 112, alignment: .leading)
+        .background(Self.transitTint.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Self.transitTint.opacity(0.45), style: StrokeStyle(lineWidth: 0.9, dash: [4, 3]))
+        )
     }
 
     @ViewBuilder

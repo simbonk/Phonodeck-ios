@@ -560,6 +560,8 @@ struct Whereabout: Codable, Hashable, Identifiable {
     var errand: Errand? = nil
     /// Short provenance note (e.g. "went there from The Bridge at 9:22 PM").
     var lastMovedNote: String = ""
+    /// Turns elapsed since `heading` was set without departing; auto-clears after 2 turns.
+    var headingTurns: Int = 0
     var id: String { name }
 
     init(
@@ -574,7 +576,8 @@ struct Whereabout: Codable, Hashable, Identifiable {
         posture: Posture = .standing,
         seatName: String? = nil,
         errand: Errand? = nil,
-        lastMovedNote: String = ""
+        lastMovedNote: String = "",
+        headingTurns: Int = 0
     ) {
         self.name = name
         self.at = at
@@ -588,10 +591,11 @@ struct Whereabout: Codable, Hashable, Identifiable {
         self.seatName = seatName
         self.errand = errand
         self.lastMovedNote = lastMovedNote
+        self.headingTurns = headingTurns
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, at, doing, heading, here, leftAt, engaged, place, posture, seatName, errand, lastMovedNote
+        case name, at, doing, heading, here, leftAt, engaged, place, posture, seatName, errand, lastMovedNote, headingTurns
     }
 
     init(from decoder: Decoder) throws {
@@ -608,6 +612,7 @@ struct Whereabout: Codable, Hashable, Identifiable {
         seatName = try? c.decodeIfPresent(String.self, forKey: .seatName)
         errand = try? c.decodeIfPresent(Errand.self, forKey: .errand)
         lastMovedNote = (try? c.decodeIfPresent(String.self, forKey: .lastMovedNote)) ?? ""
+        headingTurns = (try? c.decodeIfPresent(Int.self, forKey: .headingTurns)) ?? 0
     }
 
     /// One plain line for the Game Master.

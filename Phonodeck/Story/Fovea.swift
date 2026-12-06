@@ -415,6 +415,7 @@ enum Fovea {
 
         Keep it grounded:
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
+        - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
@@ -426,6 +427,7 @@ enum Fovea {
 
         Keep it grounded:
         - Keep to the physical layout, outfits, objects, and people below so nothing teleports or appears from nowhere, and never invent clothes or fixtures that contradict the room.
+        - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting exist naturally, but if the player refers to something that clearly does not exist here, let characters push back naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write the player's own spoken words, choices, or feelings, and never call them "the player".
@@ -559,7 +561,7 @@ enum Fovea {
     /// When `arrivedFrom` is non-empty (`arrivedNow == true`), attributes any spoken departure line
     /// to leaving the previous room rather than mistakenly addressing it to the new room's NPC.
     static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String,
-                           arrivedFrom: String = "", arrivedTo: String = "") -> String {
+                           arrivedFrom: String = "", arrivedTo: String = "", commsTo: String = "") -> String {
         if !arrivedTo.isEmpty {
             let did = (parts?.did ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let said = (parts?.said ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -581,9 +583,14 @@ enum Fovea {
                 out.append(did.hasSuffix(".") || did.hasSuffix("!") || did.hasSuffix("?") ? did : did + ".")
             }
             if !said.isEmpty {
-                let target = also.isEmpty || to.isEmpty ? to : to + " and " + also
-                let lead = out.isEmpty ? "I say" : "Then I say"
-                out.append(lead + (target.isEmpty ? "" : " to " + target) + ": \"" + said.replacingOccurrences(of: "\"", with: "'") + "\"")
+                if !commsTo.isEmpty {
+                    let lead = out.isEmpty ? "Over the comm link to \(commsTo), I say" : "Then over the comm link to \(commsTo), I say"
+                    out.append(lead + ": \"" + said.replacingOccurrences(of: "\"", with: "'") + "\"")
+                } else {
+                    let target = also.isEmpty || to.isEmpty ? to : to + " and " + also
+                    let lead = out.isEmpty ? "I say" : "Then I say"
+                    out.append(lead + (target.isEmpty ? "" : " to " + target) + ": \"" + said.replacingOccurrences(of: "\"", with: "'") + "\"")
+                }
             } else if !did.isEmpty {
                 out.append("(I say nothing aloud.)")
             }

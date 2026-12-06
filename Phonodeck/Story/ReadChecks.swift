@@ -1315,6 +1315,148 @@ enum ReadChecks {
                               "Returning Pip must be placed back on The Sunlit Bakery room grid")
                     }
                 }
+
+                // v17: Player-initiated comms + summon, plausible undrawn errands + fetchItem/bringBack,
+                // gated plausibility check, collective "Where is everyone?" roll call, showsArriving,
+                // stale fix pruning, heading auto-expiry, and holdable clothing guard.
+                if var orbit17 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                    // 1. Player-initiated comms must NOT rewrite away target back to local partner.
+                    let hailWho = TurnRouter.parseWho(
+                        #"{"why":"Player speaks on bridge.","to":"Commander Tala Reyes","about":"none"}"#,
+                        in: orbit17,
+                        input: "I say: \"Bridge to Nadia. Can you hear me Nadia?\""
+                    )
+                    check(hailWho.commsTo == "Chief Engineer Nadia Koval" && hailWho.to.isEmpty,
+                          "TurnRouter.parseWho must route 'Bridge to Nadia' to commsTo without local hijack: \(hailWho)")
+                    let commsLead = Fovea.playerTurn(
+                        input: "I say: \"Bridge to Nadia. Can you hear me Nadia?\"",
+                        parts: (did: "", said: "Bridge to Nadia. Can you hear me Nadia?"),
+                        to: "",
+                        also: "",
+                        commsTo: "Chief Engineer Nadia Koval"
+                    )
+                    check(commsLead.contains("Over the comm link to Chief Engineer Nadia Koval"),
+                          "Fovea.playerTurn(commsTo:) must frame outgoing comms explicitly: \(commsLead)")
+
+                    // 2. Gated plausibility check: 0 ms (false) on normal/known turns, true on novel targets.
+                    check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"How is the glider holding up?\"", in: orbit17),
+                          "Normal dialogue must not trigger plausibility check")
+                    check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"Commander Reyes, head down to engineering.\"", in: orbit17),
+                          "Sending crew to known room must not trigger plausibility check")
+                    check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"Nadia, go to the bridge and bring Tala here.\"", in: orbit17),
+                          "Fetching known cast member from known room must not trigger plausibility check")
+                    check(TurnRouter.needsPlausibilityCheck(input: "I say: \"Oren, go to the galley and get me a bottle of water.\"", in: orbit17),
+                          "Undrawn room + item fetch must trigger gated plausibility check")
+                    check(TurnRouter.needsPlausibilityCheck(input: "I say: \"Commander, go to the alien ship and retrieve the ambassador.\"", in: orbit17),
+                          "Non-existent alien ship + ambassador must trigger gated plausibility check")
+                    let pContradict = TurnRouter.parsePlausibility(#"{"why":"Only a primitive glider exists.","verdict":"contradicts","pushback":"There is no alien ship or ambassador—only a primitive glider from Caldera IV.","fetch_item":""}"#)
+                    check(pContradict.verdict == .contradicts && pContradict.pushback.contains("primitive glider"),
+                          "parsePlausibility must parse contradicts verdict + pushback: \(pContradict)")
+                    let pPlausible = TurnRouter.parsePlausibility(#"{"why":"A survey ship has a galley and water.","verdict":"plausible","pushback":"","fetch_item":"bottle of water"}"#)
+                    check(pPlausible.verdict == .plausible && pPlausible.fetchItem == "bottle of water",
+                          "parsePlausibility must parse plausible verdict + fetchItem: \(pPlausible)")
+
+                    // 3. Undrawn plausible errand room ("The Galley") + fetchItem ("bottle of water") -> visible on Cast Map & returned in hand!
+                    let galleyNote = CastMap.depart(
+                        &orbit17,
+                        name: "Helmsman Oren Pike",
+                        to: "The Galley",
+                        contextText: "Oren, go to the galley and get me a bottle of water.",
+                        fetchItem: "bottle of water",
+                        elapsedMinutes: 3
+                    )
+                    check(galleyNote.contains("The Galley"), "CastMap.depart must track plausible undrawn errand room The Galley: \(galleyNote)")
+                    let undrawn = CastMap.undrawnOccupiedRooms(in: orbit17)
+                    check(undrawn.contains(where: { $0.room == "The Galley" && $0.people.contains(where: { $0.name == "Helmsman Oren Pike" }) }),
+                          "CastMap.undrawnOccupiedRooms must show Oren in The Galley: \(undrawn)")
+                    check(CastMap.auditConservation(in: orbit17).isEmpty,
+                          "Undrawn errand room must preserve Conservation of Characters: \(CastMap.auditConservation(in: orbit17))")
+                    _ = CastMap.advanceErrands(&orbit17)
+                    let waterPulse = CastMap.advanceErrands(&orbit17)
+                    check(waterPulse.returningNow.contains(where: { $0.name == "Helmsman Oren Pike" && $0.fetchedItem == "bottle of water" }),
+                          "Oren must physically return from The Galley carrying bottle of water: \(waterPulse)")
+                    let orenHeld = orbit17.rooms.first(where: { $0.name == "The Bridge" })?.named("Helmsman Oren Pike")?.holding ?? []
+                    check(orenHeld.contains(where: { $0.localizedCaseInsensitiveContains("bottle of water") }),
+                          "Returning Oren must hold 'bottle of water' on The Bridge grid: \(orenHeld)")
+
+                    // 4. Collective "Where is everyone?" Inquiry emits Cast Map roll call for all 4 officers!
+                    let rollCall = Inquiry.assemble(
+                        in: orbit17,
+                        partner: "Commander Tala Reyes",
+                        categories: [.activity],
+                        targets: .init(people: ["Commander Tala Reyes", "Helmsman Oren Pike", "Chief Engineer Nadia Koval", "Dr. Emil Sato"]),
+                        input: "I say: \"Where is everyone right now?\""
+                    )
+                    let rollJoined = rollCall.sections.joined(separator: "\n")
+                    check(rollJoined.contains("Commander Tala Reyes") && rollJoined.contains("Helmsman Oren Pike")
+                          && rollJoined.contains("Chief Engineer Nadia Koval") && rollJoined.contains("Dr. Emil Sato"),
+                          "Collective 'Where is everyone?' Inquiry must emit full Cast Map roll call: \(rollJoined)")
+
+                    // 5. Player moves to Engineering Deck -> Nadia sent to Bridge to bring Tala back -> BOTH return together!
+                    orbit17.location = "Engineering Deck"
+                    if let eng = orbit17.rooms.first(where: { $0.name == "Engineering Deck" }) { orbit17.roomID = eng.id }
+                    _ = StoryEngine.rejoin(&orbit17)
+                    CastMap.reconcileRooms(&orbit17)
+                    let fetchTalaNote = CastMap.depart(
+                        &orbit17,
+                        name: "Chief Engineer Nadia Koval",
+                        to: "The Bridge",
+                        contextText: "Chief, go to the bridge and bring Tala here.",
+                        elapsedMinutes: 3
+                    )
+                    check(fetchTalaNote.contains("The Bridge"), "Nadia must depart to The Bridge: \(fetchTalaNote)")
+                    // While alone in Engineering Deck, comms hail to Tala keeps move == .stay and summons her next turn.
+                    let aloneComms = TurnRouter.parseDecision(
+                        #"{"why":"Player hails Tala over communicator.","move":"stay","to":"Commander Tala Reyes","about":"none","inquiry":"no","extra":[]}"#,
+                        in: orbit17,
+                        input: "Presses communicator. Then I say: \"Tala, report to engineering.\""
+                    )
+                    check(aloneComms?.move == .stay && aloneComms?.commsTo == "Commander Tala Reyes",
+                          "Hailing away officer over comms while alone in a comms-capable world must stay and set commsTo: \(String(describing: aloneComms))")
+                    // Advance Nadia's bringBack errand (2 turns) -> BOTH Nadia and Tala return together onto Engineering Deck!
+                    _ = CastMap.advanceErrands(&orbit17)
+                    let bothPulse = CastMap.advanceErrands(&orbit17)
+                    check(bothPulse.returningNow.contains(where: { $0.name == "Chief Engineer Nadia Koval" && $0.broughtAlong == "Commander Tala Reyes" }),
+                          "Nadia must return from The Bridge together with Commander Tala Reyes: \(bothPulse)")
+                    let engRoomNow = orbit17.rooms.first(where: { $0.name == "Engineering Deck" })
+                    check(engRoomNow?.named("Chief Engineer Nadia Koval") != nil && engRoomNow?.named("Commander Tala Reyes") != nil,
+                          "Both Nadia and Tala must be placed on Engineering Deck grid upon return")
+
+                    // 6. Summon over comms delivers away character on next turn.
+                    _ = CastMap.depart(&orbit17, name: "Commander Tala Reyes", to: "The Bridge", elapsedMinutes: 5)
+                    let summoned = CastMap.summonOverComms(&orbit17, name: "Commander Tala Reyes", to: "Engineering Deck")
+                    check(summoned, "CastMap.summonOverComms must put Tala in transit toward Engineering Deck")
+                    let summonPulse = CastMap.advanceErrands(&orbit17)
+                    check(summonPulse.returningNow.contains(where: { $0.name == "Commander Tala Reyes" }),
+                          "Summoned officer must physically arrive on next advanceErrands: \(summonPulse)")
+
+                    // 7. showsArriving accepts 'follows immediately behind her' / 'calls out' and rejects comms/waiting.
+                    if let talaCard = orbit17.cast.first(where: { $0.name == "Commander Tala Reyes" }) {
+                        check(StoryEngine.showsArriving(talaCard, in: "Nadia steps through the doorway, and Commander Tala Reyes follows immediately behind her."),
+                              "showsArriving must accept 'follows immediately behind her'")
+                        check(StoryEngine.showsArriving(talaCard, in: "\"Captain!\" Tala calls out from the threshold."),
+                              "showsArriving must accept 'calls out'")
+                        check(!StoryEngine.showsArriving(talaCard, in: "Tala's voice crackles over the comms speaker."),
+                              "showsArriving must reject comms-only voice mention")
+                        check(!StoryEngine.showsArriving(talaCard, in: "You are waiting for Tala to finish on the Bridge."),
+                              "showsArriving must reject waiting-for mention")
+                    }
+
+                    // 8. Prune stale 'is elsewhere' fixes, reject utility belt in holdable, and auto-expire headings after 2 turns.
+                    orbit17.fixes.append("CORRECTION: Commander Tala Reyes is elsewhere — not in Engineering Deck.")
+                    CastMap.pruneStaleFixes(&orbit17)
+                    check(!orbit17.fixes.contains(where: { $0.contains("Commander Tala Reyes is elsewhere") }),
+                          "CastMap.pruneStaleFixes must remove stale elsewhere fix once Tala is present: \(orbit17.fixes)")
+                    check(!StoryEngine.holdable("her slate utility belt"), "Utility belt must NOT be holdable")
+                    check(StoryEngine.holdable("a bottle of water"), "Bottle of water must be holdable")
+                    CastMap.setHeading(&orbit17, name: "Commander Tala Reyes", to: "Sensor Bay")
+                    CastMap.tickHeadings(&orbit17)
+                    let headingAfter1 = orbit17.whereabouts.first(where: { $0.name == "Commander Tala Reyes" })?.heading ?? ""
+                    CastMap.tickHeadings(&orbit17)
+                    let headingAfter2 = orbit17.whereabouts.first(where: { $0.name == "Commander Tala Reyes" })?.heading ?? ""
+                    check(!headingAfter1.isEmpty && headingAfter2.isEmpty,
+                          "Unacted heading must persist 1 turn and expire after 2 turns (t1='\(headingAfter1)', t2='\(headingAfter2)')")
+                }
             }
         }
 
