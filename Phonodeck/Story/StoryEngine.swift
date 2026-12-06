@@ -1993,7 +1993,7 @@ final class StoryEngine {
         CURRENT ROOM: \(currentLocation)
         DESTINATION: \(destination)
         PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)
-        THE PLAYER SAYS/DOES: \(clip(input, 320))
+        THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
         - Include anyone brought along by name, role, title, or phrasing such as "<name or role> and I", "we", "together", "with me", "joins me", "comes along", "take their hand", "bring <person>", or "let's go".
