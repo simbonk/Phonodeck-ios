@@ -10,20 +10,30 @@ enum PrebuiltWorlds {
         CuratedExperiences.civilWarPark.id,
         CuratedExperiences.victorianLondon.id,
         CuratedExperiences.quietOrbit.id,
-        CuratedExperiences.apothecaryCure.id,
+        CuratedExperiences.tranquilityLoop.id,
+        CuratedExperiences.warlencourt.id,
     ]
 
     static let guidedMissionIDs: Set<UUID> = [
         CuratedExperiences.quietOrbit.id,
-        CuratedExperiences.apothecaryCure.id,
+        CuratedExperiences.tranquilityLoop.id,
+        CuratedExperiences.warlencourt.id,
     ]
 
     static func hasPrebuilt(_ id: UUID) -> Bool {
         supportedIDs.contains(id)
     }
 
+    static func hasPrebuilt(_ experience: Experience) -> Bool {
+        supportedIDs.contains(experience.basePrebuiltID ?? experience.id)
+    }
+
     static func hasGuidedMission(_ id: UUID) -> Bool {
         guidedMissionIDs.contains(id)
+    }
+
+    static func hasGuidedMission(_ experience: Experience) -> Bool {
+        guidedMissionIDs.contains(experience.basePrebuiltID ?? experience.id)
     }
 
     static func summary(for id: UUID) -> String? {
@@ -38,15 +48,22 @@ enum PrebuiltWorlds {
             return "8×6 m curiosities shop · the curio shopkeeper behind the counter & the young mapmaker by the tea table"
         case CuratedExperiences.quietOrbit.id:
             return "3 connected ship decks (Bridge · Engineering · Sensor Bay) · 4 crew officers · guided rescue mission"
-        case CuratedExperiences.apothecaryCure.id:
-            return "3 connected village shops (Bakery · Greenhouse · Clockmaker) · 3 villagers · cozy guided cure quest"
+        case CuratedExperiences.tranquilityLoop.id:
+            return "3 connected NASA rooms (Trench · EECOM Sim Bay · Surgeon Loft) · 4 controllers · 1971 Apollo-era rescue"
+        case CuratedExperiences.warlencourt.id:
+            return "3 connected 1916 Somme trench posts (Dugout · Snag Fire-Bay · Signals Sap) · 4 Durham Light Infantry soldiers"
         default:
             return nil
         }
     }
 
+    static func summary(for experience: Experience) -> String? {
+        summary(for: experience.basePrebuiltID ?? experience.id)
+    }
+
     static func adventure(for setup: Experience, player: PlayerDetails) -> Adventure? {
-        switch setup.id {
+        let templateID = setup.basePrebuiltID ?? setup.id
+        switch templateID {
         case CuratedExperiences.speakeasy.id:
             return speakeasy(setup: setup, player: player)
         case CuratedExperiences.leftBankBookshop.id:
@@ -57,8 +74,10 @@ enum PrebuiltWorlds {
             return victorianLondon(setup: setup, player: player)
         case CuratedExperiences.quietOrbit.id:
             return quietOrbit(setup: setup, player: player)
-        case CuratedExperiences.apothecaryCure.id:
-            return apothecaryCure(setup: setup, player: player)
+        case CuratedExperiences.tranquilityLoop.id:
+            return tranquilityLoop(setup: setup, player: player)
+        case CuratedExperiences.warlencourt.id:
+            return warlencourt(setup: setup, player: player)
         default:
             return nil
         }
@@ -227,10 +246,57 @@ enum PrebuiltWorlds {
 
         a.rooms = [room] + extraRooms
         a.roomID = room.id
-        a.caseBoard = caseBoard
+        a.caseBoard = setup.caseBoard?.resetForExport() ?? caseBoard
+        applyAuthorEdits(&a, from: setup)
         CastMap.ensureInitialized(&a)
         CastMap.reconcileRooms(&a)
         return a
+    }
+
+    /// Applies any author edits painted in Story Studio (`WorldDossier` facts & character sheets)
+    /// directly onto a prebuilt `Adventure` so customized copies reflect edits immediately.
+    static func applyAuthorEdits(_ a: inout Adventure, from setup: Experience) {
+        guard let dossier = setup.dossier else { return }
+        // 1. Merge author realism facts into facts & coreFacts (deduped case-insensitively).
+        for raw in dossier.realismFacts {
+            let f = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard f.count > 3 else { continue }
+            if !a.facts.contains(where: { $0.caseInsensitiveCompare(f) == .orderedSame }) {
+                a.facts.append(f)
+            }
+            if !a.coreFacts.contains(where: { $0.caseInsensitiveCompare(f) == .orderedSame }) {
+                a.coreFacts.append(f)
+            }
+        }
+        // 2. Apply edited CharacterSheet details onto matching cast LoreEntries and Room Things.
+        for sheet in dossier.characters {
+            let sName = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sName.isEmpty else { continue }
+            if let li = a.lore.firstIndex(where: {
+                $0.kind == .person && !$0.isPlayer &&
+                ($0.name.caseInsensitiveCompare(sName) == .orderedSame
+                 || Cards.first($0.name).caseInsensitiveCompare(Cards.first(sName)) == .orderedSame)
+            }) {
+                if !sheet.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].role = sheet.role }
+                if !sheet.looks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].looks = sheet.looks }
+                if !sheet.wears.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].wears = sheet.wears }
+                if !sheet.voice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].voice = sheet.voice }
+                if !sheet.habit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].habit = sheet.habit }
+                if !sheet.wants.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    a.lore[li].wants = sheet.wants
+                    a.wants[a.lore[li].name.lowercased()] = sheet.wants
+                }
+                if !sheet.backstory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].privateLife = sheet.backstory }
+                if !sheet.ties.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].ties = sheet.ties }
+                for ri in a.rooms.indices {
+                    if let ti = a.rooms[ri].things.firstIndex(where: { $0.kind == .person && $0.name.caseInsensitiveCompare(sName) == .orderedSame }) {
+                        if !sheet.wears.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            a.rooms[ri].things[ti].wearing = sheet.wears
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - 1. A Speakeasy in the Rain
@@ -902,171 +968,389 @@ enum PrebuiltWorlds {
         )
     }
 
-    // MARK: - 6. The Apothecary's Cure (3-Shop Cozy Village Guided Quest)
+    // MARK: - 6. Flight Director: Tranquility Loop (1971 NASA Mission Control Guided Adventure)
 
-    private static func apothecaryCure(setup: Experience, player: PlayerDetails) -> Adventure {
-        let bakeryName = "The Sunlit Bakery"
-        let greenhouseName = "The Herbalist's Greenhouse"
-        let workshopName = "The Clockmaker's Workshop"
+    private static func tranquilityLoop(setup: Experience, player: PlayerDetails) -> Adventure {
+        let trenchName = "Mission Control Trench"
+        let eecomName = "EECOM Simulation Bay"
+        let loftName = "Flight Surgeon & Tracking Loft"
 
-        // Room 1: The Sunlit Bakery (8×6 m)
-        let oven = obj("warm brick hearth oven", icon: "fireplace", x: 2, y: 0, w: 3, d: 1, blocks: .way, along: "wall", makeup: "honey-colored brick glowing softly with cinnamon warmth", state: "warm")
-        let bakeryCounter = obj("flour-dusted oak counter", icon: "bar", x: 1, y: 2, w: 4, d: 1, blocks: .way, makeup: "thick scrubbed oak dusted with sweet flour")
-        let teacup = obj("half-drunk spiced festival teacup", icon: "small", x: 3, y: 2, on: bakeryCounter.id, makeup: "blue-glazed stoneware cup", state: "smelling faintly of sweet silver-poppy and honey")
-        let ottoChair = obj("wide oak armchair", icon: "chair", x: 6, y: 4, facing: .w, makeup: "patched patchwork quilt draped over wide oak arms", state: "Master Baker Otto snores peacefully here in an enchanted sleep")
-        let breadTable = obj("cooling rack table", icon: "table", x: 6, y: 1, w: 1, d: 2, blocks: .way, makeup: "pine table stacked with golden harvest brioche")
+        // Room 1: Mission Control Trench (8×6 m)
+        let wallScreen = obj("glowing lunar orbital track wall screen", icon: "shelf", x: 2, y: 0, w: 4, d: 1, blocks: .way, along: "wall", makeup: "wide blue-and-green back-lit plotting board showing Odyssey-4 approaching the lunar limb", state: "amber Cryo O2 alarm flashing")
+        let capcomDesk = obj("CAPCOM communications console", icon: "desk", x: 1, y: 2, w: 2, d: 1, blocks: .way, makeup: "grey steel NASA console with green CRT monitor, push-to-talk switches, and white flight checklist binder")
+        let capcomChair = obj("CAPCOM swivel chair", icon: "chair", x: 2, y: 3, facing: .n, makeup: "steel-framed turquoise vinyl swivel chair")
+        let fidoDesk = obj("FIDO trajectory console", icon: "desk", x: 5, y: 2, w: 2, d: 1, blocks: .way, makeup: "green-phosphor IBM telemetry console with paper trajectory strip and brass slide rule")
+        let fidoChair = obj("FIDO swivel chair", icon: "chair", x: 5, y: 3, facing: .n, makeup: "turquoise vinyl controller chair")
+        let flightDesk = obj("Flight Director console", icon: "desk", x: 3, y: 4, w: 2, d: 1, blocks: .way, makeup: "elevated grey command console with headset jack panel, red countdown clock, and ceramic NASA coffee mug")
+        let flightChair = obj("Flight Director chair", icon: "chair", x: 3, y: 5, facing: .n, makeup: "high-backed black vinyl swivel chair")
+        let checklistBinder = obj("Odyssey-4 flight operations binder", icon: "small", x: 4, y: 4, on: flightDesk.id, makeup: "thick blue three-ring binder tabbed with yellow emergency checklists")
 
-        // Room 2: The Herbalist's Greenhouse (8×6 m)
-        let pottingBench = obj("mossy cedar potting bench", icon: "bar", x: 2, y: 1, w: 4, d: 1, blocks: .way, makeup: "weathered cedar cluttered with terracotta pots and glass jars")
-        let moonleafPot = obj("glowing silver-veined moonleaf sprig", icon: "small", x: 3, y: 1, on: pottingBench.id, makeup: "luminous silver-leafed herb in a clay pot", state: "fresh and faintly glowing")
-        let kettleStove = obj("copper kettle stove", icon: "fireplace", x: 6, y: 0, w: 1, d: 1, blocks: .way, along: "wall", makeup: "tiny cast-iron stove with a whistling copper kettle", state: "steaming")
-        let vineShelf = obj("sun-dappled herb shelves", icon: "shelf", x: 0, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "tiers of dried chamomile, lavender, and labeled glass bottles")
-        let wickerChair = obj("creaky wicker stool", icon: "stool", x: 4, y: 3, makeup: "woven willow stool")
+        // Room 2: EECOM Simulation Bay (8×6 m)
+        let simBoard = obj("wired spacecraft switchboard simulator", icon: "bar", x: 2, y: 1, w: 4, d: 1, blocks: .way, makeup: "brushed aluminum Apollo switchboard mockup bristling with toggle breakers and colored jumper leads", state: "humming with live test amps")
+        let ampChart = obj("hand-annotated amp-draw schematic", icon: "small", x: 3, y: 1, on: simBoard.id, makeup: "coffee-ringed blueprint sheet covered in red pencil amp sums")
+        let toolRack = obj("oscilloscope and meter rack", icon: "shelf", x: 6, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "towering steel rack of green-trace oscilloscopes and voltage meters")
+        let coffeeTable = obj("metal utility table with percolator", icon: "table", x: 0, y: 4, w: 2, d: 1, blocks: .way, makeup: "scuffed grey utility table holding a bubbling glass coffee pot and paper cups")
+        let simStool = obj("tall steel lab stool", icon: "stool", x: 5, y: 3, makeup: "rubber-footed metal workbench stool")
 
-        // Room 3: The Clockmaker's Workshop (7×6 m)
-        let workBench = obj("brass clockmaker's workbench", icon: "bar", x: 2, y: 1, w: 3, d: 1, blocks: .way, makeup: "oiled walnut bench strewn with tiny gears, springs, and a jeweler's loupe")
-        let tinctureVial = obj("amber counter-tincture vial", icon: "small", x: 3, y: 1, on: workBench.id, makeup: "corked hand-blown glass vial of warm golden tonic", state: "tucked half-hidden behind a brass pendulum")
-        let clockWall = obj("wall of chiming pendulum clocks", icon: "shelf", x: 0, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "carved wooden cuckoo clocks and brass pendulums ticking in soft chorus")
-        let shopStool = obj("turned oak stool", icon: "stool", x: 3, y: 3, makeup: "smooth oak workshop stool")
+        // Room 3: Flight Surgeon & Tracking Loft (7×6 m)
+        let bioConsole = obj("biomedical EKG telemetry console", icon: "desk", x: 1, y: 1, w: 2, d: 1, blocks: .way, makeup: "quiet medical console scrolling green ink EKG heart-rate strips and cabin CO2 readouts")
+        let bioChair = obj("Flight Surgeon swivel chair", icon: "chair", x: 2, y: 2, facing: .n, makeup: "grey upholstered lab swivel chair")
+        let goldstoneScreen = obj("Goldstone deep-space tracking monitor", icon: "desk", x: 4, y: 1, w: 2, d: 1, blocks: .way, makeup: "CRT dish-acquisition screen tracking signal elevation over the Mojave desert", state: "locking AOS window")
+        let scrubberSpec = obj("lithium-hydroxide canister manual", icon: "small", x: 1, y: 1, on: bioConsole.id, makeup: "open technical manual detailing CO2 canister swap intervals")
+        let observationGlass = obj("glass gallery rail overlooking the Trench", icon: "shelf", x: 2, y: 5, w: 3, d: 1, blocks: .way, along: "wall", makeup: "slanted acoustic glass rail looking straight down onto the glowing Trench below")
 
-        let pip = personLore(
-            name: "Pip",
-            role: "the baker's apprentice",
-            desc: "Earnest, flour-dusted 17-year-old apprentice who adores Master Baker Otto and is trying bravely not to panic before the Harvest Festival.",
-            wants: "wake Master Baker Otto gently in time to open the bakery for the Harvest Festival",
-            privateLife: "Otto took Pip in when he was twelve and taught him to braid festival loaves without ever raising his voice.",
-            ties: "Old Maren: thinks she's wonderfully magical and brings her warm scones every Tuesday; Soren: noticed Soren hurried out of the bakery looking flustered right before Otto fell asleep.",
-            looks: "Freckled 17-year-old boy with tousled ginger hair, a smudge of white flour across his nose, and wide earnest eyes.",
-            wears: "Rolled cream linen shirt, oversized canvas baker's apron, and soft leather clogs.",
-            voice: "Bright, quick, slightly breathless young tenor full of heart.",
-            habit: "Twists the corner of his floury apron whenever he worries.",
+        let walt = personLore(
+            name: "CAPCOM Walt Callahan",
+            role: "your CAPCOM",
+            desc: "Calm veteran astronaut manning the air-to-ground voice loop to Odyssey-4, trusted by both the flight crew and the Trench.",
+            wants: "keep the voice link to Odyssey-4 rock-steady and deliver verified numbers without rattling the crew",
+            privateLife: "He was backup pilot on Odyssey-4 and trained with both astronauts in the simulator for fourteen months.",
+            ties: "Diane: respects her lightning-fast orbital math; Ray: trades coffee barbs across the loop; Hannah: trusts her quiet judgment on crew fatigue.",
+            looks: "Square-jawed 39-year-old astronaut with close-cropped sandy hair and calm eyes crinkled from high-altitude sun.",
+            wears: "Short-sleeved white Oxford shirt with pocket protector, slim dark tie, and single-ear NASA headset.",
+            voice: "Calm, unhurried American baritone with dry test-pilot steadiness.",
+            habit: "Clicks his mechanical pencil once before keying the air-to-ground push-to-talk switch.",
             depths: [
-                "Pip quietly tried ringing the brass pastry bell beside Otto's ear twice, and all Otto did was smile in his sleep and murmur about honey-glazed pears."
+                "He promised Odyssey-4's commander's wife he'd bring her husband home in time for Thanksgiving dinner."
             ]
         )
 
-        let maren = personLore(
-            name: "Old Maren",
-            role: "the village herbalist",
-            desc: "Warm, whimsical 68-year-old village herbalist who talks to her plants, brews fragrant teas, and sees straight through village secrets with gentle humor.",
-            wants: "help you wake Otto kindly and make sure nobody is blamed harshly before the truth is heard",
-            privateLife: "She has tended Brackenhollow's glass greenhouse for forty years and knows every herb that grows on the hillside—including sleepy silver-poppy.",
-            ties: "Pip: slips him candied ginger whenever he visits; Soren: knows Soren has a heart of gold and terrible luck when he borrows herbs without reading the labels.",
-            looks: "Bright-eyed 68-year-old woman with braided silver hair tucked under a mossy knit shawl and soil-tinted thumbs.",
-            wears: "Forest-green linen dress layered with a hand-knitted moss shawl and jingling copper herb scissors at her waist.",
-            voice: "Warm, melodic, unhurried alto with a gentle, knowing chuckle.",
-            habit: "Sniffs a sprig of rosemary between her fingers before answering a thoughtful question.",
+        let diane = personLore(
+            name: "FIDO Diane Mercer",
+            role: "your Flight Dynamics Officer",
+            desc: "Razor-sharp trajectory controller in the front Trench who double-checks IBM mainframe orbital burns on her slide rule.",
+            wants: "plot an exact free-return burn window before Odyssey-4 slips behind the lunar limb",
+            privateLife: "She started as a human computer at Langley before earning a seat in the front Trench and never lets a decimal slip past her.",
+            ties: "Walt: feeds him clean burn pads; Ray: nudges him whenever power budgets affect thruster firing.",
+            looks: "Focused 31-year-old woman with a dark bob tucked behind one ear for her headset and an ink smudge on her right thumb.",
+            wears: "Tailored navy blazer over a crisp cream blouse with a single-ear headset.",
+            voice: "Quick, crisp American alto with quiet precision.",
+            habit: "Checks her mechanical slide rule even after the mainframe plots the trajectory.",
             depths: [
-                "She names every copper kettle in her greenhouse after old friends who moved down the valley."
+                "She keeps a worn pocket ephemeris from her first Mercury tracking shift taped inside her console drawer."
             ]
         )
 
-        let soren = personLore(
-            name: "Soren",
-            role: "the village clockmaker",
-            desc: "Shy, tender-hearted 31-year-old clockmaker who speaks softly, fiddles with tiny brass gears when nervous, and meant only kindness.",
-            wants: "fix his well-meaning blunder before Otto misses the Harvest Festival, though he's mortified to admit what he did",
-            privateLife: "Otto is his oldest friend in Brackenhollow; Otto confided last night that he was nervous about the mayor judging his Harvest Festival centerpiece loaf.",
-            ties: "Old Maren: borrowed an unlabeled herb packet from her windowsill by mistake; Pip: feels awful for frightening the boy.",
-            looks: "Slim 31-year-old man with messy dark curls, a brass jeweler's loupe pushed up on his forehead, and pink, embarrassed ears.",
-            wears: "Soft ochre waistcoat over a rolled cotton shirt with tiny brass gears peeking from his breast pocket.",
-            voice: "Gentle, hesitant baritone that speeds up whenever he gets flustered.",
-            habit: "Polishes the same tiny brass cog over and over with a square of chamois cloth.",
+        let ray = personLore(
+            name: "EECOM Ray Kowalski",
+            role: "your Electrical & Environmental Controller",
+            desc: "Blunt, coffee-fueled electrical engineer down in the Simulation Bay who knows every breaker and amp draw aboard Odyssey-4 by heart.",
+            wants: "prove every single power-down switch step on hardware so nobody cooks a bus or freezes a thruster",
+            privateLife: "He grew up fixing generator rigs in Pittsburgh steel mills and treats every amp on a spacecraft like gold.",
+            ties: "Walt: teases astronauts for flipping switches too fast; Hannah: respects her for keeping the cabin livable when he kills the heaters.",
+            looks: "Rumpled 42-year-old engineer with rolled shirtsleeves, dark circles under sharp hazel eyes, and a stubby pencil behind his ear.",
+            wears: "Wrinkled pale-blue dress shirt with loosened tie and scuffed wingtips.",
+            voice: "Blunt, raspy American tenor with gruff humor.",
+            habit: "Taps his knuckles against the steel simulator rack before throwing a breaker.",
             depths: [
-                "He learned clockmaking from his grandfather and still sets every pendulum in Brackenhollow five minutes early on Harvest Festival morning."
+                "He hand-built the backup breaker board in this sim bay over three weekends because he didn't trust paper diagrams alone."
             ]
         )
 
-        let pPip = npcThing(pip.name, x: 3, y: 3, facing: .s, doing: "worrying beside the flour-dusted counter", wearing: pip.wears, expression: "anxious and hopeful", feeling: "worried", holding: ["wooden spoon"])
-        let pMe = playerThing(player.name, x: 3, y: 4, facing: .n, doing: "standing in the warm sunlit bakery", wearing: "sage linen apothecary cloak with leather satchel")
-
-        let bakeryRoom = Room(
-            name: bakeryName, type: "bakery", width: 8, depth: 6,
-            inside: "A cozy, golden-lit village bakery smelling of honey, cinnamon, and warm brioche; Master Baker Otto snores peacefully under a patchwork quilt in his oak armchair while sunlit dust motes dance above the counter.",
-            outside: "Crisp golden autumn sunlight, fluttering Harvest Festival ribbons, and birdsong across the hillside village of Brackenhollow.",
-            sound: "Crackling brick hearth, gentle snores from Otto's armchair, and distant autumn festival bells.",
-            doors: [
-                Opening(wall: .east, at: 3, width: 1, leadsTo: greenhouseName),
-                Opening(wall: .west, at: 3, width: 1, leadsTo: workshopName),
-            ],
-            windows: [Opening(wall: .south, at: 2, width: 2, view: "golden autumn banners fluttering over Brackenhollow's village square")],
-            things: [oven, bakeryCounter, teacup, ottoChair, breadTable, pPip, pMe],
-            log: ["shell: The Sunlit Bakery (8 × 6 m)", "enter: Pip by the flour-dusted counter; Master Baker Otto peacefully asleep in his oak armchair; you near the entrance"],
-            built: true,
-            soundscape: "hearth"
+        let hannah = personLore(
+            name: "Dr. Hannah Cho",
+            role: "your Flight Surgeon",
+            desc: "Composed, sharp-minded Flight Surgeon monitoring astronaut heart rates, cabin CO2 scrubbers, and Goldstone dish acquisition from the glass loft.",
+            wants: "protect the crew's lungs and core temperature while giving Flight an honest medical Go",
+            privateLife: "She specialized in high-altitude hypoxia medicine before joining NASA and knows cold, tired crews make fatal switch errors.",
+            ties: "Ray: pushes back whenever his power cuts starve the cabin heaters; Walt: counts on his calm voice to keep crew pulse rates low.",
+            looks: "Composed 36-year-old physician with dark hair pinned neat and calm dark eyes scanning paper strip-charts.",
+            wears: "Crisp white lab coat over a slate blouse with a single-ear headset.",
+            voice: "Warm, steady American mezzo with clinical clarity.",
+            habit: "Traces EKG peaks gently with the cap of her fountain pen.",
+            depths: [
+                "She insisted on packing two extra lithium-hydroxide canisters on Odyssey-4 against objections over launch weight."
+            ]
         )
 
-        let pMaren = npcThing(maren.name, x: 3, y: 2, facing: .s, doing: "misting glowing silver-veined moonleaf pots", wearing: maren.wears, expression: "warm and twinkling", feeling: "welcoming", holding: ["moonleaf sprig"])
-        let greenhouseRoom = Room(
-            name: greenhouseName, type: "shop", width: 8, depth: 6,
-            inside: "A sun-drenched glass conservatory overflowing with trailing ivy, fragrant rosemary, hanging glass bottles, and silver-veined moonleaf glowing softly on a mossy cedar bench.",
-            outside: "Warm autumn breeze rustling the hillside orchard beyond the glass panes.",
-            sound: "Gentle hiss of the copper kettle, rustling leaves, and warm autumn breeze.",
+        let pWalt = npcThing(walt.name, x: 2, y: 3, facing: .s, on: capcomChair.id, doing: "watching the amber Cryo O2 alarm on the CAPCOM loop", wearing: walt.wears, expression: "focused and steady", feeling: "alert", holding: ["mechanical pencil"])
+        let pDiane = npcThing(diane.name, x: 5, y: 3, facing: .n, on: fidoChair.id, doing: "calculating the lunar limb LOS countdown", wearing: diane.wears, expression: "intent", feeling: "focused", holding: ["slide rule"])
+        let pMe = playerThing(player.name, x: 3, y: 5, facing: .n, on: flightChair.id, doing: "seated at the Flight Director console on the Flight Loop", wearing: "crisp white short-sleeved shirt, dark tie, and single-ear Flight Director headset")
+
+        let trenchRoom = Room(
+            name: trenchName, type: "study", width: 8, depth: 6,
+            inside: "Houston's Mission Operations Control Room 2 on the graveyard shift: dim acoustic ceiling tiles, glowing green CRT consoles, soft hum of IBM telemetry racks, faint smell of burnt percolator coffee, and the giant lunar track wall screen flashing an amber Cryo O2 warning.",
+            outside: "Humid November midnight over the Houston Manned Spacecraft Center parking lot beyond the windowless bunker walls.",
+            sound: "Quiet headset loop chatter, low electronic hum of CRT consoles, and the crisp click of telemetry relays.",
             doors: [
-                Opening(wall: .west, at: 3, width: 1, leadsTo: bakeryName),
+                Opening(wall: .east, at: 3, width: 1, leadsTo: eecomName),
+                Opening(wall: .north, at: 7, width: 1, leadsTo: loftName),
             ],
-            windows: [Opening(wall: .south, at: 2, width: 3, view: "terraced hillside gardens glowing in autumn sun")],
-            things: [pottingBench, moonleafPot, kettleStove, vineShelf, wickerChair, pMaren],
-            log: ["shell: The Herbalist's Greenhouse (8 × 6 m)", "enter: Old Maren at the mossy potting bench"],
+            windows: [],
+            things: [wallScreen, capcomDesk, capcomChair, fidoDesk, fidoChair, flightDesk, flightChair, checklistBinder, pWalt, pDiane, pMe],
+            log: ["shell: Mission Control Trench (8 × 6 m)", "enter: CAPCOM Walt Callahan at CAPCOM console; FIDO Diane Mercer at FIDO console; you at the Flight Director console"],
             built: true,
-            soundscape: "forest"
+            soundscape: "night"
         )
 
-        let pSoren = npcThing(soren.name, x: 3, y: 2, facing: .s, doing: "nervously polishing a brass gear behind his workbench", wearing: soren.wears, expression: "flustered and guilty", feeling: "nervous", holding: ["brass gear", "amber counter-tincture"])
-        let workshopRoom = Room(
-            name: workshopName, type: "workshop", width: 7, depth: 6,
-            inside: "A snug timber-beamed workshop filled with the gentle, synchronized ticking of dozens of wooden pendulum clocks, sunlit motes, and a walnut workbench littered with delicate brass springs.",
-            outside: "Quiet cobblestone lane catching golden morning light.",
-            sound: "A soothing, rhythmic chorus of dozens of ticking wooden pendulums and soft brass clicks.",
+        // Note: Ray stands at (3,2) — clear of simStool at (5,3) (zero standing-on-seat overlap!).
+        let pRay = npcThing(ray.name, x: 3, y: 2, facing: .n, doing: "testing toggle breakers on the spacecraft switchboard simulator", wearing: ray.wears, expression: "intense and wry", feeling: "determined", holding: ["red pencil"])
+        let eecomRoom = Room(
+            name: eecomName, type: "workshop", width: 8, depth: 6,
+            inside: "A cramped, brightly lit backroom hardware bay packed with green-trace oscilloscopes, jumper cables, a full spacecraft breaker mockup, and a fiercely bubbling glass coffee percolator.",
+            outside: "Concrete corridor behind Mission Control humming with air-conditioning chillers.",
+            sound: "Crisp snap of toggle breakers, transformer buzz from the oscilloscope rack, and bubbling percolator coffee.",
             doors: [
-                Opening(wall: .east, at: 3, width: 1, leadsTo: bakeryName),
+                Opening(wall: .west, at: 3, width: 1, leadsTo: trenchName),
             ],
-            windows: [Opening(wall: .south, at: 2, width: 2, view: "a cobblestone lane lined with autumn marigolds")],
-            things: [workBench, tinctureVial, clockWall, shopStool, pSoren],
-            log: ["shell: The Clockmaker's Workshop (7 × 6 m)", "enter: Soren behind the brass clockmaker's workbench"],
+            windows: [],
+            things: [simBoard, ampChart, toolRack, coffeeTable, simStool, pRay],
+            log: ["shell: EECOM Simulation Bay (8 × 6 m)", "enter: EECOM Ray Kowalski at the wired spacecraft switchboard simulator"],
             built: true,
-            soundscape: "hearth"
+            soundscape: "night"
         )
 
-        let board = (setup.caseBoard ?? CuratedExperiences.apothecaryCureBoard).resetForExport()
+        let pHannah = npcThing(hannah.name, x: 2, y: 2, facing: .n, on: bioChair.id, doing: "studying green EKG strip-charts beside the Goldstone dish feed", wearing: hannah.wears, expression: "calm and analytical", feeling: "focused", holding: ["fountain pen"])
+        let loftRoom = Room(
+            name: loftName, type: "study", width: 7, depth: 6,
+            inside: "A quiet glass-walled observation gallery above the Trench, lit by soft emerald EKG traces and the Goldstone deep-space tracking display looking down over the flight controllers.",
+            outside: "The glowing tiers of Mission Control Trench visible through slanted acoustic glass below.",
+            sound: "Soft tick of paper strip-chart styluses and faint pulse tones from the biomedical monitor.",
+            doors: [
+                Opening(wall: .south, at: 3, width: 1, leadsTo: trenchName),
+            ],
+            windows: [],
+            things: [bioConsole, bioChair, goldstoneScreen, scrubberSpec, observationGlass, pHannah],
+            log: ["shell: Flight Surgeon & Tracking Loft (7 × 6 m)", "enter: Dr. Hannah Cho at the biomedical EKG telemetry console"],
+            built: true,
+            soundscape: "night"
+        )
+
+        let board = (setup.caseBoard ?? CuratedExperiences.tranquilityLoopBoard).resetForExport()
 
         let facts = [
-            "Pip uses he/him.",
-            "Old Maren uses she/her.",
-            "Soren uses he/him.",
-            "It is a golden autumn morning in the cozy hilltop village of Brackenhollow, one hour before the Harvest Festival begins.",
-            "Master Baker Otto is peacefully asleep in his oak armchair in The Sunlit Bakery under a harmless enchanted slumber and cannot be woken by ordinary shaking or bells.",
-            "You are Brackenhollow's trusted young village healer and apothecary.",
-            "The Sunlit Bakery connects via its east door to The Herbalist's Greenhouse (Old Maren) and via its west door to The Clockmaker's Workshop (Soren)."
+            "CAPCOM Walt Callahan uses he/him.",
+            "FIDO Diane Mercer uses she/her.",
+            "EECOM Ray Kowalski uses he/him.",
+            "Dr. Hannah Cho uses she/her.",
+            "It is November 1971 in Mission Operations Control Room 2 (MOCR-2) in Houston, Texas on the graveyard shift.",
+            "You are Flight Director ('Flight'), leading the White Team during Apollo-era lunar orbital relay mission Odyssey-4.",
+            "Every controller wears a corded headset wired into the Flight Director Loop for voice intercom across rooms.",
+            "Mission Control Trench connects east to the EECOM Simulation Bay (EECOM Ray Kowalski) and north up glass stairs to the Flight Surgeon & Tracking Loft (Dr. Hannah Cho)."
         ]
 
         return finish(
             setup: setup,
             player: player,
-            location: bakeryName,
+            location: trenchName,
             placeDesc: setup.place,
-            bible: "A golden autumn morning in the whimsical hilltop village of Brackenhollow just before the Harvest Festival. Kindly Master Baker Otto has fallen into a peaceful enchanted sleep in his armchair at The Sunlit Bakery. As the village healer, talk with Pip, visit Old Maren at The Herbalist's Greenhouse (east door off The Sunlit Bakery) and Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery), uncover what accidentally went into Otto's morning tea, and bring the waking cure back to the bakery.",
-            clock: 9 * 60 + 10,
-            eraDate: "Golden autumn morning (about 9:10 AM), Harvest Festival Day",
-            spot: "standing in the warm sunlit bakery beside the oak counter",
-            scene: "Golden autumn light pours through the bakery window across trays of honey-glazed brioche and dancing motes of flour. In his wide patchwork armchair, Master Baker Otto snores softly in an unbreakable enchanted sleep, a faint smile on his face. Behind the oak counter beside a half-drunk spiced teacup, young apprentice Pip twists the hem of his floury apron and looks up eagerly as you step inside.",
-            things: ["warm brick hearth oven", "flour-dusted oak counter", "half-drunk spiced festival teacup", "wide oak armchair with sleeping Master Baker Otto", "cooling rack table of harvest brioche"],
-            ambience: "Crackling brick hearth, gentle snores from Otto's armchair, distant autumn festival bells, and sweet cinnamon warmth.",
-            body: "refreshed from the crisp autumn morning air, leather apothecary satchel at your hip",
-            feels: "warm, curious, glad to help your neighbors",
-            cast: [pip, maren, soren],
+            bible: "November 1971, Houston NASA Mission Operations Control Room 2 (MOCR-2). As Flight Director on the graveyard shift, lunar orbital flight Odyssey-4 just lost Cryo O2 Tank 2 on the far side of the Moon with 22 minutes until Loss of Signal. Coordinate CAPCOM Walt Callahan and FIDO Diane Mercer in the Mission Control Trench, EECOM Ray Kowalski in the EECOM Simulation Bay (east corridor), and Dr. Hannah Cho in the Flight Surgeon & Tracking Loft (north glass stairs) to verify a 12-amp survival bus, crew CO2 clearance, and Goldstone AOS burn window to bring Odyssey-4 home.",
+            clock: 2 * 60 + 18,
+            eraDate: "Graveyard shift (about 2:18 AM), November 1971",
+            spot: "seated at the Flight Director console facing the glowing orbital track wall screen",
+            scene: "Amber warning lamps pulse across the dim tiers of Mission Control as the digital countdown toward lunar Loss of Signal ticks down. On the giant plotting wall ahead, Odyssey-4's green arc nears the dark edge of the Moon. Down in the front Trench, FIDO Diane Mercer bends over her slide rule while CAPCOM Walt Callahan clicks his mechanical pencil once and turns toward your Flight console, headset poised on the loop.",
+            things: ["glowing lunar orbital track wall screen", "CAPCOM communications console", "FIDO trajectory console", "Flight Director console", "Odyssey-4 flight operations binder"],
+            ambience: "Quiet headset loop chatter, low electronic hum of CRT consoles, faint burnt coffee, and crisp relay clicks.",
+            body: "alert and steady, single-ear NASA headset fitted snugly over one ear",
+            feels: "focused, calm under pressure, determined to bring the crew home",
+            cast: [walt, diane, ray, hannah],
             whereabouts: [
-                Whereabout(name: pip.name, at: "beside the flour-dusted oak counter", doing: "worrying beside the spiced teacup", here: true, engaged: true),
-                Whereabout(name: maren.name, at: "at the mossy cedar potting bench", doing: "misting glowing silver-veined moonleaf pots", here: false, leftAt: greenhouseName, engaged: false),
-                Whereabout(name: soren.name, at: "behind the brass clockmaker's workbench", doing: "nervously polishing a brass gear", here: false, leftAt: workshopName, engaged: false),
+                Whereabout(name: walt.name, at: "at the CAPCOM communications console", doing: "monitoring the Cryo O2 alarm on the air-to-ground loop", here: true, engaged: true),
+                Whereabout(name: diane.name, at: "at the FIDO trajectory console", doing: "calculating the lunar limb LOS countdown", here: true, engaged: false),
+                Whereabout(name: ray.name, at: "at the wired spacecraft switchboard simulator", doing: "testing toggle breakers for a safe amp budget", here: false, leftAt: eecomName, engaged: false),
+                Whereabout(name: hannah.name, at: "at the biomedical EKG telemetry console", doing: "watching crew heart rates and Goldstone dish acquisition", here: false, leftAt: loftName, engaged: false),
             ],
             facts: facts,
-            room: bakeryRoom,
+            room: trenchRoom,
             nameless: false,
-            extraRooms: [greenhouseRoom, workshopRoom],
+            extraRooms: [eecomRoom, loftRoom],
             extraPlaces: [
-                (greenhouseName, "Sun-drenched glass conservatory overflowing with fragrant herbs, whistling copper kettle, and glowing silver-veined moonleaf.", ["mossy cedar potting bench", "glowing silver-veined moonleaf sprig", "copper kettle stove", "sun-dappled herb shelves"], "Gentle hiss of the copper kettle, rustling leaves, and warm earthy scent of rosemary and lavender."),
-                (workshopName, "Snug timber-beamed workshop filled with gently chiming pendulum clocks, brass gears, and a half-hidden amber vial on the walnut workbench.", ["brass clockmaker's workbench", "amber counter-tincture vial", "wall of chiming pendulum clocks"], "A soothing, rhythmic chorus of dozens of ticking wooden pendulums and soft brass clicks.")
+                (eecomName, "Cramped backroom simulator bay packed with green-trace oscilloscopes, jumper cables, a spacecraft breaker mockup, and bubbling coffee.", ["wired spacecraft switchboard simulator", "hand-annotated amp-draw schematic", "oscilloscope and meter rack"], "Crisp snap of toggle breakers, oscilloscope hum, and bubbling percolator coffee."),
+                (loftName, "Quiet glass-walled medical and tracking gallery overlooking the Trench with emerald EKG strip-charts and the Goldstone deep-space dish feed.", ["biomedical EKG telemetry console", "Goldstone deep-space tracking monitor", "lithium-hydroxide canister manual"], "Soft tick of paper strip-chart styluses and faint biomedical pulse tones.")
+            ],
+            caseBoard: board
+        )
+    }
+
+    // MARK: - 7. Butte de Warlencourt: The Durham Line (WWI 1916 DLI Guided Adventure)
+
+    private static func warlencourt(setup: Experience, player: PlayerDetails) -> Adventure {
+        let dugoutName = "Company Dugout"
+        let fireBayName = "Snag Trench Fire-Bay"
+        let sapName = "Signals & Aid Sap"
+
+        // Room 1: Company Dugout (8×6 m) — NO modern radio/phone words so CastMap keeps physical trench runners!
+        let mapCrate = obj("mud-spattered ammunition map table", icon: "table", x: 3, y: 2, w: 2, d: 1, blocks: .way, makeup: "upended wooden Vickers crate covered with a linen trench map of Le Sars and the Butte de Warlencourt")
+        let lantern = obj("swaying brass hurricane lamp", icon: "small", x: 3, y: 2, on: mapCrate.id, makeup: "soot-smudged tin hurricane lantern", state: "casting warm amber light over the wet map")
+        let timberBunk = obj("canvas wire-netting bunk", icon: "sofa", x: 0, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "damp chicken-wire bunk tucked under chalk-dusted shoring timbers")
+        let rationShelf = obj("timber ration and flare shelf", icon: "shelf", x: 5, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "rough pine shelf stacked with bully-beef tins, dry wool socks, and brass Very flare cartridges")
+        let campStool = obj("folding canvas camp stool", icon: "stool", x: 2, y: 3, makeup: "mud-splashed timber and canvas camp stool")
+
+        // Room 2: Snag Trench Fire-Bay (8×6 m)
+        let parapet = obj("sandbagged front parapet", icon: "bar", x: 1, y: 0, w: 6, d: 1, blocks: .way, along: "wall", makeup: "stacked wet hessian sandbags and chalk revetments facing the Butte de Warlencourt")
+        let periscope = obj("timber box trench periscope", icon: "small", x: 3, y: 0, on: parapet.id, makeup: "mud-streaked wooden twin-mirror periscope braced on the sandbags", state: "angled toward the misty chalk mound")
+        let veryCase = obj("brass Very flare pistol and cartridge box", icon: "small", x: 5, y: 0, on: parapet.id, makeup: "heavy brass signal pistol beside green and white signal cartridges")
+        let rifleRack = obj("mud-caked duckboard firing step", icon: "shelf", x: 1, y: 1, w: 4, d: 1, blocks: .none, makeup: "slippery wooden slatted duckboards above ankle-deep chalk water")
+        let ammoBox = obj("wooden .303 ammunition crate", icon: "stool", x: 6, y: 3, makeup: "heavy stenciled timber cartridge crate")
+
+        // Room 3: Signals & Aid Sap (7×6 m)
+        let signalBench = obj("plank Fullerphone telegraph bench", icon: "desk", x: 2, y: 1, w: 3, d: 1, blocks: .way, makeup: "rough timber bench holding a brass-keyed Fullerphone buzzer set and damp copper wire spools")
+        let rangeTable = obj("B Battery artillery range table", icon: "small", x: 3, y: 1, on: signalBench.id, makeup: "rain-spotted card showing compass bearings and 18-pounder zero-line pins")
+        let tommyCooker = obj("sputtering Tommy cooker and tin mug", icon: "table", x: 5, y: 4, w: 1, d: 1, blocks: .way, makeup: "solid-fuel pocket spirit stove warming a billy of weak sweet tea")
+        let stretcherRack = obj("rolled canvas stretchers and bandage box", icon: "shelf", x: 0, y: 0, w: 2, d: 1, blocks: .way, along: "wall", makeup: "two muddy canvas stretchers leaning beside field dressings and iodine bottles")
+        let signalCrate = obj("signaller's upturned cable crate", icon: "chair", x: 3, y: 2, facing: .n, makeup: "sturdy wooden wire-drum box used as a seat")
+
+        let halstead = personLore(
+            name: "Captain Arthur Halstead",
+            role: "your Company Commander",
+            desc: "Tired, decent 27-year-old British officer of the 8th Battalion Durham Light Infantry who relies deeply on your seasoned Sergeant's judgment.",
+            wants: "bring Corporal Harrison's missing wiring patrol safely back before the 05:30 barrage opens",
+            privateLife: "He taught Latin at a small school near Durham City before enlisting in 1914 and writes personal letters home for every wounded man in B Company.",
+            ties: "Tommy: watches over the lad like a younger brother; Alfie: values his blunt honesty on the firing step; Jack: trusts his cool hands on the Fullerphone wire.",
+            looks: "Lean 27-year-old English officer with hollow eyes from three wet nights on the Somme and a trim fair moustache streaked with chalk dust.",
+            wears: "Mud-splashed British officer's khaki service tunic with Sam Browne belt, Webley holster, and Brodie steel helmet.",
+            voice: "Quiet, clipped British English baritone—educated Durham grammar-school accent, steady under strain.",
+            habit: "Checks his luminous trench wristwatch against the hurricane lamp flame.",
+            depths: [
+                "He still carries a folded postcard of Durham Cathedral's nave tucked inside his map case."
+            ]
+        )
+
+        let tommy = personLore(
+            name: "Private Tommy Fenwick",
+            role: "your Company Runner",
+            desc: "Loyal, earnest 19-year-old Durham pit lad serving as Company Runner—fast on slippery duckboards and eager to prove himself.",
+            wants: "carry your word cleanly up the trench and see Corporal Harrison's patrol make it back alive",
+            privateLife: "He worked as a pony-putter down a coal pit outside Bishop Auckland before joining the 8th Durhams, and Harrison's brother married his older sister.",
+            ties: "Captain Halstead: jumps sharp to his orders; Alfie: gets teased kindly by Alfie for ducking too low in the sap.",
+            looks: "Wiry 19-year-old lad with mud up to his puttees, freckles pale beneath the brim of his Brodie steel helmet.",
+            wears: "Heavy damp khaki serge tunic with Durham Light Infantry brass bugle collar badges, canvas webbing pouches, and Brodie helmet.",
+            voice: "Quick, earnest Northern English Durham accent with nervous warmth.",
+            habit: "Keeps one thumb tucked under his canvas dispatch-pouch strap.",
+            depths: [
+                "He promised his mam in Bishop Auckland he'd keep his boots greased and stick close to the Sergeant."
+            ]
+        )
+
+        let alfie = personLore(
+            name: "Corporal Alfie Briggs",
+            role: "your Section Corporal",
+            desc: "Weathered 38-year-old ex-Sunderland shipwright holding the Snag Trench Fire-Bay periscope post with dry County Durham humor and iron nerves.",
+            wants: "watch the Butte de Warlencourt mist like a hawk and get Harrison's three lads safely back over the parapet",
+            privateLife: "He riveted tramp steamers on the River Wear at Sunderland for fifteen years before the war and keeps dry Woodbines wrapped in oilskin.",
+            ties: "Jack: shares weak tea off Jack's Tommy cooker on the midnight watch; Tommy: looks out for the boy even while ribbing him.",
+            looks: "Stocky, weathered 38-year-old Northern Englishman with a grey-stubbled jaw and squint-lines from staring through rain and mist.",
+            wears: "Sodden khaki greatcoat over webbing, Brodie helmet strapped crooked, and a grey woollen muffler round his neck.",
+            voice: "Dry, gravelly Northern English Sunderland accent with wry pit-and-shipyard humor.",
+            habit: "Wipes rainwater off the box-periscope mirror with a grubby sleeve.",
+            depths: [
+                "He's been with the 8th Durhams since the Ypres Salient in '15 and quietly remembers every lad from his home street."
+            ]
+        )
+
+        let jack = personLore(
+            name: "Signaller Jack Mercer",
+            role: "your Company Signaller",
+            desc: "Cool-headed 25-year-old former Darlington railway telegraphist keeping the damp copper Fullerphone line alive in the Signals & Aid Sap.",
+            wants: "splice the severed battery wire and get the corrected range bearing through to B Battery before 05:30",
+            privateLife: "He worked the night telegraph box on the North Eastern Railway at Darlington and can read faint buzzer dots even under heavy shelling.",
+            ties: "Alfie: relies on Alfie's periscope bearings to pin the map; Captain Halstead: brings him range slips the second the line clears.",
+            looks: "Slim 25-year-old Englishman with ink-and-mud stained fingers and pale intense eyes blinking in the candlelit sap.",
+            wears: "Mud-caked khaki serge tunic with blue-and-white signaller's crossed-flags sleeve badge and a rolled wool scarf.",
+            voice: "Measured, steady Northern English Darlington accent, crisp when tapping Morse.",
+            habit: "Tests wire tension gently between thumb and forefinger while listening to the Fullerphone buzz.",
+            depths: [
+                "He still wears his father's brass railway pocket watch inside his tunic to time barrage lifts to the second."
+            ]
+        )
+
+        // Zero standing-on-seat overlaps: Halstead at (4,3), Tommy at (1,3), You at (3,4) — campStool is at (2,3).
+        let pHalstead = npcThing(halstead.name, x: 4, y: 3, facing: .s, doing: "studying the mud-creased trench map by hurricane lamp", wearing: halstead.wears, expression: "grave and steady", feeling: "anxious", holding: ["trench map"])
+        let pTommy = npcThing(tommy.name, x: 1, y: 3, facing: .e, doing: "waiting by the dugout steps with his canvas dispatch pouch", wearing: tommy.wears, expression: "alert and tense", feeling: "eager", holding: ["dispatch pouch"])
+        let pMe = playerThing(player.name, x: 3, y: 4, facing: .n, doing: "standing on the damp duckboards of the Company Dugout", wearing: "mud-spattered British Sergeant's khaki serge tunic with three chevrons, DLI bugle cap badge, webbing, and Brodie helmet")
+
+        let dugoutRoom = Room(
+            name: dugoutName, type: "study", width: 8, depth: 6,
+            inside: "A low timber-shored dugout cut into wet Somme chalk beneath corrugated iron: a swaying brass hurricane lamp lights a mud-creased trench map of Le Sars and the Butte de Warlencourt on an ammunition crate, smelling of damp wool, wet chalk, and paraffin.",
+            outside: "Cold November drizzle drumming on sandbags and distant 18-pounder thuds rolling across the Le Sars ridge.",
+            sound: "Steady drizzle on corrugated iron, damp drips off the timbers, and the dull thump of distant Somme guns.",
+            doors: [
+                Opening(wall: .north, at: 3, width: 1, leadsTo: fireBayName),
+                Opening(wall: .east, at: 3, width: 1, leadsTo: sapName),
+            ],
+            windows: [],
+            things: [mapCrate, lantern, timberBunk, rationShelf, campStool, pHalstead, pTommy, pMe],
+            log: ["shell: Company Dugout (8 × 6 m)", "enter: Captain Arthur Halstead by the map crate; Private Tommy Fenwick by the steps; you on the duckboards"],
+            built: true,
+            soundscape: "rain_indoors"
+        )
+
+        // Alfie stands at (3,2) facing north toward the periscope parapet (clear of ammoBox at (6,3)).
+        let pAlfie = npcThing(alfie.name, x: 3, y: 2, facing: .n, doing: "peering through the timber box periscope into the mist toward the Butte", wearing: alfie.wears, expression: "squinting and watchful", feeling: "steady", holding: ["SMLE rifle"])
+        let fireBayRoom = Room(
+            name: fireBayName, type: "workshop", width: 8, depth: 6,
+            inside: "An open-air mud-and-chalk fire-bay in Snag Trench lined with wet hessian sandbags, slippery duckboards, a wooden box periscope propped on the parapet, and a brass Very flare case tucked in a dry niche.",
+            outside: "Grey pre-dawn rain and low mist drifting over flooded shell craters toward the pale 50-foot chalk mound of the Butte de Warlencourt and German Gird Trench wire.",
+            sound: "Soft hiss of November rain on steel helmets, squelching mud, and the occasional distant pop of a German star-shell.",
+            doors: [
+                Opening(wall: .south, at: 3, width: 1, leadsTo: dugoutName),
+            ],
+            windows: [],
+            things: [parapet, periscope, veryCase, rifleRack, ammoBox, pAlfie],
+            log: ["shell: Snag Trench Fire-Bay (8 × 6 m)", "enter: Corporal Alfie Briggs on the duckboards by the box periscope"],
+            built: true,
+            soundscape: "rain_indoors"
+        )
+
+        // Jack sits on signalCrate at (3,2) facing the Fullerphone telegraph bench at (2..4, 1).
+        let pJack = npcThing(jack.name, x: 3, y: 2, facing: .n, on: signalCrate.id, doing: "scraping mud off severed copper leads beside the Fullerphone buzzer set", wearing: jack.wears, expression: "concentrated", feeling: "determined", holding: ["wire cutters"])
+        let sapRoom = Room(
+            name: sapName, type: "workshop", width: 7, depth: 6,
+            inside: "A narrow candlelit timbered gallery smelling of damp earth, solder, and sweet weak tea simmering on a sputtering Tommy cooker beside rolled canvas stretchers and the brass-keyed Fullerphone telegraph bench.",
+            outside: "Muffled Somme drizzle and the soft tremble of chalk dust sifting down between roof planks.",
+            sound: "Faint dry click of the Fullerphone brass key, gentle hiss of the Tommy cooker, and dripping water in the sump.",
+            doors: [
+                Opening(wall: .west, at: 3, width: 1, leadsTo: dugoutName),
+            ],
+            windows: [],
+            things: [signalBench, rangeTable, tommyCooker, stretcherRack, signalCrate, pJack],
+            log: ["shell: Signals & Aid Sap (7 × 6 m)", "enter: Signaller Jack Mercer seated at the plank Fullerphone telegraph bench"],
+            built: true,
+            soundscape: "rain_indoors"
+        )
+
+        let board = (setup.caseBoard ?? CuratedExperiences.warlencourtBoard).resetForExport()
+
+        let facts = [
+            "Captain Arthur Halstead uses he/him.",
+            "Private Tommy Fenwick uses he/him.",
+            "Corporal Alfie Briggs uses he/him.",
+            "Signaller Jack Mercer uses he/him.",
+            "It is 04:45 AM on 5 November 1916 during the Battle of the Somme, in Snag Trench north-east of Le Sars, France.",
+            "You are a Sergeant of the 1/8th Battalion, Durham Light Infantry (151st Brigade, 50th Northumbrian Division), serving alongside the 6th and 9th Durham battalions.",
+            "Ahead across flooded mud and chalk rises the Butte de Warlencourt—a 50-foot ancient chalk burial mound fortified by German dugouts and Gird Trench.",
+            "There are no portable voice wireless sets in 1916 trenches: messages travel by foot runner (Private Tommy Fenwick), Fullerphone telegraph wire, Aldis shutter lamp, or Very flare pistol.",
+            "Company Dugout connects north up wet duckboard steps to Snag Trench Fire-Bay (Corporal Alfie Briggs) and east through a timbered gallery to the Signals & Aid Sap (Signaller Jack Mercer)."
+        ]
+
+        return finish(
+            setup: setup,
+            player: player,
+            location: dugoutName,
+            placeDesc: setup.place,
+            bible: "04:45 AM, 5 November 1916 — Snag Trench, north-east of Le Sars on the Somme front, facing the fortified chalk mound of the Butte de Warlencourt. As a Sergeant of the 8th Battalion, Durham Light Infantry (151st Brigade, 50th Northumbrian Division), Corporal Harrison's 3-man wiring patrol is still missing in no-man's-land with an 18-pounder barrage set to open at 05:30 and the battery wire cut. Work with Captain Arthur Halstead and runner Private Tommy Fenwick in the Company Dugout, climb north to Corporal Alfie Briggs in Snag Trench Fire-Bay, and go east to Signaller Jack Mercer in the Signals & Aid Sap to locate the patrol, shift B Battery's range, and bring your Durham lads home before stand-to.",
+            clock: 4 * 60 + 45,
+            eraDate: "Pre-dawn rain (about 4:45 AM), 5 November 1916",
+            spot: "standing on the damp duckboards of the Company Dugout facing the map crate",
+            scene: "Cold November rain drums on the corrugated iron overhead as the hurricane lamp sways above a mud-creased trench map of Le Sars and the Butte de Warlencourt. Beside the duckboard steps, young runner Private Tommy Fenwick grips his wet canvas dispatch pouch. Captain Arthur Halstead glances up from his luminous wristwatch, lines of sleeplessness deep around his eyes, and looks straight to you—his steady Durham Sergeant.",
+            things: ["mud-spattered ammunition map table", "swaying brass hurricane lamp", "canvas wire-netting bunk", "timber ration and flare shelf"],
+            ambience: "Steady November drizzle on corrugated iron, damp drips off chalk-dusted timbers, smell of wet wool and paraffin, and distant Somme guns.",
+            body: "cold and rain-chilled in damp khaki serge, Brodie helmet chinstrap unbuckled, steady on your feet",
+            feels: "grimly steady, protective of your Durham lads, determined not to leave anyone out in the chalk",
+            cast: [halstead, tommy, alfie, jack],
+            whereabouts: [
+                Whereabout(name: halstead.name, at: "by the mud-spattered ammunition map table", doing: "studying the trench map of Le Sars and the Butte", here: true, engaged: true),
+                Whereabout(name: tommy.name, at: "by the dugout steps", doing: "waiting with his canvas dispatch pouch", here: true, engaged: false),
+                Whereabout(name: alfie.name, at: "by the timber box trench periscope", doing: "watching the misty chalk craters toward the Butte", here: false, leftAt: fireBayName, engaged: false),
+                Whereabout(name: jack.name, at: "at the plank Fullerphone telegraph bench", doing: "scraping mud off severed copper battery leads", here: false, leftAt: sapName, engaged: false),
+            ],
+            facts: facts,
+            room: dugoutRoom,
+            nameless: false,
+            extraRooms: [fireBayRoom, sapRoom],
+            extraPlaces: [
+                (fireBayName, "Open-air mud-and-chalk fire-bay in Snag Trench with wet hessian sandbags, slippery duckboards, a box periscope angled at the Butte de Warlencourt, and brass Very flare cartridges.", ["sandbagged front parapet", "timber box trench periscope", "brass Very flare pistol and cartridge box"], "Hiss of November rain on steel helmets, squelching mud, and distant star-shells."),
+                (sapName, "Candlelit timbered signals and aid gallery with a brass-keyed Fullerphone telegraph bench, B Battery range table, simmering Tommy cooker, and rolled stretchers.", ["plank Fullerphone telegraph bench", "B Battery artillery range table", "sputtering Tommy cooker and tin mug"], "Dry click of the Fullerphone brass key, hissing Tommy cooker, and dripping chalk water.")
             ],
             caseBoard: board
         )

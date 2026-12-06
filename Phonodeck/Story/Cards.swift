@@ -37,7 +37,9 @@ enum Cards {
         "dr", "mr", "mrs", "ms", "miss", "prof", "professor", "doctor",
         "sir", "lady", "lord", "dame", "madam", "madame", "monsieur",
         "capt", "captain", "cmdr", "commander", "lt", "lieutenant", "ensign",
-        "admiral", "general", "colonel", "major", "sergeant", "sgt", "corporal",
+        "admiral", "general", "colonel", "major", "sergeant", "sgt", "corporal", "cpl",
+        "private", "pvt", "lance", "signaller", "signalman", "gunner", "sapper", "rifleman", "trooper",
+        "capcom", "fido", "eecom", "retro", "guido", "flight", "surgeon",
         "chief", "engineer", "helmsman", "officer", "constable", "detective", "inspector",
         "master", "baker", "father", "mother", "sister", "brother", "elder",
         "old", "young", "little", "big", "uncle", "aunt", "king", "queen", "prince", "princess"

@@ -47,8 +47,10 @@ struct VoiceCast {
 
         let femaleUS = ["af_bella", "af_sarah", "af_nicole", "af_heart"]
         let femaleUK = ["bf_emma", "bf_isabella"]
-        let maleDeep = ["am_adam", "bm_george", "am_fenrir", "am_michael"]
-        let maleLight = ["bm_fable", "bm_lewis", "am_adam", "am_michael"]
+        let maleUSDeep = ["am_adam", "am_fenrir", "am_michael"]
+        let maleUSLight = ["am_fenrir", "am_adam", "am_michael"]
+        let maleUKDeep = ["bm_george", "bm_lewis", "bm_fable"]
+        let maleUKLight = ["bm_fable", "bm_lewis", "bm_george"]
 
         var usedKokoro: Set<String> = [narratorKokoro]
         let installedApple = Narrator.appleVoices.filter { $0.identifier != narratorAppleID }
@@ -67,26 +69,28 @@ struct VoiceCast {
 
         func pickKokoro(gender: Gender, hint: String, index: Int) -> String {
             let low = hint.lowercased()
-            let wantsUK = low.range(of: #"\b(british|english|scottish|irish|london|yorkshire|posh|crisp|accent)\b"#, options: .regularExpression) != nil
-            let wantsDeep = low.range(of: #"\b(deep|low|rough|gravel|gruff|clipped|steady|measured|baritone|calm|dry|serious)\b"#, options: .regularExpression) != nil
+            let wantsUK = low.range(of: #"\b(british|english|scottish|irish|london|yorkshire|durham|geordie|northumbrian|northern|sunderland|darlington|cockney|posh|uk)\b"#, options: .regularExpression) != nil
+            let wantsDeep = low.range(of: #"\b(deep|low|rough|gravel|gruff|clipped|steady|measured|baritone|calm|dry|serious|weathered)\b"#, options: .regularExpression) != nil
             let pool: [String]
             switch gender {
             case .female:
-                pool = wantsUK ? (femaleUK + femaleUS) : (femaleUS + femaleUK)
+                pool = wantsUK ? femaleUK : femaleUS
             case .male:
                 if wantsUK {
-                    pool = ["bm_george", "bm_lewis", "bm_fable"] + maleDeep
+                    pool = wantsDeep ? maleUKDeep : maleUKLight
                 } else {
-                    pool = wantsDeep ? (maleDeep + maleLight) : (maleLight + maleDeep)
+                    pool = wantsDeep ? maleUSDeep : maleUSLight
                 }
             case .neutral:
-                pool = (index % 2 == 0) ? (femaleUS + maleLight) : (maleLight + femaleUS)
+                pool = (index % 2 == 0) ? (femaleUS + maleUSLight) : (maleUSLight + femaleUS)
             }
             if let free = pool.first(where: { !usedKokoro.contains($0) }) {
                 usedKokoro.insert(free)
                 return free
             }
-            return pool[index % max(1, pool.count)]
+            let nonNarrator = pool.filter { $0 != narratorKokoro }
+            let fallback = nonNarrator.isEmpty ? pool : nonNarrator
+            return fallback[index % max(1, fallback.count)]
         }
 
         func pickApple(gender: Gender, index: Int) -> (String?, Float) {

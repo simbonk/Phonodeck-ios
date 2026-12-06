@@ -85,11 +85,14 @@ struct CuratorView: View {
     @State private var naming = false
     @State private var name = ""
     @State private var showBlueprintSheet = false
+    @State private var showStudioSheet = false
+    @State private var studioExperience: Experience? = nil
+    @State private var studioIsUserDraft = false
 
     /// Phonodeck is for adults only, so there is no age question and no children's mode.
     private var ageNow: Int { 0 }
     private var simulator: Bool { (answers["mode"] ?? "").localizedCaseInsensitiveContains("simulator") }
-    private var hasPrebuilt: Bool { preset.map { PrebuiltWorlds.hasPrebuilt($0.id) } ?? false }
+    private var hasPrebuilt: Bool { preset.map { PrebuiltWorlds.hasPrebuilt($0) } ?? false }
     private var usePrebuilt: Bool { hasPrebuilt && !renderFresh }
 
     private var questions: [CuratorQuestion] {
@@ -176,6 +179,17 @@ struct CuratorView: View {
                             Button("Done") { showBlueprintSheet = false }
                         }
                     }
+                }
+            }
+        }
+        .sheet(isPresented: $showStudioSheet) {
+            if let exp = studioExperience {
+                StoryStudioView(experience: exp, isUserDraft: studioIsUserDraft) { updated in
+                    preset = updated
+                    describe = updated.describe
+                    renderFresh = !PrebuiltWorlds.hasPrebuilt(updated)
+                    buildOwn = false
+                    i = 0
                 }
             }
         }
@@ -321,10 +335,22 @@ struct CuratorView: View {
             presetGrid(CuratedExperiences.openExperiences)
 
             if !app.library.imported.isEmpty {
-                Caps(text: "Shared with you", color: Theme.dim).padding(.top, 10)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pencil.and.outline")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        Caps(text: "Your stories & shared (.phonodeck)", color: Theme.accent)
+                    }
+                    Text("Saved drafts and imported `.phonodeck` stories—tap any card to play, re-edit in Story Studio, or share.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dim)
+                }
+                .padding(.top, 12)
                 presetGrid(app.library.imported)
             }
             if let p = preset {
+                let isSavedDraft = app.library.imported.contains { $0.id == p.id }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Image(systemName: p.simulator ? "sparkles" : "map.fill")
@@ -343,17 +369,17 @@ struct CuratorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.simulator ? Theme.line : Theme.accent.opacity(0.35)))
                     .padding(.top, 6)
 
-                    if PrebuiltWorlds.hasPrebuilt(p.id) {
+                    if PrebuiltWorlds.hasPrebuilt(p) {
                         Caps(text: "How to start \(p.title)", color: Theme.dim).padding(.top, 4)
                         setupModeCard(
                             selected: !renderFresh,
                             icon: "bolt.fill",
-                            title: PrebuiltWorlds.hasGuidedMission(p.id) ? "Ready-built rooms & mission" : "Ready-built room & cast",
+                            title: PrebuiltWorlds.hasGuidedMission(p) ? "Ready-built rooms & mission" : "Ready-built room & cast",
                             badge: "Fast · ~3s",
-                            subtitle: PrebuiltWorlds.hasGuidedMission(p.id)
-                                ? "All connected rooms, cast, and Mission Notes are already settled — step straight into the opening scene."
+                            subtitle: PrebuiltWorlds.hasGuidedMission(p)
+                                ? "All connected rooms, cast, dossier details, and Mission Notes are ready — step straight into the opening scene."
                                 : "The room layout, props, and character backstories are already settled — step straight into the opening scene.",
-                            footnote: PrebuiltWorlds.summary(for: p.id)
+                            footnote: PrebuiltWorlds.summary(for: p)
                         ) {
                             withAnimation(.easeOut(duration: 0.18)) { renderFresh = false }
                         }
@@ -362,14 +388,14 @@ struct CuratorView: View {
                             icon: "sparkles",
                             title: "Render fresh from prompt",
                             badge: "Slower · more surprising",
-                            subtitle: "The on-device model invents a brand-new room layout, backstories, and fresh details from the prompt below.",
+                            subtitle: "The on-device model invents a brand-new room layout, backstories, and fresh details from the prompt and dossier.",
                             footnote: nil
                         ) {
                             withAnimation(.easeOut(duration: 0.18)) { renderFresh = true }
                         }
                     }
 
-                    if !PrebuiltWorlds.hasPrebuilt(p.id) || renderFresh {
+                    if !PrebuiltWorlds.hasPrebuilt(p) || renderFresh {
                         Text("Prompt (edit if you like)").font(.footnote).foregroundStyle(Theme.dim).padding(.top, 4)
                         TextField("Describe it", text: $describe, axis: .vertical)
                             .lineLimit(3...10)
@@ -385,6 +411,43 @@ struct CuratorView: View {
                             .background(Theme.panel.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.7)))
                     }
+
+                    Button {
+                        studioExperience = p
+                        studioIsUserDraft = isSavedDraft
+                        showStudioSheet = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "paintbrush.pointed.fill")
+                                .foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Paint Realism & Edit in Story Studio")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.fg)
+                                let dossierNote: String = {
+                                    let facts = p.dossier?.realismFacts.count ?? 0
+                                    let chars = p.dossier?.characters.count ?? 0
+                                    let poles = p.caseBoard?.clues.count ?? 0
+                                    if facts + chars + poles == 0 {
+                                        return "Edit premise, period details, character dossiers, plot, or Save/Share .phonodeck"
+                                    }
+                                    return "\(facts) realism facts · \(chars) cast sheets · \(poles) plot points · Save Copy or Share"
+                                }()
+                                Text(dossierNote)
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.dim)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.45)))
+                    }
+                    .buttonStyle(.plain)
 
                     if let board = p.caseBoard {
                         Button {
@@ -407,6 +470,21 @@ struct CuratorView: View {
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.35)))
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    if isSavedDraft {
+                        HStack {
+                            Spacer()
+                            Button(role: .destructive) {
+                                app.library.deleteImported(p)
+                                preset = nil
+                                renderFresh = false
+                            } label: {
+                                Label("Delete saved story", systemImage: "trash")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
                 }
                 .id("presetOptions")
@@ -470,7 +548,7 @@ struct CuratorView: View {
                     } else {
                         preset = p
                         describe = p.describe
-                        renderFresh = !PrebuiltWorlds.hasPrebuilt(p.id)
+                        renderFresh = !PrebuiltWorlds.hasPrebuilt(p)
                         buildOwn = false
                     }
                 } label: {
@@ -490,7 +568,7 @@ struct CuratorView: View {
                                 .foregroundStyle(sel ? Theme.onAccent : (isGuided ? Theme.accent : Theme.dim))
                             Spacer(minLength: 4)
                             Text(isGuided
-                                 ? (PrebuiltWorlds.hasGuidedMission(p.id)
+                                 ? (PrebuiltWorlds.hasGuidedMission(p)
                                     ? "3 rooms · Mission"
                                     : (p.caseBoard.map { "\($0.clues.count) poles · Mission" } ?? "Plot & pushes"))
                                  : "Freeform · No plot")
@@ -500,8 +578,8 @@ struct CuratorView: View {
                         }
                         Text(p.title).font(.subheadline.weight(.semibold))
                         Text(p.feeling).font(.caption).opacity(0.78)
-                        if PrebuiltWorlds.hasPrebuilt(p.id) || !p.author.isEmpty {
-                            Text("\(PrebuiltWorlds.hasPrebuilt(p.id) ? "Ready-built or fresh" : "")\(PrebuiltWorlds.hasPrebuilt(p.id) && !p.author.isEmpty ? " · " : "")\(p.author.isEmpty ? "" : "by \(p.author)")")
+                        if PrebuiltWorlds.hasPrebuilt(p) || !p.author.isEmpty {
+                            Text("\(PrebuiltWorlds.hasPrebuilt(p) ? "Ready-built or fresh" : "")\(PrebuiltWorlds.hasPrebuilt(p) && !p.author.isEmpty ? " · " : "")\(p.author.isEmpty ? "" : "by \(p.author)")")
                                 .font(.caption2).opacity(0.6)
                         }
                     }
@@ -526,6 +604,18 @@ struct CuratorView: View {
         HStack(spacing: 10) {
             Button("Back") { if i > 0 { i -= 1 } }
                 .disabled(i == 0)
+            if buildOwn && i >= 1 {
+                Button {
+                    idle?.cancel()
+                    studioExperience = draftFromWizard()
+                    studioIsUserDraft = false
+                    showStudioSheet = true
+                } label: {
+                    Label("Story Studio", systemImage: "paintbrush.pointed")
+                        .font(.subheadline.weight(.medium))
+                }
+                .tint(Theme.accent)
+            }
             Spacer()
             Button("Cancel", role: .cancel) { idle?.cancel(); dismiss() }
             if !(q.kind == .pick && preset == nil) {
@@ -542,6 +632,35 @@ struct CuratorView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.ultraThinMaterial)
+    }
+
+    private func draftFromWizard() -> Experience {
+        var e = Experience()
+        e.id = UUID()
+        let w = (answers["world"] ?? "").components(separatedBy: ",").first ?? ""
+        let baseTitle = w.trimmingCharacters(in: .whitespaces).isEmpty ? value("feeling") : w.trimmingCharacters(in: .whitespaces)
+        e.title = baseTitle.isEmpty ? "My Story Draft" : String(baseTitle.prefix(40))
+        e.feeling = value("feeling")
+        e.simulator = simulator
+        e.world = value("world")
+        e.vibe = value("vibe")
+        e.who = value("who")
+        e.traits = value("traits")
+        e.place = value("where")
+        e.goal = value("goal")
+        e.hook = value("hook")
+        e.allies = value("allies")
+        e.threat = value("threat")
+        e.play = value("play")
+        e.avoid = value("avoid")
+        e.describe = [e.world, e.place, e.hook].filter { !$0.isEmpty }.joined(separator: ". ")
+        e.dossier = WorldDossier(
+            voiceAndVocabulary: "",
+            realismFacts: [],
+            characters: [],
+            directorNotes: ""
+        )
+        return e
     }
 
     private var nextLabel: String {
@@ -693,7 +812,7 @@ struct CuratorView: View {
         if let s = start {
             preset = s
             describe = s.describe
-            renderFresh = !PrebuiltWorlds.hasPrebuilt(s.id)
+            renderFresh = !PrebuiltWorlds.hasPrebuilt(s)
             i = 0
         }
     }

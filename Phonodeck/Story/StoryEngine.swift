@@ -1238,6 +1238,9 @@ final class StoryEngine {
         }
         a.facts += ((plan["facts"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }.prefix(10)
         a.facts = Array(a.facts.prefix(14))
+        // Author-painted realism facts & character sheets from Story Studio (WorldDossier)
+        // anchor fresh/custom worlds with exact historical or technical ground truth.
+        PrebuiltWorlds.applyAuthorEdits(&a, from: e)
         a.storyTime = clip(str("time"), 160)
         if let m = Continuity.minutes(in: a.storyTime) {
             a.clock = m
@@ -1730,7 +1733,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-05-cast-map-v18"
+    static let build = "build 2026-12-05-story-studio-v19"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).

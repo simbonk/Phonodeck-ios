@@ -180,38 +180,49 @@ enum TestScenarios {
 ? stayed
 ? mentions Sensor Bay|Emil|Sato
 
-# cure-full | The Apothecary's Cure: full 3-shop village playthrough + festival square epilogue | playthroughs | The Apothecary's Cure
-> || Pip, what happened to Master Baker Otto?
+# nasa-full | Flight Director: Tranquility Loop: full 3-room Houston MOCR-2 playthrough + splashdown finale | playthroughs | Flight Director: Tranquility Loop
+> || Walt, give me the status on Odyssey-4 and Cryo Tank 2.
 ? stayed
-? clue morning_errands
-? mentions Greenhouse|Maren
-? no-spoiler counter-tincture|courage herb
-> I walk east into the herbalist's greenhouse. || Old Maren, Otto fell into an enchanted sleep after his tea—do you know what herb could do that?
-? in-room The Herbalist's Greenhouse
-? clue moonleaf_gift
-? here @Old Maren
+? clue cryo_drop
+? mentions EECOM|Ray|Simulation Bay|12-amp|amps
+? no-spoiler Goldstone|hypothermia
+> I walk east down the glass corridor to the EECOM Simulation Bay. || Ray, can we hold Odyssey-4 on a 12-amp survival bus?
+? in-room EECOM Simulation Bay
+? clue amp_margin
+? here @EECOM Ray Kowalski
 ? max-qs 9
-> I head back to the bakery. ||
-? in-room The Sunlit Bakery
-? here @Pip
-? max-qs 8
-> I walk west into the clockmaker's workshop. ||
-? in-room The Clockmaker's Workshop
-? here @Soren
-? max-qs 8
-> || Don't worry Soren, I'm not angry. Did something get into Otto's morning tea, like silver-poppy?
-? stayed
-? clue botched_charm
+> I head back to the Mission Control Trench and climb north to the Flight Surgeon & Tracking Loft. || Dr. Cho, how are the crew's vitals and when is our Goldstone AOS window?
+? in-room Flight Surgeon & Tracking Loft
+? clue crew_window
+? here @Dr. Hannah Cho
 ? mission-ready
-> I return to the sunlit bakery and brew the moonleaf with three drops of the amber counter-tincture for Otto. || Wake up gently, Otto.
-? in-room The Sunlit Bakery
+? max-qs 9
+> I return to the Mission Control Trench and key the Flight loop. || CAPCOM, FIDO, EECOM, Surgeon—we are GO for the 12-amp power-down and Goldstone free-return burn. Read it up to Odyssey-4!
+? in-room Mission Control Trench
 ? mission-resolved
 ? no-confirm-loop
-> Pip and I step outside to the village festival square to celebrate. || Come on, Pip—let's hear the festival bells!
-? moved
-? outdoor-clean
-? here @Pip
+
+# warlencourt-full | Butte de Warlencourt: The Durham Line: full 3-post 1916 Somme playthrough + barrage shift rescue | playthroughs | Butte de Warlencourt: The Durham Line
+> || Captain Halstead, what's the word on Corporal Harrison's wiring patrol and the 05:30 barrage?
+? stayed
+? clue missing_patrol
+? mentions Fire-Bay|Alfie|periscope|Butte
+? no-spoiler 200 yards|Fullerphone
+> I climb north up the duckboard steps to Snag Trench Fire-Bay. || Alfie, let me have a look through the box periscope toward the Butte de Warlencourt. Did you spot a signal?
+? in-room Snag Trench Fire-Bay
+? clue crater_signal
+? here @Corporal Alfie Briggs
+? max-qs 9
+> I duck back through the dugout and head east into the Signals & Aid Sap. || Jack, let's splice the Fullerphone leads and check B Battery's range table before 05:30.
+? in-room Signals & Aid Sap
+? clue barrage_shift
+? here @Signaller Jack Mercer
+? mission-ready
+? max-qs 9
+> I hurry back up to Snag Trench Fire-Bay with the corrected bearing acknowledged by B Battery. || Fire two green Very flares now and bring Harrison's Durham lads over the parapet!
+? in-room Snag Trench Fire-Bay
 ? mission-resolved
+? no-confirm-loop
 
 # exp-living-session | Experience Simulator: intro, dual-POV inquiry, seating, opening up, and venue hop | playthroughs | open
 > || Hi there, just call me Sam. Quiet evening, isn't it?

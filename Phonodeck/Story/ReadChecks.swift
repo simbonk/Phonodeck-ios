@@ -582,18 +582,23 @@ enum ReadChecks {
                   "Civil War Park room.soundscape should resolve to .forest (got \(AmbientSoundscape.mood(for: park)))")
         }
 
-        // Guided Multi-Room Adventures: The Quiet Orbit & The Apothecary's Cure
-        check(CuratedExperiences.guidedAdventures.count == 2 && CuratedExperiences.openExperiences.count == 4
+        // Guided Multi-Room Adventures: The Quiet Orbit, Flight Director: Tranquility Loop, Butte de Warlencourt
+        check(CuratedExperiences.guidedAdventures.count == 3 && CuratedExperiences.openExperiences.count == 4
               && CuratedExperiences.guidedAdventures.count + CuratedExperiences.openExperiences.count == CuratedExperiences.all.count,
-              "CuratedExperiences should cleanly partition into 2 guided adventures and 4 open experiences")
+              "CuratedExperiences should cleanly partition into 3 guided adventures and 4 open experiences")
         check(Cards.first("Dr. Emil Sato") == "Emil"
               && Cards.first("Chief Engineer Nadia Koval") == "Nadia"
               && Cards.first("Commander Tala Reyes") == "Tala"
               && Cards.first("Helmsman Oren Pike") == "Oren"
-              && Cards.first("Old Maren") == "Maren"
-              && Cards.first("Master Baker Otto") == "Otto"
+              && Cards.first("CAPCOM Walt Callahan") == "Walt"
+              && Cards.first("FIDO Diane Mercer") == "Diane"
+              && Cards.first("EECOM Ray Kowalski") == "Ray"
+              && Cards.first("Captain Arthur Halstead") == "Arthur"
+              && Cards.first("Private Tommy Fenwick") == "Tommy"
+              && Cards.first("Corporal Alfie Briggs") == "Alfie"
+              && Cards.first("Signaller Jack Mercer") == "Jack"
               && Cards.first("The police constable") == "constable",
-              "Cards.first should strip titles/ranks so regex/voice/fovea match given names")
+              "Cards.first should strip titles/ranks/callsigns so regex/voice/fovea match given names")
         do {
             var pf = PresenceFilter(absent: [.init(name: "Dr. Emil Sato", at: "Sensor Bay")])
             let out1 = pf.feed("The door opens. Dr. Emil Sato is hunched over the console. Nadia looks up.")
@@ -1015,78 +1020,140 @@ enum ReadChecks {
                   "VoiceCast.extractQuotesWithContext must capture preceding pronoun switch before quote 3: \(ctx)")
         }
 
-        if var cure = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
-            check(cure.rooms.count == 3, "The Apothecary's Cure should have 3 prebuilt rooms, got \(cure.rooms.count)")
-            check(cure.caseBoard?.clues.count == 3, "The Apothecary's Cure should have 3 discovery plot points + Finale (4 total)")
-            check(cure.caseBoard?.clues.allSatisfy({ !$0.pull.isEmpty && !$0.hook.isEmpty && !$0.trigger.isEmpty }) == true,
-                  "All Apothecary's Cure plot points should define plot point, trigger, and next step")
-            if let sorenCard = cure.cast.first(where: { $0.name == "Soren" }) {
-                check(!sorenCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("counter-tincture"),
-                      "Soren's depths must NOT spoil the counter-tincture before discovery")
+        if var warlencourt = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+            check(warlencourt.rooms.count == 3, "Butte de Warlencourt should have 3 prebuilt rooms, got \(warlencourt.rooms.count)")
+            check(warlencourt.caseBoard?.clues.count == 3, "Butte de Warlencourt should have 3 discovery plot points + Finale (4 total)")
+            check(warlencourt.caseBoard?.clues.allSatisfy({ !$0.pull.isEmpty && !$0.hook.isEmpty && !$0.trigger.isEmpty }) == true,
+                  "All Butte de Warlencourt plot points should define plot point, trigger, and next step")
+            let warAudit = CastMap.auditConservation(in: warlencourt)
+            check(warAudit.isEmpty, "Butte de Warlencourt initial CastMap must be conserved: \(warAudit)")
+            check(!CastMap.hasComms(in: warlencourt), "1916 trench world must NOT enable sci-fi/modern voice comms")
+            if let jackCard = warlencourt.cast.first(where: { $0.name == "Signaller Jack Mercer" }) {
+                check(!jackCard.depths.joined(separator: " ").localizedCaseInsensitiveContains("200 yards"),
+                      "Jack's depths must NOT spoil the 200-yard short bearing before discovery")
             }
-            // Visiting Herbalist's Greenhouse rejoins Old Maren; sequential order enforces Beat 1 -> Beat 2 -> Beat 3.
-            cure.location = "The Herbalist's Greenhouse"
-            let rejoinedGreen = StoryEngine.rejoin(&cure)
-            check(rejoinedGreen.contains("Old Maren"), "Moving to Herbalist's Greenhouse should rejoin Old Maren: \(rejoinedGreen)")
-            if var b = cure.caseBoard {
-                // Out-of-order guard: visiting Greenhouse before Beat 1 (Bakery) must NOT hook moonleaf_gift yet.
-                check(b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren").isEmpty,
-                      "Visiting Greenhouse before Bakery Beat 1 must NOT hook moonleaf_gift out of order")
-                let openedBakery = [b.discover(id: "morning_errands")].compactMap { $0 }
-                let bakeryBrief = b.briefingLines(in: cure, partner: "Pip", room: "The Sunlit Bakery", newlyUnlocked: openedBakery).joined(separator: "\n")
-                check(bakeryBrief.contains("The Herbalist's Greenhouse") && !bakeryBrief.contains("Soren") && !bakeryBrief.contains("Clockmaker"),
-                      "Bakery Beat 1 must point ONLY to Old Maren's Greenhouse (no Soren / two options): \(bakeryBrief)")
-                let hookedGreen = b.hookLocal(room: "The Herbalist's Greenhouse", talkingTo: "Old Maren")
-                check(hookedGreen.contains(where: { $0.id == "moonleaf_gift" && $0.stage == .hooked }),
-                      "Silent arrival at Greenhouse after Beat 1 must hook moonleaf_gift")
-                let openedGreen = [b.discover(id: "moonleaf_gift")].compactMap { $0 }
-                check(openedGreen.contains(where: { $0.id == "moonleaf_gift" }), "Collaborating with Old Maren should resolve moonleaf_gift")
-                // Portable .phonodeck Blueprint export, resetForExport, numbered blueprintMarkdown, & custom-story parseBlueprint.
-                let md = b.blueprintMarkdown(currentRoom: "The Herbalist's Greenhouse")
-                check(md.contains("2. [✓] The Greenhouse: Old Maren's Herbs") && md.contains("· HERE") && md.contains("4. [ ] Finale"),
+            // British/English Kokoro accents must be reserved strictly for the Durham Light Infantry cast (zero US voices, zero narrator collision).
+            let dliVoices = VoiceCast.build(cast: warlencourt.cast, facts: warlencourt.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Captain Arthur Halstead")
+            check(dliVoices.characters.count == 4
+                  && dliVoices.characters.allSatisfy({ $0.kokoroVoice.hasPrefix("bm_") && $0.kokoroVoice != "am_michael" }),
+                  "All 4 Durham Light Infantry soldiers must receive British Kokoro voices (bm_*), got: \(dliVoices.characters.map { "\($0.name)=\($0.kokoroVoice)" })")
+
+            // Visiting Snag Trench Fire-Bay rejoins Corporal Alfie Briggs; sequential order enforces Beat 1 -> Beat 2 -> Beat 3.
+            warlencourt.location = "Snag Trench Fire-Bay"
+            let rejoinedBay = StoryEngine.rejoin(&warlencourt)
+            check(rejoinedBay.contains("Corporal Alfie Briggs"), "Moving to Snag Trench Fire-Bay should rejoin Corporal Alfie Briggs: \(rejoinedBay)")
+            if var b = warlencourt.caseBoard {
+                // Out-of-order guard: visiting Fire-Bay before Beat 1 (Company Dugout) must NOT hook crater_signal yet.
+                check(b.hookLocal(room: "Snag Trench Fire-Bay", talkingTo: "Corporal Alfie Briggs").isEmpty,
+                      "Visiting Fire-Bay before Dugout Beat 1 must NOT hook crater_signal out of order")
+                let openedDugout = [b.discover(id: "missing_patrol")].compactMap { $0 }
+                let dugoutBrief = b.briefingLines(in: warlencourt, partner: "Captain Arthur Halstead", room: "Company Dugout", newlyUnlocked: openedDugout).joined(separator: "\n")
+                check(dugoutBrief.contains("Snag Trench Fire-Bay") && !dugoutBrief.contains("Jack Mercer"),
+                      "Dugout Beat 1 must point ONLY to Snag Trench Fire-Bay (no premature Signaller Jack): \(dugoutBrief)")
+                let hookedBay = b.hookLocal(room: "Snag Trench Fire-Bay", talkingTo: "Corporal Alfie Briggs")
+                check(hookedBay.contains(where: { $0.id == "crater_signal" && $0.stage == .hooked }),
+                      "Silent arrival at Snag Trench Fire-Bay after Beat 1 must hook crater_signal")
+                let openedBay = [b.discover(id: "crater_signal")].compactMap { $0 }
+                check(openedBay.contains(where: { $0.id == "crater_signal" }), "Collaborating with Alfie should resolve crater_signal")
+                // Portable .phonodeck Blueprint + WorldDossier export, resetForExport, numbered blueprintMarkdown, & Story Studio Save Copy round-trip.
+                let md = b.blueprintMarkdown(currentRoom: "Snag Trench Fire-Bay")
+                check(md.contains("2. [✓] Snag Trench Fire-Bay: The Shuttered Lamp") && md.contains("· HERE") && md.contains("4. [ ] Finale"),
                       "blueprintMarkdown must show numbered 4-point storyboard with HERE indicator and Finale: \(md)")
-                var exportExp = CuratedExperiences.apothecaryCure
+                var exportExp = CuratedExperiences.warlencourt
+                exportExp.id = UUID()
+                exportExp.basePrebuiltID = CuratedExperiences.warlencourt.id
                 exportExp.caseBoard = b.resetForExport()
+                exportExp.dossier?.realismFacts.append("B Company carries two spare green Very cartridges in the wooden flare box.")
+                if var d = exportExp.dossier, let idx = d.characters.firstIndex(where: { $0.name == "Corporal Alfie Briggs" }) {
+                    d.characters[idx].wears = "Oilskin trench cape over sodden khaki greatcoat, Brodie helmet"
+                    exportExp.dossier = d
+                }
                 if let expData = try? JSONEncoder().encode(exportExp),
                    let decodedExp = try? JSONDecoder().decode(Experience.self, from: expData) {
-                    check(decodedExp.format == 2 && decodedExp.caseBoard?.clues.count == 3 && decodedExp.caseBoard?.discoveredCount == 0,
-                          "Exported Experience must carry reset 4-Plot-Point Blueprint cleanly: \(String(describing: decodedExp.caseBoard?.discoveredCount))")
+                    check(decodedExp.format == 3
+                          && decodedExp.caseBoard?.clues.count == 3
+                          && decodedExp.caseBoard?.discoveredCount == 0
+                          && decodedExp.basePrebuiltID == CuratedExperiences.warlencourt.id
+                          && decodedExp.dossier?.realismFacts.contains(where: { $0.contains("spare green Very cartridges") }) == true,
+                          "Exported format-3 Experience must preserve Story Blueprint, WorldDossier, and basePrebuiltID cleanly")
+                    check(PrebuiltWorlds.hasPrebuilt(decodedExp) && PrebuiltWorlds.hasGuidedMission(decodedExp),
+                          "Saved Story Studio copy must keep prebuilt launch support via basePrebuiltID")
+                    if let customAdv = PrebuiltWorlds.adventure(for: decodedExp, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        check(customAdv.facts.contains(where: { $0.contains("spare green Very cartridges") })
+                              && customAdv.cast.first(where: { $0.name == "Corporal Alfie Briggs" })?.wears.contains("Oilskin trench cape") == true,
+                              "PrebuiltWorlds.adventure must apply Story Studio dossier edits onto the prebuilt world")
+                        let sys = Fovea.system(customAdv, nameless: false, playerNamed: true, age: 0)
+                        check(sys.contains("Authentic era voice & vocabulary:") && sys.contains("Durham"),
+                              "Fovea.system must inject WorldDossier voiceAndVocabulary into storyteller system prompt")
+                    } else {
+                        check(false, "Saved Story Studio copy with basePrebuiltID failed to launch prebuilt world")
+                    }
                 } else {
-                    check(false, "Experience with Story Blueprint failed Codable round-trip")
+                    check(false, "Experience with Story Blueprint & WorldDossier failed Codable round-trip")
                 }
                 let legacyJSON = #"{"format":1,"title":"Old Story","simulator":true,"describe":"A rainy porch."}"#.data(using: .utf8)!
                 if let legacy = try? JSONDecoder().decode(Experience.self, from: legacyJSON) {
-                    check(legacy.title == "Old Story" && legacy.caseBoard == nil,
-                          "Format-1 .phonodeck JSON without caseBoard must still decode cleanly")
+                    check(legacy.title == "Old Story" && legacy.caseBoard == nil && legacy.dossier == nil,
+                          "Format-1 .phonodeck JSON without caseBoard/dossier must still decode cleanly")
                 } else {
                     check(false, "Legacy format-1 Experience JSON failed to decode")
                 }
                 let customJSON = #"""
-                {"objective":"Uncover why the clock stopped and restore the village chime.","poles":[{"id":"bakery_tea","title":"Investigate the stopped chime","room":"The Sunlit Bakery","holder":"Pip","gate":"collaborate","requires":"","hook":"Pip worries the square clock froze.","trigger":"asking about the clock","detail":"The main spring jammed after midnight.","pull":"Check Soren's workshop next.","next":["workshop_spring"]},{"id":"workshop_spring","title":"Soren's spare mainspring","room":"The Clockmaker's Workshop","holder":"Soren","gate":"secret","requires":"bakery_tea","hook":"Soren hides a brass key.","trigger":"asking about the jammed spring","detail":"Soren hands over the tempered mainspring.","pull":"Return to restore the chime.","next":[]}],"finale":"Fit the spring and hear the bells ring."}
+                {"objective":"Find the missing dispatch pouch and steady the line.","poles":[{"id":"dugout_brief","title":"Check with Captain Halstead","room":"Company Dugout","holder":"Captain Arthur Halstead","gate":"collaborate","requires":"","hook":"Halstead checks the wet map.","trigger":"asking about the patrol","detail":"Harrison's lads went out toward the Butte.","pull":"Climb north to the Fire-Bay.","next":["bay_watch"]},{"id":"bay_watch","title":"Alfie's periscope sighting","room":"Snag Trench Fire-Bay","holder":"Corporal Alfie Briggs","gate":"secret","requires":"dugout_brief","hook":"Alfie watches the chalk craters.","trigger":"looking through the periscope","detail":"Three slow lamp blinks confirm the patrol is alive.","pull":"Report back to shift the barrage.","next":[]}],"finale":"Shift the guns and pull the lads over the parapet."}
                 """#
-                if let parsedBoard = CaseBoard.parseBlueprint(customJSON, in: cure) {
+                if let parsedBoard = CaseBoard.parseBlueprint(customJSON, in: warlencourt) {
                     check(parsedBoard.clues.count == 2
                           && parsedBoard.clues[0].gateKind == .collaborate
                           && parsedBoard.clues[1].gateKind == .requiresClue
-                          && parsedBoard.clues[1].gateTarget == "bakery_tea"
-                          && parsedBoard.clues[0].nextPoles == ["workshop_spring"],
+                          && parsedBoard.clues[1].gateTarget == "dugout_brief"
+                          && parsedBoard.clues[0].nextPoles == ["bay_watch"],
                           "CaseBoard.parseBlueprint must validate custom poles, gates, and nextPoles cleanly: \(parsedBoard)")
                 } else {
                     check(false, "CaseBoard.parseBlueprint returned nil for valid custom blueprint JSON")
                 }
             }
 
+            // Flight Director: Tranquility Loop (NASA MOCR-2, Nov 1971): 3 rooms, headset comms, purely American Kokoro voices, CaseBoard gates.
+            if var nasa = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                check(nasa.rooms.count == 3, "Tranquility Loop should have 3 prebuilt rooms, got \(nasa.rooms.count)")
+                check(nasa.caseBoard?.clues.count == 3, "Tranquility Loop should have 3 discovery plot points + Finale (4 total)")
+                let nasaAudit = CastMap.auditConservation(in: nasa)
+                check(nasaAudit.isEmpty, "Tranquility Loop initial CastMap must be conserved: \(nasaAudit)")
+                check(CastMap.hasComms(in: nasa), "Houston MOCR-2 must enable headset/loop comms")
+                let nasaVoices = VoiceCast.build(cast: nasa.cast, facts: nasa.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "CAPCOM Walt Callahan")
+                check(nasaVoices.characters.count == 4
+                      && nasaVoices.characters.allSatisfy({ ($0.kokoroVoice.hasPrefix("am_") || $0.kokoroVoice.hasPrefix("af_")) && $0.kokoroVoice != "am_michael" }),
+                      "All 4 NASA Houston controllers must receive American Kokoro voices (zero British bleed, zero narrator collision), got: \(nasaVoices.characters.map { "\($0.name)=\($0.kokoroVoice)" })")
+                if var nb = nasa.caseBoard {
+                    check(nb.hookLocal(room: "EECOM Simulation Bay", talkingTo: "EECOM Ray Kowalski").isEmpty,
+                          "Visiting EECOM Simulation Bay before Trench Beat 1 must NOT hook amp_margin out of order")
+                    _ = nb.discover(id: "cryo_drop")
+                    let hookedSim = nb.hookLocal(room: "EECOM Simulation Bay", talkingTo: "EECOM Ray Kowalski")
+                    check(hookedSim.contains(where: { $0.id == "amp_margin" && $0.stage == .hooked }),
+                          "Visiting EECOM Simulation Bay after cryo_drop must hook amp_margin")
+                }
+            } else {
+                check(false, "PrebuiltWorlds.adventure returned nil for tranquilityLoop")
+            }
+
             // Playtest suite world-matching, v13 open-wilderness transitions, reciprocal doors, & GeminiJudge parsing.
             let arcs = TestScenarios.playthroughScenarios
-            check(arcs.count == 6, "TestScenarios.playthroughScenarios should contain 6 arcs, got \(arcs.count)")
+            check(arcs.count == 7, "TestScenarios.playthroughScenarios should contain 7 arcs, got \(arcs.count)")
             if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
                let galleyArc = arcs.first(where: { $0.id == "orbit-order-and-galley" }),
+               let nasaArc = arcs.first(where: { $0.id == "nasa-full" }),
+               let dliArc = arcs.first(where: { $0.id == "warlencourt-full" }),
                let openArc = arcs.first(where: { $0.id == "exp-living-session" }),
                var orbitWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
+               let nasaWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")),
                var speakeasyWorld = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
-                check(orbitArc.matches(orbitWorld) && galleyArc.matches(orbitWorld) && !orbitArc.matches(cure) && !orbitArc.matches(speakeasyWorld),
+                check(orbitArc.matches(orbitWorld) && galleyArc.matches(orbitWorld) && !orbitArc.matches(warlencourt) && !orbitArc.matches(speakeasyWorld),
                       "orbit-full and orbit-order-and-galley must match ONLY The Quiet Orbit")
-                check(openArc.matches(speakeasyWorld) && !openArc.matches(orbitWorld) && !openArc.matches(cure),
+                check(nasaArc.matches(nasaWorld) && !nasaArc.matches(orbitWorld) && !nasaArc.matches(warlencourt),
+                      "nasa-full must match ONLY Flight Director: Tranquility Loop")
+                check(dliArc.matches(warlencourt) && !dliArc.matches(orbitWorld) && !dliArc.matches(nasaWorld),
+                      "warlencourt-full must match ONLY Butte de Warlencourt: The Durham Line")
+                check(openArc.matches(speakeasyWorld) && !openArc.matches(orbitWorld) && !openArc.matches(warlencourt),
                       "exp-living-session must match ONLY open-ended Experience Simulator worlds")
 
                 // v13: TurnRouter.movePrompt & routePrompt must explicitly teach unlisted rooms (like galley) & "let's go" as leave_room.
@@ -1303,16 +1370,16 @@ enum ReadChecks {
                         let rejoinedPub = StoryEngine.rejoin(&pub)
                         check(!rejoinedPub.contains("Dolores Vega"), "Offstage character must NOT resurrect on rejoin: \(rejoinedPub)")
                     }
-                    // 8. Non-comms world (Apothecary's Cure) physical return: Pip sent to Greenhouse walks back into Bakery after 2 turns.
-                    if var village = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
-                        _ = CastMap.depart(&village, name: "Pip", to: "The Herbalist's Greenhouse", task: "asking Old Maren about moonleaf", elapsedMinutes: 3)
-                        check(!CastMap.hasComms(in: village), "Cozy village world must not have sci-fi comms")
-                        _ = CastMap.advanceErrands(&village)
-                        let retPulse = CastMap.advanceErrands(&village)
-                        check(retPulse.returningNow.contains(where: { $0.name == "Pip" && $0.fromRoom == "The Herbalist's Greenhouse" }),
-                              "In no-comms world, NPC on errand must physically walk back into the player's room: \(retPulse)")
-                        check(village.rooms.first(where: { $0.name == "The Sunlit Bakery" })?.named("Pip") != nil,
-                              "Returning Pip must be placed back on The Sunlit Bakery room grid")
+                    // 8. Non-comms world (Butte de Warlencourt, 1916) physical runner return: Private Tommy Fenwick sent to Fire-Bay walks back into Company Dugout after 2 turns.
+                    if var trench = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        _ = CastMap.depart(&trench, name: "Private Tommy Fenwick", to: "Snag Trench Fire-Bay", task: "checking with Corporal Alfie Briggs on the periscope", elapsedMinutes: 3)
+                        check(!CastMap.hasComms(in: trench), "1916 trench world must not have sci-fi/modern voice comms")
+                        _ = CastMap.advanceErrands(&trench)
+                        let retPulse = CastMap.advanceErrands(&trench)
+                        check(retPulse.returningNow.contains(where: { $0.name == "Private Tommy Fenwick" && $0.fromRoom == "Snag Trench Fire-Bay" }),
+                              "In no-comms 1916 trench world, runner on errand must physically return into the player's room: \(retPulse)")
+                        check(trench.rooms.first(where: { $0.name == "Company Dugout" })?.named("Private Tommy Fenwick") != nil,
+                              "Returning Private Tommy Fenwick must be placed back on the Company Dugout room grid")
                     }
                 }
 

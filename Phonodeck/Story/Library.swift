@@ -144,6 +144,22 @@ final class Library {
         return e
     }
 
+    /// Saves a custom or edited `.phonodeck` experience draft into the user's library so story
+    /// writers can iterate, playtest, re-edit, and export it whenever they're ready.
+    @discardableResult
+    func saveExperience(_ experience: Experience) -> Experience {
+        var e = experience
+        if e.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { e.title = "Untitled Story" }
+        e.minutes = max(5, min(120, e.minutes))
+        if let d = try? Self.encoder.encode(e) {
+            store(d, to: experiencesFolder.appending(path: e.id.uuidString + ".json"))
+        }
+        imported.removeAll { $0.id == e.id }
+        imported.append(e)
+        imported.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        return e
+    }
+
     func deleteImported(_ e: Experience) {
         try? FileManager.default.removeItem(at: experiencesFolder.appending(path: e.id.uuidString + ".json"))
         imported.removeAll { $0.id == e.id }

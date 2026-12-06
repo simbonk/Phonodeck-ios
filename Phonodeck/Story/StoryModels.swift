@@ -6,10 +6,73 @@ extension UTType {
     static let phonodeckExperience = UTType(exportedAs: "com.phonodeck.experience", conformingTo: .json)
 }
 
+/// Author-painted realism dossier carried directly inside `.phonodeck` files.
+/// Lets story writers paint authentic period voice/vocabulary, historical or technical facts,
+/// director notes, and full character dossiers that drive both Prebuilt and Fresh worlds.
+struct WorldDossier: Codable, Hashable, Sendable {
+    struct CharacterSheet: Codable, Hashable, Identifiable, Sendable {
+        var id = UUID()
+        var name: String = ""
+        var role: String = ""
+        var room: String = ""
+        var looks: String = ""
+        var wears: String = ""
+        var voice: String = ""
+        var habit: String = ""
+        var wants: String = ""
+        var backstory: String = ""
+        var ties: String = ""
+
+        init(
+            id: UUID = UUID(),
+            name: String = "",
+            role: String = "",
+            room: String = "",
+            looks: String = "",
+            wears: String = "",
+            voice: String = "",
+            habit: String = "",
+            wants: String = "",
+            backstory: String = "",
+            ties: String = ""
+        ) {
+            self.id = id
+            self.name = name
+            self.role = role
+            self.room = room
+            self.looks = looks
+            self.wears = wears
+            self.voice = voice
+            self.habit = habit
+            self.wants = wants
+            self.backstory = backstory
+            self.ties = ties
+        }
+    }
+
+    /// Short, concrete period/technical speech and texture rules injected into `Fovea.system`
+    /// so every turn sounds unmistakably grounded in this era and setting.
+    var voiceAndVocabulary: String = ""
+    /// Concrete historical, technical, or situational realism facts loaded into `coreFacts`
+    /// and surfaced via `Inquiry` without bloating every turn's prompt.
+    var realismFacts: [String] = []
+    /// Hand-crafted character dossiers (applied to PrebuiltWorlds and passed to fresh renders).
+    var characters: [CharacterSheet] = []
+    /// Optional author/director notes on tone, authenticity, and pacing.
+    var directorNotes: String = ""
+
+    var isEmpty: Bool {
+        voiceAndVocabulary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && realismFacts.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            && characters.isEmpty
+            && directorNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 /// The set-up for an experience: everything the player chooses before the world is built.
 /// This is also the shareable file format: export it, send it to a friend, and they import it.
 struct Experience: Codable, Identifiable, Hashable {
-    var format = 2
+    var format = 3
     var id = UUID()
     var title = ""
     var author = ""
@@ -36,9 +99,14 @@ struct Experience: Codable, Identifiable, Hashable {
     /// Optional portable Story Poles Blueprint (A→B→C→D poles, gates, gravity pulls, and finale)
     /// carried directly inside `.phonodeck` files so anyone importing the story gets the full arc.
     var caseBoard: CaseBoard? = nil
+    /// Optional author-painted realism dossier (period voice, historical/technical facts, character sheets).
+    var dossier: WorldDossier? = nil
+    /// When a story writer saves a customized copy of a built-in prebuilt world, remembers the
+    /// underlying prebuilt template ID so fast ~3s launch still works with all author edits applied.
+    var basePrebuiltID: UUID? = nil
 
     enum CodingKeys: String, CodingKey {
-        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard
+        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard, dossier, basePrebuiltID
     }
 
     init() {}
@@ -54,6 +122,8 @@ struct Experience: Codable, Identifiable, Hashable {
         simulator = (try? c.decodeIfPresent(Bool.self, forKey: .simulator)) ?? false
         minutes = (try? c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 20
         caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
+        dossier = try? c.decodeIfPresent(WorldDossier.self, forKey: .dossier)
+        basePrebuiltID = try? c.decodeIfPresent(UUID.self, forKey: .basePrebuiltID)
     }
 
     /// The questionnaire as the architect model sees it.
@@ -72,6 +142,29 @@ struct Experience: Codable, Identifiable, Hashable {
         add("Style of play", play)
         add("Content boundaries", avoid)
         add("Story guide for the Game Master", beats)
+        if let d = dossier, !d.isEmpty {
+            add("Period voice and vocabulary", d.voiceAndVocabulary)
+            add("Director's notes", d.directorNotes)
+            let cleanFacts = d.realismFacts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !cleanFacts.isEmpty {
+                add("Historical and technical realism facts", cleanFacts.joined(separator: " | "))
+            }
+            if !d.characters.isEmpty {
+                let charLines = d.characters.compactMap { ch -> String? in
+                    let n = ch.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !n.isEmpty else { return nil }
+                    let bits = [
+                        ch.role.isEmpty ? nil : ch.role,
+                        ch.room.isEmpty ? nil : "in \(ch.room)",
+                        ch.wears.isEmpty ? nil : "wearing \(ch.wears)",
+                        ch.voice.isEmpty ? nil : "voice: \(ch.voice)",
+                        ch.backstory.isEmpty ? nil : "backstory: \(ch.backstory)"
+                    ].compactMap { $0 }
+                    return bits.isEmpty ? n : "\(n) (\(bits.joined(separator: "; ")))"
+                }
+                if !charLines.isEmpty { add("Character dossiers", charLines.joined(separator: " || ")) }
+            }
+        }
         add("Player's name", player.name)
         if player.age > 0 { lines.append("Player's age: \(player.age)") }
         add("Player's gender", player.gender)

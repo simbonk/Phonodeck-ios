@@ -3,7 +3,7 @@ import Foundation
 /// Curated experiences offered in the set-up. Each is an `Experience`, the same format people
 /// can export and share.
 enum CuratedExperiences {
-    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon, quietOrbit, apothecaryCure]
+    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon, quietOrbit, tranquilityLoop, warlencourt]
     /// Multi-room guided adventures with missions, clues, story nudges, and a climax/ending.
     static var guidedAdventures: [Experience] { all.filter { !$0.simulator } }
     /// Freeform open experiences with no plot or pushes — just atmosphere and living conversation.
@@ -128,46 +128,230 @@ enum CuratedExperiences {
         )
     }
 
-    static var apothecaryCureBoard: CaseBoard {
+    static var quietOrbitDossier: WorldDossier {
+        WorldDossier(
+            voiceAndVocabulary: "Calm, crisp 24th-century deep-space survey command. Use grounded orbital terms (non-interference charter, orbital decay, deflector harmonics, bio-telemetry, shortwave weather channel). Keep banter warm and professional, never cheesy technobabble.",
+            realismFacts: [
+                "It is the year 2342 aboard the deep-space survey vessel Meridian, holding silent orbit above the uncontacted ocean world Caldera IV.",
+                "The Meridian operates under a strict non-interference charter prohibiting exposure to pre-FTL civilizations.",
+                "The Bridge connects via the north lift to Engineering Deck (Chief Engineer Nadia Koval) and via the west door to Sensor Bay (Dr. Emil Sato)."
+            ],
+            characters: [
+                .init(name: "Commander Tala Reyes", role: "First Officer", room: "The Bridge",
+                      looks: "Tall, composed, dark hair pulled back neatly, sharp watchful eyes",
+                      wears: "Deep navy Meridian command tunic with silver shoulder pips and a slate utility belt",
+                      voice: "Clear, measured mezzo with quiet authority and dry warmth",
+                      habit: "Clasps her hands behind her back while studying the orbital display",
+                      wants: "Protect the non-interference charter while giving you clear, steady counsel",
+                      backstory: "She once saw an earlier survey crew expose themselves to a young world and still carries the weight of how badly it disrupted them.",
+                      ties: "Oren: trusts his hands at the helm completely; Nadia: respects her engineering brilliance even when Nadia grumbles about regulations; Emil: values his empathy on tough calls."),
+                .init(name: "Helmsman Oren Pike", role: "Helmsman", room: "The Bridge",
+                      looks: "Broad-shouldered, weathered tan, crinkled laugh lines around steady eyes",
+                      wears: "Fitted charcoal flight jumpsuit with amber helm trim",
+                      voice: "Warm, steady baritone with easy confidence",
+                      habit: "Rests his thumbs lightly against the thruster trim dials",
+                      wants: "Hold silent station-keeping so the Meridian stays invisible above the storm",
+                      backstory: "He grew up flying sailplanes over coastal cliffs back home, so watching a wooden-winged glider fight a storm hits close to home.",
+                      ties: "Tala: looks to her steadiness on tough shifts; Nadia: trades jokes over engine trim tolerances."),
+                .init(name: "Chief Engineer Nadia Koval", role: "Chief Engineer", room: "Engineering Deck",
+                      looks: "Compact, smudge of carbon across one cheekbone, bright restless eyes",
+                      wears: "Charcoal engineering coveralls with rolled sleeves and an amber diagnostic band",
+                      voice: "Brisk, blunt alto with a wry edge and fierce warmth",
+                      habit: "Taps the edge of a console with a brass spanner when solving a problem",
+                      wants: "Keep the fusion core humming and find a clever way to cushion the glider unseen",
+                      backstory: "She built her first deflector coil in an orbital shipyard at nineteen and still prefers grease under her fingernails to bridge politics.",
+                      ties: "Tala: teases her for quoting the charter, but secretly admires her nerve; Emil: loves borrowing his sensor feeds to fine-tune her deflector harmonics."),
+                .init(name: "Dr. Emil Sato", role: "Science Officer", room: "Sensor Bay",
+                      looks: "Slim, silver-streaked hair, wire-rimmed glasses perched down his nose",
+                      wears: "Slate-blue science tunic over a dark turtleneck, lanyard clipped at his chest",
+                      voice: "Soft, thoughtful tenor that quickens when a signal comes clear",
+                      habit: "Adjusts his headset with one hand while tracing waveforms in the air",
+                      wants: "Understand who is aboard the glider and find a humane way to reach them",
+                      backstory: "He trained as a planetary anthropologist before joining deep-space survey flights, drawn to understanding worlds without disturbing them.",
+                      ties: "Nadia: shares quiet coffee breaks comparing weather patterns; Tala: often plays the heart to her protocol.")
+            ],
+            directorNotes: "Three-deck starship rescue built on calm competence, humane ethics, and distinct crew voices."
+        )
+    }
+
+    static var tranquilityLoopBoard: CaseBoard {
         CaseBoard(
-            objective: "Discover why Master Baker Otto fell into an enchanted sleep, gather the moonleaf and counter-tincture across Brackenhollow, and wake him before the Harvest Festival.",
+            objective: "Diagnose Odyssey-4's cryo-oxygen pressure drop, verify a 12-amp power-down checklist with EECOM, confirm crew CO2 safety and the Goldstone burn window with Flight Surgeon, and call the free-return rescue sequence over CAPCOM.",
             clues: [
                 CaseClue(
-                    id: "morning_errands",
-                    title: "The Bakery: Otto's Slumber",
-                    hook: "Master Baker Otto snores peacefully in his armchair just before the Harvest Festival while young apprentice Pip frets beside Otto's half-drunk spiced teacup on the floury oak counter.",
-                    detail: "Otto fell asleep right after sipping his spiced festival tea—sniffing the blue-glazed cup reveals a strange, drowsy sweet-blossom scent lingering under the cinnamon that only Old Maren at The Herbalist's Greenhouse (east door) would recognize.",
-                    sourceKind: .person, sourceName: "Pip", room: "The Sunlit Bakery", gateKind: .collaborate,
-                    trigger: "Ask Pip what happened to Otto or check/smell the half-drunk spiced teacup",
-                    pull: "Head east in person to Old Maren at The Herbalist's Greenhouse (east door) to identify the sweet-blossom herb scent from Otto's tea.",
-                    objectKeywords: ["teacup", "cup", "tea"],
-                    nextPoles: ["moonleaf_gift"]
+                    id: "cryo_drop",
+                    title: "The Trench: Cryo Tank 2 Drop",
+                    hook: "Warning lights pulse amber across the Mission Control Trench: Odyssey-4's Cryo O2 Tank 2 just vented on the far side of the Moon, leaving 22 minutes until Loss of Signal (LOS) before the fuel cells starve.",
+                    detail: "Cryo O2 Tank 2 is gone and Fuel Cell 1 is failing—cutting power blindly could freeze the thruster quads, so before touching the spacecraft you need EECOM Ray Kowalski in the EECOM Simulation Bay (east corridor) to verify a safe emergency power-down sequence on live hardware.",
+                    sourceKind: .person, sourceName: "CAPCOM Walt Callahan", room: "Mission Control Trench", gateKind: .collaborate,
+                    trigger: "Ask Walt or Diane what failed, check the telemetry display, or ask for options and next steps",
+                    pull: "Head east in person to EECOM Simulation Bay to verify an emergency power-down amp budget with EECOM Ray Kowalski.",
+                    objectKeywords: ["console", "telemetry", "screen", "display", "flight"],
+                    nextPoles: ["amp_margin"]
                 ),
                 CaseClue(
-                    id: "moonleaf_gift",
-                    title: "The Greenhouse: Old Maren's Herbs",
-                    hook: "Old Maren tends glowing silver-veined moonleaf pots beside her steaming copper kettle and invites you to tell her what symptoms or tea scent you found at the bakery.",
-                    detail: "Old Maren immediately recognizes sleepy silver-poppy, snips you a fresh glowing moonleaf sprig for the waking draught, and recalls that shy clockmaker Soren borrowed an unlabeled herb packet yesterday for 'nerves'—so he will have the matching counter-tincture at The Clockmaker's Workshop.",
-                    sourceKind: .person, sourceName: "Old Maren", room: "The Herbalist's Greenhouse", gateKind: .collaborate,
-                    trigger: "Tell or ask Old Maren about Otto's enchanted sleep, the sweet scent in the spiced tea, or waking herbs",
-                    pull: "Now head over to Soren at The Clockmaker's Workshop (west door off The Sunlit Bakery) to ask kindly about Otto's morning tea and the counter-tincture.",
-                    objectKeywords: ["moonleaf", "pot", "bench", "herb"],
-                    nextPoles: ["botched_charm"]
+                    id: "amp_margin",
+                    title: "EECOM Sim Bay: The 12-Amp Bus",
+                    hook: "EECOM Ray Kowalski leans over a spaghetti-wired spacecraft switchboard mockup in the EECOM Simulation Bay, muttering over amp-draw charts as he tests which breakers can drop without freezing the RCS thrusters.",
+                    detail: "Flipping the test breakers together locks in a rock-solid 12-amp survival bus—shutting down cabin heaters, guidance display lamps, and secondary telemetry buys 14 extra hours of fuel-cell oxygen! Ray pipes the verified checklist to CAPCOM, warning you still need Dr. Hannah Cho up in the Flight Surgeon & Tracking Loft (via the Trench, north stairs) to verify crew CO2/cold limits and the Goldstone dish lock before committing.",
+                    sourceKind: .person, sourceName: "EECOM Ray Kowalski", room: "EECOM Simulation Bay", gateKind: .collaborate,
+                    trigger: "Work the simulator board with Ray, check the breakers or amp budget, or ask how to buy fuel-cell margin safely",
+                    pull: "Ray stays at the simulator board piping the 12-amp checklist to the Trench—head up to Dr. Hannah Cho in the Flight Surgeon & Tracking Loft (back via the Trench, north stairs) to verify crew CO2 margins and the Goldstone AOS burn window.",
+                    objectKeywords: ["simulator", "switchboard", "breaker", "breakers", "amp", "chart"],
+                    nextPoles: ["crew_window"]
                 ),
                 CaseClue(
-                    id: "botched_charm",
-                    title: "The Workshop: Soren's Secret",
-                    hook: "Soren nervously polishes a brass gear behind his clockmaker's workbench, glancing guiltily toward a corked amber vial tucked behind a pendulum.",
-                    detail: "Relieved by your kindness, Soren confesses he tried to slip a 'courage herb' into Otto's tea for his festival jitters—accidentally using sleepy silver-poppy instead—and gladly hands over his corked amber counter-tincture vial (three drops steeped with moonleaf)!",
-                    sourceKind: .person, sourceName: "Soren", room: "The Clockmaker's Workshop", gateKind: .collaborate,
-                    trigger: "Ask Soren gently about Otto's tea or silver-poppy, reassure him kindly, or check the amber vial on his workbench",
-                    pull: "You now have both Old Maren's moonleaf sprig and Soren's amber counter-tincture—head back to The Sunlit Bakery to brew the waking draught and wake Master Baker Otto!",
-                    objectKeywords: ["vial", "tincture", "workbench", "pendulum"]
+                    id: "crew_window",
+                    title: "Surgeon Loft: Vitals & Goldstone AOS",
+                    hook: "Dr. Hannah Cho watches green EKG strip-charts beside the Goldstone deep-space tracking monitor in the glass-walled loft: cabin temperatures will drop to 44 degrees under Ray's 12-amp shutdown, and she wants your call on checking the CO2 scrubbers and tracking lock.",
+                    detail: "The strip-charts and Goldstone feed come through clean: both astronauts' heart rates are steady, swapping the reserve lithium-hydroxide canister buys 16 hours of clean air even in a cold cabin, AND the Goldstone dish locks an exact 18-second SPS free-return burn window the instant Odyssey-4 clears the lunar limb at AOS! Hannah pipes medical clearance and the burn pad straight to CAPCOM and FIDO.",
+                    sourceKind: .person, sourceName: "Dr. Hannah Cho", room: "Flight Surgeon & Tracking Loft", gateKind: .collaborate,
+                    trigger: "Check the EKG strip-charts or Goldstone monitor, ask Hannah about crew cold/CO2 safety, or verify the AOS burn window",
+                    pull: "All stations are Go—invite Flight to give the final Go/No-Go call for CAPCOM Walt to read up the 12-amp power-down checklist and the 18-second SPS free-return burn pad (right over the headset loop or back at the Flight console in the Trench).",
+                    objectKeywords: ["ekg", "strip", "biomedical", "goldstone", "tracking", "monitor", "scrubber"]
                 ),
             ],
             readyThreshold: 3,
-            finalePrompt: "Steeping Old Maren's glowing moonleaf sprig with three drops of Soren's amber counter-tincture brews the waking draught—Master Baker Otto stretches awake with a warm laugh just as the Harvest Festival bells chime across Brackenhollow!",
-            signpost: "Start with Pip in The Sunlit Bakery, then visit Old Maren in The Herbalist's Greenhouse (east door), then Soren in The Clockmaker's Workshop (west door), and return to The Sunlit Bakery."
+            finalePrompt: "Flight polls the room—EECOM, FIDO, Surgeon, and CAPCOM all call Go! CAPCOM Walt reads up Ray's 12-amp survival checklist and Diane's 18-second SPS burn pad over the air-to-ground loop as Goldstone locks AOS; Odyssey-4's engine fires clean and steady, fuel-cell oxygen stabilizes, and the crew is locked on a safe free-return trajectory home to Earth!",
+            signpost: "Start with CAPCOM Walt Callahan in Mission Control Trench, head east to EECOM Ray Kowalski in EECOM Simulation Bay, then north to Dr. Hannah Cho in Flight Surgeon & Tracking Loft."
+        )
+    }
+
+    static var tranquilityLoopDossier: WorldDossier {
+        WorldDossier(
+            voiceAndVocabulary: "Crisp, grounded November 1971 NASA Houston Mission Control (MOCR-2) English—all American voices. Use real Apollo-era callsigns and terminology (Flight, CAPCOM, FIDO, EECOM, Surgeon, Go/No-Go, amps, cryo O2, fuel cells, SPS burn, LOS, AOS, lithium-hydroxide scrubber, pad). Never sci-fi jargon like shields, warp, deflector, or holograms.",
+            realismFacts: [
+                "It is November 1971 in Mission Operations Control Room 2 (MOCR-2) at the Manned Spacecraft Center in Houston, Texas.",
+                "You are Flight Director ('Flight') leading the White Team on the graveyard shift during lunar orbital relay mission Odyssey-4.",
+                "Every flight controller wears a corded single-ear headset wired into the Flight Director Loop, watching green-phosphor CRT telemetry consoles and paper strip-charts.",
+                "Mission Control Trench connects east to the EECOM Simulation Bay (EECOM Ray Kowalski) and north up glass-walled stairs to the Flight Surgeon & Tracking Loft (Dr. Hannah Cho)."
+            ],
+            characters: [
+                .init(name: "CAPCOM Walt Callahan", role: "CAPCOM (Capsule Communicator)", room: "Mission Control Trench",
+                      looks: "Square-jawed, close-cropped sandy hair, calm eyes crinkled from high-altitude sun",
+                      wears: "Short-sleeved white Oxford shirt with pocket protector, slim dark tie, and single-ear NASA headset",
+                      voice: "Calm, unhurried American baritone with dry test-pilot steadiness",
+                      habit: "Clicks his mechanical pencil once before keying the air-to-ground push-to-talk switch",
+                      wants: "Keep the voice link to Odyssey-4 rock-steady and deliver verified numbers without rattling the crew",
+                      backstory: "He was backup pilot on Odyssey-4 and personally trained with both astronauts in the simulator for fourteen months.",
+                      ties: "Diane: respects her lightning-fast orbital math; Ray: trades coffee barbs across the loop; Hannah: trusts her quiet judgment on crew fatigue."),
+                .init(name: "FIDO Diane Mercer", role: "Flight Dynamics Officer", room: "Mission Control Trench",
+                      looks: "Sharp gaze, dark bob tucked behind one ear for her headset, ink smudge on her right thumb",
+                      wears: "Tailored navy blazer over a crisp cream blouse, slide rule tucked beside her console",
+                      voice: "Quick, crisp American alto with quiet precision",
+                      habit: "Checks her mechanical slide rule even after the IBM mainframe plots the trajectory",
+                      wants: "Plot an exact free-return burn window before Odyssey-4 slips behind the lunar limb",
+                      backstory: "She started as a human computer at Langley before earning a seat in the front Trench, and refuses to let a single decimal slip past her.",
+                      ties: "Walt: feeds him clean burn pads; Ray: nudges him whenever power budgets affect thruster firing."),
+                .init(name: "EECOM Ray Kowalski", role: "Electrical & Environmental Controller", room: "EECOM Simulation Bay",
+                      looks: "Rumpled, rolled sleeves, dark circles under sharp hazel eyes, stubby pencil behind his ear",
+                      wears: "Wrinkled pale-blue dress shirt with loosened tie and scuffed wingtips",
+                      voice: "Blunt, raspy American tenor with gruff humor",
+                      habit: "Taps his knuckles against the steel simulator rack before throwing a breaker",
+                      wants: "Prove every single switch step on hardware so nobody cooks a bus or freezes a thruster",
+                      backstory: "He grew up fixing generator rigs in Pittsburgh steel mills and treats every amp on a spacecraft like gold.",
+                      ties: "Walt: teases astronauts for flipping switches too fast; Hannah: respects her for keeping the cabin livable when he kills the heaters."),
+                .init(name: "Dr. Hannah Cho", role: "Flight Surgeon", room: "Flight Surgeon & Tracking Loft",
+                      looks: "Composed, dark hair pinned neat, calm dark eyes scanning paper strip-charts",
+                      wears: "Crisp white lab coat over a slate blouse, stethoscope draped over her chair back",
+                      voice: "Warm, steady American mezzo with clinical clarity",
+                      habit: "Traces EKG peaks gently with the cap of her fountain pen",
+                      wants: "Protect the astronauts' lungs and core temperature while giving Flight an honest medical Go",
+                      backstory: "She specialized in high-altitude hypoxia medicine before joining NASA, and knows cold, tired crews make fatal switch errors.",
+                      ties: "Ray: pushes back whenever his power cuts starve the cabin heaters; Walt: counts on his voice to keep crew pulse rates low.")
+            ],
+            directorNotes: "Play like Apollo 13: tight, technical, deeply human teamwork where Flight listens to specialists and calls the shot."
+        )
+    }
+
+    static var warlencourtBoard: CaseBoard {
+        CaseBoard(
+            objective: "Find the stranded Durham Light Infantry wiring patrol out before the Butte de Warlencourt, get their exact crater bearing from Snag Trench Fire-Bay, patch the Fullerphone wire and correct the artillery range in the Signals & Aid Sap, and bring the lads safely back before the 05:30 barrage.",
+            clues: [
+                CaseClue(
+                    id: "missing_patrol",
+                    title: "Company Dugout: The Missing Patrol",
+                    hook: "Rain hammers the corrugated roof of the Company Dugout at 04:45 AM on 5 November 1916. Captain Arthur Halstead studies a mud-creased trench map by hurricane lamp while young runner Private Tommy Fenwick grips his wet dispatch pouch—Corporal Harrison's 3-man wiring patrol never returned from no-man's-land, the 18-pounder barrage opens on the Butte de Warlencourt at 05:30, and the battery wire is dead.",
+                    detail: "Harrison's three Durham lads are still out in the dark between Snag Trench and the chalk mound of the Butte de Warlencourt, and the creeping barrage starts in 45 minutes—before risking a blind search over the parapet, climb north up the duckboard steps to Snag Trench Fire-Bay and check the mist with Corporal Alfie Briggs.",
+                    sourceKind: .person, sourceName: "Captain Arthur Halstead", room: "Company Dugout", gateKind: .collaborate,
+                    trigger: "Ask Captain Halstead about the missing patrol, the 05:30 barrage, the trench map, or what to do first",
+                    pull: "Head north up the duckboard steps to Snag Trench Fire-Bay to get eyes on no-man's-land and the Butte de Warlencourt with Corporal Alfie Briggs.",
+                    objectKeywords: ["map", "trench map", "lantern", "crate", "orders"],
+                    nextPoles: ["crater_signal"]
+                ),
+                CaseClue(
+                    id: "crater_signal",
+                    title: "Snag Trench Fire-Bay: The Shuttered Lamp",
+                    hook: "Mud-slick duckboards and sandbags line Snag Trench Fire-Bay. Corporal Alfie Briggs peers through a timber box periscope into the grey Somme mist toward the pale chalk rise of the Butte de Warlencourt, muttering that he just saw a faint pinpoint blink near the chalk craters.",
+                    detail: "Looking through the box periscope confirms it: three slow blinks from a shuttered Aldis lamp inside a deep chalk crater 60 yards short of the Butte's wire! Harrison's three lads are alive, pinned down by a German Maxim post on Gird Trench, and waiting for two green Very flares once the barrage lifts past their crater. Head back through the dugout and east into the Signals & Aid Sap to get Signaller Jack Mercer on the battery wire.",
+                    sourceKind: .person, sourceName: "Corporal Alfie Briggs", room: "Snag Trench Fire-Bay", gateKind: .collaborate,
+                    trigger: "Look through the box periscope, ask Alfie what he spotted toward the Butte, or check for signals from the patrol",
+                    pull: "Alfie keeps watch on the crater from the Fire-Bay—head back down through the dugout and east into the Signals & Aid Sap to help Signaller Jack Mercer patch the Fullerphone line to the artillery battery.",
+                    objectKeywords: ["periscope", "parapet", "flare", "verey", "very", "butte", "lamp"],
+                    nextPoles: ["barrage_shift"]
+                ),
+                CaseClue(
+                    id: "barrage_shift",
+                    title: "Signals & Aid Sap: The Short Bearing",
+                    hook: "Signaller Jack Mercer hunches over a brass-keyed Fullerphone field telegraph in the timbered Signals & Aid Sap, scraping mud off severed copper leads beside a sputtering Tommy cooker while trying to raise B Battery behind Le Sars.",
+                    detail: "Splicing the damp copper leads brings the Fullerphone buzzer back to life—and checking Jack's range table reveals B Battery still has last night's Snag Support zero-line, 200 yards short, which would drop shells squarely onto Harrison's chalk crater! Tapping the corrected bearing over the Fullerphone buzzer shifts the 05:30 barrage safely onto Gird Trench and the Butte's wire.",
+                    sourceKind: .person, sourceName: "Signaller Jack Mercer", room: "Signals & Aid Sap", gateKind: .collaborate,
+                    trigger: "Help Jack splice the Fullerphone wire, check the battery range table, or send the corrected bearing to B Battery",
+                    pull: "B Battery has acknowledged the shifted bearing on the Fullerphone—give the final command to fire two green Very flares from Snag Trench Fire-Bay so the barrage pins the German wire while Harrison's patrol scrambles safely home!",
+                    objectKeywords: ["fullerphone", "wire", "telegraph", "table", "range", "battery", "cable"]
+                ),
+            ],
+            readyThreshold: 3,
+            finalePrompt: "Two green Very flares arc up into the wet Somme dawn from Snag Trench Fire-Bay as B Battery's 18-pounders thunder safely past the chalk crater onto Gird Trench and the Butte de Warlencourt wire! Under the shifted barrage, Corporal Harrison and his two Durham lads scramble over the mud-slick sandbags into Snag Trench—soaked, mud-caked, and alive—as Captain Halstead and Alfie pull them onto the duckboards just before stand-to!",
+            signpost: "Start with Captain Arthur Halstead in the Company Dugout, climb north to Corporal Alfie Briggs in Snag Trench Fire-Bay, then go east into Signals & Aid Sap for Signaller Jack Mercer."
+        )
+    }
+
+    static var warlencourtDossier: WorldDossier {
+        WorldDossier(
+            voiceAndVocabulary: "Authentic 1916 British Army & County Durham speech (151st Brigade, 8th Battalion Durham Light Infantry — all English/Northern accents). Use real Great War terms: 'marra' (mate), 'lad', 'stand-to', 'duckboards', 'parapet', 'Brodie helmet', 'SMLE rifle', 'Fullerphone', 'Aldis lamp', 'Very flare', 'Tommy cooker', 'Blighty', 'Boche', 'Snag Trench', 'Le Sars', 'Butte de Warlencourt'. NEVER use modern US military slang ('copy that', 'roger', 'sector alpha', 'radio check'). Keep tone deeply human, stoic, dark-humored, and respectful.",
+            realismFacts: [
+                "It is 04:45 AM on 5 November 1916 during the final weeks of the Battle of the Somme, in Snag Trench north-east of Le Sars in Picardy, France.",
+                "You are a Sergeant in the 1/8th Battalion, Durham Light Infantry (151st Brigade, 50th Northumbrian Division), alongside the 6th and 9th Durham battalions.",
+                "Ahead across flooded mud and shattered white chalk rises the Butte de Warlencourt—a 50-foot ancient burial mound fortified by German dugouts, barbed wire, and Gird Trench (Gallwitz Riegel).",
+                "There are no portable voice wireless sets in 1916 trenches: messages travel by foot runner (Private Tommy Fenwick), buzzer telegraph (Fullerphone wire), Aldis shutter lamp, or Very flare pistol.",
+                "Company Dugout connects north up wet duckboard steps to Snag Trench Fire-Bay (Corporal Alfie Briggs) and east through a timbered gallery to the Signals & Aid Sap (Signaller Jack Mercer)."
+            ],
+            characters: [
+                .init(name: "Captain Arthur Halstead", role: "Company Commander", room: "Company Dugout",
+                      looks: "Lean, hollow-eyed from three wet nights on the Somme, trim fair moustache streaked with chalk dust",
+                      wears: "Mud-splashed British officer's khaki service tunic with Sam Browne belt, Webley holster, and Brodie steel helmet",
+                      voice: "Quiet, clipped English baritone—educated Durham grammar-school accent, steady under strain",
+                      habit: "Checks his luminous trench wristwatch against the hurricane lamp flame",
+                      wants: "Keep his Durham lads alive through a brutal sector and trust your veteran NCO instincts",
+                      backstory: "He taught Latin at a small school near Durham City before enlisting in 1914 and still writes personal letters home for every wounded man in B Company.",
+                      ties: "Tommy: watches over the lad like a younger brother; Alfie: values his blunt honesty on the firing step; Jack: trusts his cool hands on the wire."),
+                .init(name: "Private Tommy Fenwick", role: "Company Runner", room: "Company Dugout",
+                      looks: "Nineteen, wiry, mud up to his puttees, freckles pale beneath the brim of his steel helmet",
+                      wears: "Heavy damp khaki serge tunic with DLI brass bugle collar badges, webbing pouches, and Brodie helmet",
+                      voice: "Quick, earnest Northern English Durham accent with nervous warmth",
+                      habit: "Keeps one thumb tucked under his canvas dispatch-pouch strap",
+                      wants: "Prove he's dependable on the slippery duckboards and bring Corporal Harrison's lads home",
+                      backstory: "He worked as a pony-putter down a coal pit outside Bishop Auckland before joining the 8th Durhams, and Harrison's brother married his older sister.",
+                      ties: "Captain Halstead: jumps sharp to his orders; Alfie: gets teased kindly by Alfie for ducking too low in the sap."),
+                .init(name: "Corporal Alfie Briggs", role: "Section Corporal at Periscope Post", room: "Snag Trench Fire-Bay",
+                      looks: "Stocky, weathered, grey stubbled jaw, squint-lines from staring through rain and mist",
+                      wears: "Sodden khaki greatcoat over webbing, Brodie helmet strapped crooked, woollen muffler round his neck",
+                      voice: "Dry, gravelly Northern English Sunderland accent with wry pit-and-shipyard humor",
+                      habit: "Wipes rainwater off the box-periscope mirror with a grubby sleeve",
+                      wants: "Keep his section dry-shod, watch the Butte's wire like a hawk, and never leave a Durham lad stranded in a crater",
+                      backstory: "He riveted tramp steamers on the Wear at Sunderland for fifteen years before the war and keeps a tin of dry Woodbine cigarettes wrapped in oilskin.",
+                      ties: "Jack: shares weak tea off Jack's Tommy cooker on the midnight watch; Tommy: looks out for the boy even while ribbing him."),
+                .init(name: "Signaller Jack Mercer", role: "Company Signaller", room: "Signals & Aid Sap",
+                      looks: "Slim, ink-and-mud stained fingers, pale intense eyes blinking in the candlelit sap",
+                      wears: "Mud-caked khaki serge tunic with blue-and-white signaller's crossed-flags sleeve badge and rolled scarf",
+                      voice: "Measured, steady Northern English Darlington accent, crisp when tapping Morse",
+                      habit: "Tests wire tension gently between thumb and forefinger while listening to the Fullerphone buzz",
+                      wants: "Keep the trench wire alive through the shelling so B Battery never drops a shell short on the Durhams",
+                      backstory: "He worked the night telegraph box on the North Eastern Railway at Darlington and can read faint buzzer dots even when 18-pounders shake dirt from the timber roof.",
+                      ties: "Alfie: relies on Alfie's periscope bearings to pin the map; Captain Halstead: brings him range slips the second the line clears.")
+            ],
+            directorNotes: "Historically rooted tribute to the 151st Brigade (6th, 8th, 9th Bn Durham Light Infantry) at Butte de Warlencourt, 5 November 1916. Emphasize brotherhood, quiet courage, mud-and-chalk sensory grounding, and authentic Northern English voices—never gratuitous gore."
         )
     }
 
@@ -188,26 +372,49 @@ enum CuratedExperiences {
         e.allies = "Commander Tala Reyes (First Officer, pragmatic and careful with non-interference protocol), Helmsman Oren Pike (warm and alert at the helm), Chief Engineer Nadia Koval (blunt, brilliant problem-solver down on Engineering Deck), Dr. Emil Sato (curious, compassionate science officer in the Sensor Bay)"
         e.play = "Multi-room guided adventure, dialogue and command decisions"
         e.caseBoard = quietOrbitBoard
+        e.dossier = quietOrbitDossier
         return e
     }
 
-    static var apothecaryCure: Experience {
+    static var tranquilityLoop: Experience {
         var e = Experience()
-        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000015")!
-        e.title = "The Apothecary's Cure"
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000016")!
+        e.title = "Flight Director: Tranquility Loop"
         e.simulator = false
         e.minutes = 25
-        e.feeling = "Warm, whimsical, cozy storybook wonder"
-        e.describe = "On a golden autumn morning in the hilltop village of Brackenhollow, kindly Master Baker Otto has fallen into a peaceful enchanted slumber right before the Harvest Festival. Talk with his apprentice Pip in the Sunlit Bakery, visit Old Maren's Greenhouse and Soren's Clockmaker Workshop, uncover what went into Otto's morning tea, and bring back the cure."
-        e.world = "Brackenhollow, a cozy sunlit storybook hilltop village on Harvest Festival morning"
-        e.vibe = "Whimsical, warm, gentle mystery, wholesome"
-        e.who = "A trusted young village healer and apothecary with a satchel of glass vials and a calm, kind ear"
-        e.traits = "Gentle, observant, and quick to forgive an honest mistake"
-        e.place = "The Sunlit Bakery: warm brick ovens glowing softly, fresh brioche cooling on oak tables, Master Baker Otto peacefully asleep in his armchair, an east door to the Herbalist's Greenhouse, and a west door to the Clockmaker's Workshop"
-        e.goal = "Visit the Herbalist's Greenhouse and the Clockmaker's Workshop, gather the ingredients and truth behind Otto's enchanted sleep, and return to the Sunlit Bakery to wake him"
-        e.allies = "Pip (Otto's flour-dusted teenage apprentice in the Bakery), Old Maren (warm, eccentric village herbalist tending glowing silver-veined moonleaf in the Greenhouse), Soren (shy, fidgety clockmaker nervously guarding an amber counter-tincture in his Workshop)"
-        e.play = "Multi-room guided adventure, gentle clues and cozy dialogue"
-        e.caseBoard = apothecaryCureBoard
+        e.feeling = "Crisp, tense, deeply human Apollo-era teamwork"
+        e.describe = "Houston, November 1971. On the graveyard shift in Mission Control, lunar orbital mission Odyssey-4 just lost Cryo O2 Tank 2 on the far side of the Moon with 22 minutes until Loss of Signal. Walk between the Mission Control Trench, the EECOM Simulation Bay, and the Flight Surgeon & Tracking Loft—or hail stations over the loop—to build a 12-amp survival plan and bring the crew home."
+        e.world = "Houston, Texas, November 1971 — NASA Mission Operations Control Room (MOCR-2)"
+        e.vibe = "Tense, technical, grounded, hopeful 1970s command"
+        e.who = "Flight Director ('Flight') on the White Team graveyard shift, calm under pressure and trusted by every controller on the loop"
+        e.traits = "Cool-headed, analytical, and decisive when the clock is ticking"
+        e.place = "Mission Operations Control Room 2 (MOCR-2) in Houston: tiered rows of glowing green-phosphor CRT consoles, coffee cups and flight manuals, a giant orbital track wall screen, an east corridor to the EECOM Simulation Bay, and north glass stairs to the Flight Surgeon & Tracking Loft"
+        e.goal = "Coordinate CAPCOM, FIDO, EECOM, and the Flight Surgeon to verify a safe 12-amp power-down and Goldstone free-return burn window before LOS"
+        e.allies = "CAPCOM Walt Callahan (calm veteran astronaut on the air-to-ground loop), FIDO Diane Mercer (razor-sharp flight dynamics officer in the Trench), EECOM Ray Kowalski (blunt electrical systems engineer in the Simulation Bay), Dr. Hannah Cho (steady Flight Surgeon in the Tracking Loft)"
+        e.play = "Multi-room guided adventure, headset comms and decisive technical calls"
+        e.caseBoard = tranquilityLoopBoard
+        e.dossier = tranquilityLoopDossier
+        return e
+    }
+
+    static var warlencourt: Experience {
+        var e = Experience()
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000017")!
+        e.title = "Butte de Warlencourt: The Durham Line"
+        e.simulator = false
+        e.minutes = 25
+        e.feeling = "Gritty, deeply human camaraderie and quiet courage"
+        e.describe = "04:45 AM, 5 November 1916 — Snag Trench, north-east of Le Sars on the Somme. As a Sergeant of the 8th Battalion, Durham Light Infantry, you stand in rain-soaked chalk and mud facing the fortified burial mound of the Butte de Warlencourt. A 3-man Durham wiring patrol is still out in no-man's-land with an 18-pounder barrage set to open at 05:30 and the battery wire cut. Move between the Company Dugout, Snag Trench Fire-Bay, and the Signals & Aid Sap—or send your runner—to locate your lads, shift the guns, and bring them home before stand-to."
+        e.world = "5 November 1916, Snag Trench near Le Sars, Somme front — 151st Brigade, 8th Battalion Durham Light Infantry"
+        e.vibe = "Grounded, tense, brotherly, historically authentic Great War"
+        e.who = "A seasoned Sergeant of the 8th Battalion, Durham Light Infantry (50th Northumbrian Division), steady under shellfire and trusted by your County Durham lads"
+        e.traits = "Resourceful, protective of your men, calm and plain-spoken"
+        e.place = "The timber-shored Company Dugout off Snag Support Trench: dripping corrugated iron overhead, a swaying hurricane lamp over a mud-creased trench map, wet duckboards leading north up to Snag Trench Fire-Bay, and a low timbered gallery east to the Signals & Aid Sap"
+        e.goal = "Locate Corporal Harrison's missing Durham wiring patrol from Snag Trench Fire-Bay, restore the Fullerphone wire and correct B Battery's range in the Signals & Aid Sap, and bring the lads safely back before the 05:30 barrage"
+        e.allies = "Captain Arthur Halstead (tired, decent Company Commander in the Dugout), Private Tommy Fenwick (19-year-old runner from Bishop Auckland), Corporal Alfie Briggs (ex-Sunderland shipwright on the box periscope in Snag Trench Fire-Bay), Signaller Jack Mercer (ex-Darlington telegraphist on the Fullerphone in the Signals & Aid Sap)"
+        e.play = "Multi-room guided adventure, trench runners, field signals, and grounded leadership"
+        e.caseBoard = warlencourtBoard
+        e.dossier = warlencourtDossier
         return e
     }
 }

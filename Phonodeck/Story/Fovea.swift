@@ -435,6 +435,10 @@ enum Fovea {
         \(endingBullet)
         """
         if nameless { s += "\n- " + Prompts.namelessRule }
+        if let voiceRules = a.setup.dossier?.voiceAndVocabulary.trimmingCharacters(in: .whitespacesAndNewlines),
+           !voiceRules.isEmpty {
+            s += "\n- Authentic era voice & vocabulary: " + clip(voiceRules, 320)
+        }
         if playerNamed, !a.playerName.isEmpty { s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)." }
         let saved = PlayerDetails.saved
         let pGender = saved.gender.trimmingCharacters(in: .whitespacesAndNewlines)
