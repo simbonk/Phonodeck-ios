@@ -4041,7 +4041,7 @@ final class StoryEngine {
         var used = Self.tokens(system) + Self.tokens(lead)
         var kept: [StoryTurn] = []
         let past = hidden ? a.transcript : Array(a.transcript.dropLast())
-        let compactHistory = missionGuidanceThisTurn || executingFinaleThisTurn
+        let compactHistory = missionGuidanceThisTurn || pendingFinaleResolutionThisTurn
         let windowCount = compactHistory ? 2 : (talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow))
         let windowTokens = compactHistory ? 320 : (talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750))
         var talkUsed = 0
