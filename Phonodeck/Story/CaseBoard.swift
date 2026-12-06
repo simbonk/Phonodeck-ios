@@ -485,18 +485,19 @@ struct CaseBoard: Codable, Hashable {
         let who = partner.isEmpty ? "the character" : Cards.first(partner)
 
         if executingFinale {
+            let isPartialOverride = discoveredCount < readyThreshold
             if !missionInInquiry, !discoveredClues.isEmpty {
                 let known = discoveredClues.map { "• \($0.title): \(Fovea.clip($0.detail, 280))" }.joined(separator: " ")
                 out.append("DISCOVERED SO FAR: \(known)")
             }
-            if !finalePrompt.isEmpty, discoveredCount >= readyThreshold {
+            if !finalePrompt.isEmpty, !isPartialOverride {
                 out.append("CLIMAX PAYOFF: \(finalePrompt)")
             }
-            var exec = "EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave the final order—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Start the action immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to complete success and warm, settled relief in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes."
-            if discoveredCount < clues.count {
-                exec += " Note: some reports were never checked—reflect only what was actually discovered."
+            if isPartialOverride {
+                out.append("EXECUTE FINALE NOW (BLIND OVERRIDE ACCEPTED — PRIORITY #1): The player ALREADY heard your warning and is explicitly ordering you to act RIGHT NOW with partial intel! Do NOT refuse again, do NOT tell them to go fetch anyone else or visit another room, and do NOT spoil unchecked rooms. Obey their command immediately, carry out the maneuver right now using ONLY what has already been discovered, and bring the crisis to a complete, vivid conclusion in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
+            } else {
+                out.append("EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave the final order—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Start the action immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to complete success and warm, settled relief in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
             }
-            out.append(exec)
             return out
         }
 
@@ -746,15 +747,18 @@ struct CaseBoard: Codable, Hashable {
 
     /// Think-first post-reply verification prompt (in background rebuild, 0 ms player wait).
     /// Passes the full reply (up to 2600 chars so climax endings are never clipped mid-sentence!).
-    static func verifyResolutionPrompt(objective: String, reply: String) -> String {
+    static func verifyResolutionPrompt(objective: String, reply: String, partialExecution: Bool = false) -> String {
+        let partialNote = partialExecution
+            ? "\nNOTE: The player intentionally overrode a warning to execute early/blind with partial intel—answer \"yes\" if the ordered maneuver was actually carried out to an outcome, even though unchecked rooms were skipped."
+            : ""
         return """
-        GOAL: \(Fovea.clip(objective, 200))
+        GOAL: \(Fovea.clip(objective, 200))\(partialNote)
         STORY REPLY THAT JUST PLAYED:
         \(Fovea.clip(reply, 2600))
 
-        QUESTION: Did the reply above carry out the rescue/cure/goal or show it succeeding/stabilizing safely?
-        Answer "yes" if the key final action was carried out, the crisis was stabilized/resolved, or the crew is celebrating/wrapping up—EVEN IF a character adds a warm closing remark or casual question at the very end.
-        Answer "no" ONLY if the characters haven't acted yet, refused, or are still waiting before starting the rescue/cure.
+        QUESTION: Did the reply above carry out the final rescue/maneuver/goal or show it reaching an outcome?
+        Answer "yes" if the key final action was carried out, the crisis was stabilized/resolved, or the crew is wrapping up—EVEN IF a character adds a warm closing remark or casual question at the very end.
+        Answer "no" ONLY if the characters refused to act, haven't started the final maneuver yet, or told the player to go somewhere else before acting.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "resolved":
         {"why":"one short sentence","resolved":"yes or no"}
@@ -779,9 +783,9 @@ struct CaseBoard: Codable, Hashable {
         STORY REPLY THAT JUST PLAYED:
         \(Fovea.clip(reply, 2000))
 
-        QUESTION: Did the reply above share meaningful findings or direction from DISCOVERY EXPECTED IN REPLY?
-        - Answer "yes" if the character revealed the main finding or next lead (even partially, in different words, or after an opening like "running scan now..." that then reports actual results).
-        - Answer "no" ONLY if the character stalled ("stand by", "wait a moment", "I'll let you know when it finishes") or gave small talk without sharing ANY of the actual findings.
+        QUESTION: Did the reply above share the core breakthrough or key finding from DISCOVERY EXPECTED IN REPLY?
+        - Answer "yes" if the character revealed the main finding or fix (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person (e.g. "now we need Dr. Sato's scan" or "tap the corrected bearing over the buzzer").
+        - Answer "no" ONLY if the character stalled ("stand by", "give me ten minutes", "wait while I check") or gave small talk WITHOUT revealing THIS room's main finding at all.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "delivered":
         {"why":"one short sentence","delivered":"yes or no"}

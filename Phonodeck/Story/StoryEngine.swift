@@ -1735,7 +1735,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-06-ai-transitions-v20"
+    static let build = "build 2026-12-06-ai-polish-v21"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -1996,12 +1996,13 @@ final class StoryEngine {
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
-        - Include anyone brought along by name, role, title, or phrasing such as "<name or role> and I", "we", "together", "with me", "joins me", "comes along", "take their hand", "bring <person>", or "let's go".
-        - If the player rallies everyone ("everyone", "both of you", "all of us", "come on, lads"), include ALL names in PEOPLE CURRENTLY HERE.
-        - If the player clearly goes alone ("I head down to...", "I walk back inside", "I step outside alone") without bringing anyone, return [].
+        - ONE NAMED PERSON OR ROLE: If the player names or refers to ONE specific person or role (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "bring Alfie along", "she takes my arm and we go"), return ONLY that ONE person and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
+        - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside").
+        - SOLO WALK WITH TEAM TALK: If the player walks out alone ("I turn and walk to Sensor Bay", "I head down to engineering") and merely says casual team/mission words like "Let's get that data" or "We need this fixed" without inviting anyone in \(currentLocation) to leave their station and walk with them, return [].
+        - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
         - Copy exact full names from PEOPLE CURRENTLY HERE (without parentheses).
 
-        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill in "with_you" and "together":
+        Output ONLY one JSON object — first write 1 short sentence in "why" stating who (if anyone) was explicitly brought along vs. left behind, THEN fill in "with_you" and "together":
         {"why":"one short sentence","with_you":["exact full names or empty"],"together":"yes or no"}
         The form:
         """
@@ -3482,7 +3483,8 @@ final class StoryEngine {
             }
         }
         if fov {
-            foveaTold = revealName(&a, input: input, to: read?.to ?? "", introduced: introduced, nameAsk: nameAskThisTurn, about: routedThisTurn?.about ?? "")
+            let inquiryAboutOther = (routedThisTurn?.inquiry == true) && !(routedThisTurn?.about ?? "").isEmpty
+            foveaTold = revealName(&a, input: input, to: read?.to ?? "", introduced: introduced, nameAsk: nameAskThisTurn, about: routedThisTurn?.about ?? "", inquiryAboutOther: inquiryAboutOther)
             adventure = a
         } else if playerNarrates {
             let told = revealName(&a, input: input, to: "", introduced: introduced)
@@ -3789,6 +3791,10 @@ final class StoryEngine {
                        let idx = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(polePartner) == .orderedSame }) {
                         a.whereabouts[idx].engaged = true
                         adventure?.whereabouts = a.whereabouts
+                        if !freshlyUnlocked.isEmpty || !newlyHooked.isEmpty {
+                            read?.to = polePartner
+                            focusThisTurn = polePartner
+                        }
                     }
                 }
                 if !board.resolved, !(arrivedNow && !spokeOnArrival),
@@ -4035,8 +4041,9 @@ final class StoryEngine {
         var used = Self.tokens(system) + Self.tokens(lead)
         var kept: [StoryTurn] = []
         let past = hidden ? a.transcript : Array(a.transcript.dropLast())
-        let windowCount = missionGuidanceThisTurn ? 2 : (talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow))
-        let windowTokens = missionGuidanceThisTurn ? 300 : (talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750))
+        let compactHistory = missionGuidanceThisTurn || executingFinaleThisTurn
+        let windowCount = compactHistory ? 2 : (talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow))
+        let windowTokens = compactHistory ? 320 : (talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750))
         var talkUsed = 0
         for t in past.suffix(windowCount).reversed() {
             var t = t
@@ -4627,7 +4634,11 @@ final class StoryEngine {
         if pendingFinaleResolutionThisTurn {
             pendingFinaleResolutionThisTurn = false
             if let board = (adventure ?? start).caseBoard, !board.resolved, !reply.isEmpty {
-                let vq = CaseBoard.verifyResolutionPrompt(objective: board.objective, reply: reply)
+                let vq = CaseBoard.verifyResolutionPrompt(
+                    objective: board.objective,
+                    reply: reply,
+                    partialExecution: board.discoveredCount < board.readyThreshold
+                )
                 let v0 = Date()
                 rebuildStep = "Did the mission resolve?"
                 let vraw = (try? await llm.complete(
@@ -6923,8 +6934,28 @@ final class StoryEngine {
     /// A name said in the story becomes known: when the player asks someone their name, asks
     /// about someone else's, or introduces themselves (resolved by AI `TurnRouter`). Returns what
     /// the storyteller must say, or "".
-    private func revealName(_ a: inout Adventure, input: String, to: String, introduced: Bool, nameAsk: TurnRouter.NameAction.Kind = .none, about: String = "") -> String {
+    /// In a `nameless` world, if the player explicitly asks character A about character B (e.g.
+    /// "what is the town schoolteacher wearing and how do you know them?"), unlock B's canonical
+    /// name before `Continuity.unnamed` scrubs `system`, preventing the model from hallucinating
+    /// a made-up name like "Mrs. Eleanor Thorne" when A introduces B.
+    @discardableResult
+    static func revealAboutIfNameless(_ a: inout Adventure, about: String, to: String) -> String? {
+        guard a.nameless, !about.isEmpty else { return nil }
+        let leadTo = to.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        guard let idx = a.lore.firstIndex(where: {
+            $0.kind == .person && !$0.isPlayer && !$0.known && !$0.byPlayer
+                && $0.name.caseInsensitiveCompare(about) == .orderedSame
+                && ($0.name.lowercased().split(separator: " ").first.map(String.init) ?? "") != leadTo
+        }) else { return nil }
+        a.lore[idx].known = true
+        return a.lore[idx].name
+    }
+
+    private func revealName(_ a: inout Adventure, input: String, to: String, introduced: Bool, nameAsk: TurnRouter.NameAction.Kind = .none, about: String = "", inquiryAboutOther: Bool = false) -> String {
         guard a.nameless else { return "" }
+        if inquiryAboutOther, let revealed = Self.revealAboutIfNameless(&a, about: about, to: to) {
+            namesThisTurn.append(revealed)
+        }
         let askKind: TurnRouter.NameAction.Kind = {
             if nameAsk != .none { return nameAsk }
             if introduced { return .selfIntro }

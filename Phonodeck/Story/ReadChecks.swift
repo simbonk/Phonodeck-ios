@@ -720,8 +720,8 @@ enum ReadChecks {
                 check(exploreLines.contains("NEXT STEP:") && exploreLines.contains("Sensor Bay (Dr. Emil Sato, via The Bridge)"),
                       "Exploration briefing must include NEXT STEP pointing to Sensor Bay: \(exploreLines)")
                 let partialExec = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(partialExec.contains("EXECUTE FINALE NOW") && partialExec.contains("some reports were never checked"),
-                      "Early finale execution must resolve cleanly and note skipped reports")
+                check(partialExec.contains("EXECUTE FINALE NOW") && partialExec.contains("BLIND OVERRIDE ACCEPTED") && partialExec.contains("unchecked rooms"),
+                      "Early finale execution must resolve cleanly via blind override without spoiling unchecked rooms")
 
                 // Inquiry .mission category + no outfit leak for characters in other rooms.
                 orbit.caseBoard = b
@@ -820,7 +820,7 @@ enum ReadChecks {
                 check(CaseBoard.parseFinaleCommand(#"{"execute":"yes"}"#) && !CaseBoard.parseFinaleCommand(#"{"execute":"no"}"#),
                       "CaseBoard.parseFinaleCommand failed")
                 let execLines = b.briefingLines(in: orbit, partner: "Commander Tala Reyes", room: "The Bridge", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
-                check(execLines.contains("CLIMAX PAYOFF:") && execLines.contains("EXECUTE FINALE NOW:")
+                check(execLines.contains("CLIMAX PAYOFF:") && execLines.contains("EXECUTE FINALE NOW")
                       && execLines.contains("coastal weather channel")
                       && !execLines.contains("PACING:") && !execLines.contains("READY FOR FINALE:")
                       && !execLines.contains("Before the order") && !execLines.contains("invite the Captain's go-ahead"),
@@ -1568,8 +1568,8 @@ enum ReadChecks {
                             presentCards: parkCast,
                             engagedNames: ["Gideon Ames"]
                         )
-                        check(cp.contains("Gideon Ames") && cp.contains("<name or role> and I"),
-                              "companionPrompt must list unified PEOPLE CURRENTLY HERE and teach '<name or role> and I'")
+                        check(cp.contains("Gideon Ames") && cp.contains("NEVER unmentioned bystanders") && cp.contains("SOLO WALK WITH TEAM TALK"),
+                              "companionPrompt must list unified PEOPLE CURRENTLY HERE, protect bystanders on 'X and I ... together', and exclude solo team-talk walks")
                         let parsedRole = StoryEngine.parseCompanions(#"{"why":"The retired shipwright goes with the player.","with_you":["the retired shipwright"],"together":"yes"}"#, presentPeople: parkNames, cast: parkCast)
                         check(parsedRole.companions == ["Gideon Ames"] && parsedRole.together,
                               "parseCompanions must map 'the retired shipwright' to Gideon Ames: \(parsedRole)")
@@ -1632,6 +1632,34 @@ enum ReadChecks {
                     check(!GridCheck.parseAwayPresence(#"{"why":"Nadia is only checking Oren's comm channel on the Bridge.","physically_here":"no"}"#)
                           && GridCheck.parseAwayPresence(#"{"why":"Oren is depicted standing inside Engineering Deck.","physically_here":"yes"}"#),
                           "GridCheck.parseAwayPresence must cleanly separate comms/memory mentions from physical presence")
+
+                    // 11. v21: Blind/early finale override, fair verifyDeliveryPrompt (next-step & spelled numbers),
+                    // and 3rd-person canonical name reveal in nameless worlds (prevents 'Mrs. Eleanor Thorne' drift).
+                    if var b21 = orbit17.caseBoard {
+                        _ = b21.discover(id: "orbital_decay")
+                        _ = b21.discover(id: "tractor_flare")
+                        let blindExec = b21.briefingLines(in: orbit17, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: [], executingFinale: true).joined(separator: "\n")
+                        check(blindExec.contains("BLIND OVERRIDE ACCEPTED") && blindExec.contains("Do NOT refuse again") && !blindExec.contains("CLIMAX PAYOFF:"),
+                              "Partial/blind finale execution (2/3 leads) must emit BLIND OVERRIDE ACCEPTED without spoiling CLIMAX PAYOFF: \(blindExec)")
+                        let partialVerify = CaseBoard.verifyResolutionPrompt(objective: b21.objective, reply: "Nadia throws the breaker and fires the masked deflector pulse.", partialExecution: true)
+                        check(partialVerify.contains("execute early/blind with partial intel"),
+                              "verifyResolutionPrompt(partialExecution: true) must evaluate blind override cleanly")
+                        if let engClue = b21.clue(id: "tractor_flare") {
+                            let deliv = CaseBoard.verifyDeliveryPrompt(clue: engClue, reply: "I masked the pull as an aurora; now I need Dr. Sato's scan.")
+                            check(deliv.contains("two hundred") && deliv.contains("point you to the NEXT room/person"),
+                                  "verifyDeliveryPrompt must accept spelled-out numbers and next-step handoffs: \(deliv)")
+                        }
+                    }
+                    if var park21 = PrebuiltWorlds.adventure(for: CuratedExperiences.civilWarPark, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        check(park21.nameless && park21.cast.first(where: { $0.name == "Clara Prescott" })?.known == false,
+                              "Autumn on the Common should start nameless with Clara Prescott hidden")
+                        let revealed = StoryEngine.revealAboutIfNameless(&park21, about: "Clara Prescott", to: "Gideon Ames")
+                        check(revealed == "Clara Prescott" && park21.cast.first(where: { $0.name == "Clara Prescott" })?.known == true,
+                              "revealAboutIfNameless must unlock Clara Prescott's canonical name when asking Gideon about her")
+                        let keptClara = Continuity.unnamed("Gideon describes Clara Prescott's forest-green wool shawl.", in: park21, playerTold: false)
+                        check(keptClara.contains("Clara Prescott"),
+                              "Once revealed via inquiry, Continuity.unnamed must preserve Clara Prescott so the storyteller never invents a fake name: \(keptClara)")
+                    }
                 }
             }
         }
