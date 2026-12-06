@@ -468,18 +468,26 @@ extension Adventure {
             Placer.turn(&r, p.id, toward: name)
         }
 
-        // Each person is only ever in one room too: someone placed here is taken off the map of
-        // every other room (a room drawn on a false move had copied the people of the last one).
-        let hereNow = Set(r.people.filter { $0.kind == .person }.map { $0.name.lowercased() })
-        for i in rooms.indices where rooms[i].id != r.id {
-            let n = rooms[i].things.count
-            rooms[i].things.removeAll { $0.kind == .person && hereNow.contains($0.name.lowercased()) }
-            if rooms[i].things.count != n { rooms[i].log.append("leave: someone went to " + r.name) }
-        }
-
-        // Things the story shows are put on the map by the rebuild, which asks the model about each.
+        // Reconcile the entire CastMap across ALL rooms (not just the current one), guaranteeing
+        // Conservation of Characters and standing-off-seat geometry everywhere.
         r.log = Array(r.log.suffix(60))
         room = r
+        CastMap.reconcileRooms(&self)
+        // Turn engaged people in the current room toward the player, and player toward the first engaged person.
+        if var cur = room, let pl = cur.player {
+            let engagedNow = whereabouts.filter { $0.here != false && $0.engaged == true }
+            for w in engagedNow {
+                let name = Cards.card(for: w, in: self)?.name ?? w.name
+                if let t = cur.named(name), t.isPerson {
+                    Placer.turn(&cur, t.id, toward: "you")
+                }
+            }
+            if let first = engagedNow.first {
+                let name = Cards.card(for: first, in: self)?.name ?? first.name
+                Placer.turn(&cur, pl.id, toward: name)
+            }
+            room = cur
+        }
         return rooms != beforeRooms || roomID != beforeID
     }
 

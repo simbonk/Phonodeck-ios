@@ -7,8 +7,10 @@ import SwiftUI
 /// again to close them. Anything a question changes sparks, on the map and on its card.
 struct RoomMapView: View {
     @Environment(AppModel.self) private var app
-    /// The room shown (nil: the one you are in).
-    @State private var shownID: UUID?
+    /// Optional external room selection (e.g. driven by CastMapView above the map).
+    var selectedRoom: Binding<UUID?>? = nil
+    /// The room shown when no external binding is passed (nil: the one you are in).
+    @State private var localShownID: UUID?
     /// Whose eyes the map is looking through (nil: your eyes).
     @State private var povID: UUID?
     @State private var editing: Thing?
@@ -28,6 +30,18 @@ struct RoomMapView: View {
     @State private var pan: CGSize = .zero
     @GestureState private var pinch: CGFloat = 1
     @GestureState private var drag: CGSize = .zero
+
+    private var shownID: UUID? {
+        selectedRoom?.wrappedValue ?? localShownID
+    }
+
+    private func setShownID(_ id: UUID?) {
+        if let selectedRoom {
+            selectedRoom.wrappedValue = id
+        } else {
+            localShownID = id
+        }
+    }
 
     var body: some View {
         if let a = app.engine.adventure, !a.location.isEmpty, !a.rooms.contains(where: { $0.name.caseInsensitiveCompare(a.location) == .orderedSame }) {
@@ -52,7 +66,7 @@ struct RoomMapView: View {
                     .onAppear { track(a, room, mark: false) }
                     .onChange(of: signature(a, room)) { _, _ in track(a, room, mark: true) }
                     .onChange(of: room.id) { _, _ in povID = nil }
-                    .onChange(of: here?.id) { _, _ in shownID = nil }
+                    .onChange(of: here?.id) { _, _ in setShownID(nil) }
                 sightlineBar(a, room: room, pov: pov)
                 pinnedCards(a, room)
             }
@@ -73,7 +87,7 @@ struct RoomMapView: View {
             Menu {
                 ForEach(a.rooms) { r in
                     Button {
-                        withAnimation(.snappy) { shownID = r.id == here?.id ? nil : r.id }
+                        withAnimation(.snappy) { setShownID(r.id == here?.id ? nil : r.id) }
                     } label: {
                         Label(r.name, systemImage: r.id == here?.id ? "location.fill" : "square.grid.3x3")
                     }
@@ -93,7 +107,7 @@ struct RoomMapView: View {
             } else {
                 Button {
                     app.engine.send("I go to " + (room.name.lowercased().hasPrefix("the ") ? "" : "the ") + room.name + ".")
-                    withAnimation(.snappy) { shownID = nil }
+                    withAnimation(.snappy) { setShownID(nil) }
                 } label: {
                     Label("Travel here", systemImage: "figure.walk").font(.caption.bold())
                 }

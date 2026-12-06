@@ -243,6 +243,9 @@ enum GridCheck {
                 } else if d > 2.2 {
                     pos += ". You are a few steps apart across the room"
                 }
+                if !f.heading.isEmpty {
+                    pos += " (preparing to head to \(f.heading))"
+                }
                 if !t.holding.isEmpty {
                     pos += ". In " + Cards.first(f.name) + "'s hands: " + t.holding.joined(separator: ", ")
                 }
@@ -311,6 +314,13 @@ enum GridCheck {
                 lines.append("Also in the room (mostly keeping to themselves unless brought in): " + others.joined(separator: "; ") + ".")
             }
 
+            // Peripheral foveated radar (~20 tokens): only characters currently in transit or on an
+            // active offscreen errand, keeping the wider world alive without bloating the room.
+            let radar = CastMap.radarLines(in: a)
+            if !radar.isEmpty {
+                lines.append("Offscreen radar (elsewhere—not in this room): " + radar.prefix(2).joined(separator: " "))
+            }
+
             // Room landmarks & exits: full view when looking around/moving, compact 1-line anchor
             // during conversation so the room stays physically real without inventing fixtures.
             if detailed {
@@ -357,9 +367,10 @@ enum GridCheck {
 
     /// Checks a finished reply against the room grid and current world state.
     /// Fast, deterministic, zero LLM calls.
-    static func check(reply: String, in a: Adventure, focus: String) -> Report {
+    static func check(reply: String, in a: Adventure, focus: String, commsSpeakers: [String] = []) -> Report {
         var report = Report()
         let narration = reply.replacingOccurrences(of: #""[^"]*"|“[^”]*”"#, with: " ", options: .regularExpression)
+        let commsSet = Set(commsSpeakers.map { $0.lowercased() })
 
         // 1. Hard check: speaking for the player or calling them "the player".
         if Continuity.speaksForPlayer(reply) {
@@ -371,15 +382,18 @@ enum GridCheck {
 
         // 2. Hard check: someone who is actually elsewhere (another place) acting in this room.
         let away = a.whereabouts.filter { $0.here == false }
-        let arrivalRe = #"(?i)\b(arrives?|enters?|walks? in|steps? in|comes? in|returns?|opens? the door|calls? from|on the phone)\b"#
+        let arrivalRe = #"(?i)\b(arrives?|enters?|walks? in|steps? in|comes? in|returns?|opens? the door|calls? from|on the (phone|radio|comm|intercom)|over (the )?(comms?|intercom|radio|speaker|channel)|voice (comes|crackles|carries) (through|over))\b"#
         for w in away {
             let first = Cards.first(w.name)
             guard first.count >= 3 else { continue }
+            let isComms = commsSet.contains(w.name.lowercased())
+                || commsSet.contains { Cards.first($0).lowercased() == first.lowercased() }
+            if isComms { continue }
             let esc = NSRegularExpression.escapedPattern(for: first)
             let actsPattern = #"\b"# + esc + #"\b(?!['’]s)\s+(?:[a-z]+ly\s+)?(?:[a-z]+s|is|has)\b"#
             if narration.range(of: actsPattern, options: .regularExpression) != nil,
                narration.range(of: arrivalRe, options: .regularExpression) == nil {
-                report.hardIssues.append("\(w.name) is elsewhere (\(Continuity.placed(w.at))), not in this room.")
+                report.hardIssues.append("\(w.name) is elsewhere (\(CastMap.locationDescription(for: w, in: a))).")
             }
         }
 
@@ -409,6 +423,25 @@ enum GridCheck {
                         report.softNotes.append("\(cap) is between you and \(focus), so they'd have to lean across or come around to reach you.")
                     } else {
                         report.softNotes.append("You and \(focus) are across the room from each other unless someone walks over.")
+                    }
+                }
+
+                // 3d. Sitting vs standing posture consistency check for the focused NPC.
+                let first = Cards.first(them.name)
+                let esc = NSRegularExpression.escapedPattern(for: first)
+                let satDownCue = #"(?i)\b(sits? down|takes? a seat|drops? onto|settles? onto|perches? on)\b"#
+                let stoodUpCue = #"(?i)\b(stands? up|rises?|gets? up|pushes? (back|away) from (the )?(chair|stool|seat|booth))\b"#
+                if them.on == nil {
+                    let claimsSeated = #"(?i)(?:\b"# + esc + #"\b[^.?!]{0,45}\b(leans? back in (his|her|their) (chair|seat|stool)|shifts? in (his|her|their) (chair|seat|stool)|sits? back in (his|her|their) (chair|seat|stool))|\bwhile I sit here\b)"#
+                    if reply.range(of: claimsSeated, options: .regularExpression) != nil,
+                       narration.range(of: satDownCue, options: .regularExpression) == nil {
+                        report.softNotes.append("\(them.name) is standing on the room map (not seated), unless they visibly sit down.")
+                    }
+                } else {
+                    let claimsPacing = #"(?i)\b"# + esc + #"\b[^.?!]{0,35}\b(paces? across|strides? across|walks? over to the (door|window|wall|console|bar))\b"#
+                    if narration.range(of: claimsPacing, options: .regularExpression) != nil,
+                       narration.range(of: stoodUpCue, options: .regularExpression) == nil {
+                        report.softNotes.append("\(them.name) is seated on the room map; show them standing up before walking across the room.")
                     }
                 }
             }

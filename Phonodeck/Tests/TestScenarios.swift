@@ -492,6 +492,14 @@ enum TestScenarios {
 ? stayed
 ? here {other}
 ? near {other}
+
+# r-castmap-errand | Sending Tala down to Engineering Deck moves her onto Engineering Deck's map (never vanishing) | regressions | The Quiet Orbit
+> || Commander Reyes, head down to Engineering Deck right now and coordinate with Nadia.
+? stayed
+> I head down to Engineering Deck. || Nadia, Tala, where are we on the deflector rig?
+? in-room Engineering Deck
+? here @Chief Engineer Nadia Koval
+? here @Commander Tala Reyes
 """#
 
     static let wide = #"""

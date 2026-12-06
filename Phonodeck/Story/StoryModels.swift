@@ -537,21 +537,78 @@ struct Adventure: Codable, Identifiable, Hashable {
 }
 
 /// Where a named person is right now, what they are doing, and where they are heading (if anywhere).
+/// Authoritative world-level state lives in `place`, `posture`, `heading`, and `errand` (managed by `CastMap`).
+/// Legacy `here` and `leftAt` are kept deterministically synced by `CastMap` for existing readers and older saves.
 struct Whereabout: Codable, Hashable, Identifiable {
     var name: String
     var at: String
     var doing: String = ""
     var heading: String = ""
-    /// Whether this person is with the player (close enough to talk), as the last review saw it.
-    /// Nil when nobody has said yet.
+    /// Whether this person is with the player (close enough to talk), synced from `place`.
     var here: Bool? = nil
-    /// For someone who is elsewhere: the place the player left them in, so they are back in the
-    /// scene when the player returns there.
+    /// For someone who is in another room: synced from `.inRoom(roomName)` when away.
     var leftAt: String? = nil
-    /// Whether the player is dealing with this person right now (the review names them as with the
-    /// player). Someone in the room who is not stays in the background: seen, but not butting in.
+    /// Whether the player is dealing with this person right now. Always false when not in the player's room.
     var engaged: Bool? = nil
+    /// Authoritative world-level location above all Room grids (`.inRoom`, `.inTransit`, or `.offstage`).
+    var place: CharacterPlace? = nil
+    /// Authoritative sitting/standing posture, mirrored 1:1 with `Thing.on` on their room grid.
+    var posture: Posture = .standing
+    /// Seat name when `posture == .sitting` (e.g. "helm chair").
+    var seatName: String? = nil
+    /// Optional offscreen errand lifecycle (en route → working → comms hail / physical return).
+    var errand: Errand? = nil
+    /// Short provenance note (e.g. "went there from The Bridge at 9:22 PM").
+    var lastMovedNote: String = ""
     var id: String { name }
+
+    init(
+        name: String,
+        at: String,
+        doing: String = "",
+        heading: String = "",
+        here: Bool? = nil,
+        leftAt: String? = nil,
+        engaged: Bool? = nil,
+        place: CharacterPlace? = nil,
+        posture: Posture = .standing,
+        seatName: String? = nil,
+        errand: Errand? = nil,
+        lastMovedNote: String = ""
+    ) {
+        self.name = name
+        self.at = at
+        self.doing = doing
+        self.heading = heading
+        self.here = here
+        self.leftAt = leftAt
+        self.engaged = engaged
+        self.place = place
+        self.posture = posture
+        self.seatName = seatName
+        self.errand = errand
+        self.lastMovedNote = lastMovedNote
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, at, doing, heading, here, leftAt, engaged, place, posture, seatName, errand, lastMovedNote
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        at = (try? c.decode(String.self, forKey: .at)) ?? ""
+        doing = (try? c.decodeIfPresent(String.self, forKey: .doing)) ?? ""
+        heading = (try? c.decodeIfPresent(String.self, forKey: .heading)) ?? ""
+        here = try? c.decodeIfPresent(Bool.self, forKey: .here)
+        leftAt = try? c.decodeIfPresent(String.self, forKey: .leftAt)
+        engaged = try? c.decodeIfPresent(Bool.self, forKey: .engaged)
+        place = try? c.decodeIfPresent(CharacterPlace.self, forKey: .place)
+        posture = (try? c.decodeIfPresent(Posture.self, forKey: .posture)) ?? .standing
+        seatName = try? c.decodeIfPresent(String.self, forKey: .seatName)
+        errand = try? c.decodeIfPresent(Errand.self, forKey: .errand)
+        lastMovedNote = (try? c.decodeIfPresent(String.self, forKey: .lastMovedNote)) ?? ""
+    }
 
     /// One plain line for the Game Master.
     var line: String {

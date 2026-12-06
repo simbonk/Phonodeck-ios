@@ -1,0 +1,969 @@
+import Foundation
+
+// MARK: - World-Level Character Presence (Above the Rooms)
+
+/// Authoritative world-level location for a character, living ABOVE all `Room` grids.
+///
+/// Conservation of Characters invariant: every cast member always occupies exactly one
+/// valid state below. A character can never silently disappear into nil/limbo or report
+/// a stale room they already exited.
+enum CharacterPlace: Codable, Hashable, Sendable {
+    /// Physically inside a named room (matching a `Room.name` or place card).
+    case inRoom(String)
+    /// Actively walking/traveling between two real rooms. Auto-arrives at `to`
+    /// once `adventure.clock >= arriveAt` or the player enters `to`.
+    case inTransit(from: String, to: String, arriveAt: Int?)
+    /// Explicitly left the playable map (e.g. "out into the rainy night", "crew quarters").
+    /// Always carries a real human-readable destination—never empty and never the room exited.
+    case offstage(String)
+
+    var roomName: String? {
+        if case .inRoom(let r) = self { return r }
+        return nil
+    }
+
+    var transitDestination: String? {
+        if case .inTransit(_, let to, _) = self { return to }
+        return nil
+    }
+
+    func isIn(_ room: String) -> Bool {
+        guard case .inRoom(let r) = self, !room.isEmpty else { return false }
+        return r.caseInsensitiveCompare(room) == .orderedSame
+            || (Continuity.names(place: r, in: room) && Continuity.names(place: room, in: r))
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .inRoom(let r): return r
+        case .inTransit(let from, let to, _): return "\(from) → \(to)"
+        case .offstage(let whereText): return whereText.isEmpty ? "away" : whereText
+        }
+    }
+}
+
+/// Authoritative physical posture, synced 1:1 with `Thing.on` on the room grid.
+enum Posture: String, Codable, Hashable, Sendable {
+    case standing
+    case sitting
+}
+
+/// Lightweight offscreen errand lifecycle for an NPC sent (or volunteering) to another room.
+/// Advances in 100% deterministic Swift (0 extra LLM calls) as turns and story clock tick forward.
+struct Errand: Codable, Hashable, Sendable {
+    enum Phase: String, Codable, Hashable, Sendable {
+        /// Traveling from `originRoom` to `targetRoom`.
+        case enRoute
+        /// Arrived at `targetRoom`, working on `task`.
+        case working
+        /// Ready to hail over comms or walk back to report.
+        case readyToReport
+        /// Heading back to the player's room.
+        case returning
+    }
+
+    var task: String
+    var originRoom: String
+    var targetRoom: String
+    var phase: Phase = .enRoute
+    var startedClock: Int? = nil
+    var arriveAtClock: Int? = nil
+    var turnsElapsed: Int = 0
+    /// Ensures a remote comms ping fires at most once (never nagging every turn).
+    var hasReported: Bool = false
+}
+
+// MARK: - CastMap Engine (Conservation of Characters + Multi-Room Reconciliation)
+
+enum CastMap {
+    /// Result of advancing offscreen errands at the start of a player turn.
+    struct ErrandPulse: Equatable {
+        struct CommsHail: Equatable {
+            var name: String
+            var fromRoom: String
+            var task: String
+            var colleagues: [String]
+        }
+        struct ReturningNPC: Equatable {
+            var name: String
+            var fromRoom: String
+            var doorWall: String?
+            var task: String
+        }
+        var commsHails: [CommsHail] = []
+        var returningNow: [ReturningNPC] = []
+    }
+
+    // MARK: - Initialization & Legacy Migration
+
+    /// Ensures every non-player cast member has a `Whereabout` with a valid authoritative `place`
+    /// and mirrored `posture`/`seatName`. Safe to call repeatedly (idempotent).
+    static func ensureInitialized(_ a: inout Adventure) {
+        let meFirst = Cards.first(a.playerName).lowercased()
+        let fallbackRoom = a.location.isEmpty ? (a.room?.name ?? a.rooms.first?.name ?? "") : a.location
+
+        // 1. Backfill `place` on every existing Whereabout entry.
+        for i in a.whereabouts.indices {
+            if a.whereabouts[i].place == nil {
+                a.whereabouts[i].place = inferredPlace(for: a.whereabouts[i], in: a, fallbackRoom: fallbackRoom)
+            }
+            syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+        }
+
+        // 2. Ensure every non-player cast member has a Whereabout entry.
+        for c in a.cast where !c.isPlayer {
+            let f = Cards.first(c.name).lowercased()
+            guard !f.isEmpty, f != meFirst, f != "you" else { continue }
+            if !a.whereabouts.contains(where: { matches($0, name: c.name, in: a) }) {
+                if let hostedRoom = a.rooms.first(where: { $0.named(c.name)?.isPerson == true }) {
+                    let isHere = hostedRoom.name.caseInsensitiveCompare(a.location) == .orderedSame
+                    var w = Whereabout(name: c.name, at: hostedRoom.name, here: isHere, leftAt: isHere ? nil : hostedRoom.name, engaged: false)
+                    w.place = .inRoom(hostedRoom.name)
+                    if let t = hostedRoom.named(c.name) {
+                        w.posture = t.on != nil ? .sitting : .standing
+                        w.seatName = t.on.flatMap { hostedRoom.thing($0)?.name }
+                        if !t.doing.isEmpty { w.doing = t.doing }
+                    }
+                    a.whereabouts.append(w)
+                }
+            }
+        }
+    }
+
+    /// Infers a clean `CharacterPlace` from legacy `here` / `leftAt` / `at` fields (for older saves).
+    static func inferredPlace(for w: Whereabout, in a: Adventure, fallbackRoom: String) -> CharacterPlace {
+        if let p = w.place { return p }
+        if w.here == false {
+            if w.at.caseInsensitiveCompare("gone out") == .orderedSame {
+                if let h = resolveRoomName(w.heading, in: a) {
+                    return .inRoom(h)
+                }
+                return .offstage("gone out")
+            }
+            if let la = w.leftAt, !la.isEmpty {
+                if let resolved = resolveRoomName(la, in: a) {
+                    return .inRoom(resolved)
+                }
+                return .inRoom(la)
+            }
+            if let roomHit = a.rooms.first(where: { $0.named(w.name)?.isPerson == true }) {
+                return .inRoom(roomHit.name)
+            }
+            let clean = w.at.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .offstage(clean.isEmpty ? "elsewhere" : clean)
+        }
+        // Present with player.
+        if !fallbackRoom.isEmpty {
+            return .inRoom(fallbackRoom)
+        }
+        if let roomHit = a.rooms.first(where: { $0.named(w.name)?.isPerson == true }) {
+            return .inRoom(roomHit.name)
+        }
+        return .inRoom(a.location)
+    }
+
+    /// Keeps legacy `here` and `leftAt` properties deterministically derived from `place`,
+    /// so every existing reader stays 100% in sync without split-brain drift.
+    static func syncLegacyFlags(_ w: inout Whereabout, playerLocation: String) {
+        guard let place = w.place else { return }
+        switch place {
+        case .inRoom(let roomName):
+            let hereNow = !playerLocation.isEmpty && place.isIn(playerLocation)
+            w.here = hereNow
+            w.leftAt = hereNow ? nil : roomName
+            if !hereNow { w.engaged = false }
+        case .inTransit(_, let to, _):
+            w.here = false
+            w.engaged = false
+            w.leftAt = nil
+            w.heading = to
+            w.at = "on the way to " + to
+        case .offstage(let whereText):
+            w.here = false
+            w.engaged = false
+            w.leftAt = nil
+            w.heading = ""
+            if w.at.isEmpty || w.at.lowercased().contains("you") {
+                w.at = whereText.isEmpty ? "away" : whereText
+            }
+        }
+    }
+
+    // MARK: - Room Name Resolution
+
+    /// Matches a free-form destination string ("engineering", "Engineering Deck", "the sensor bay",
+    /// "the bridge") against real rooms, connected doors, and place cards in `a`.
+    static func resolveRoomName(_ raw: String, in a: Adventure, excluding: String? = nil) -> String? {
+        let cleaned = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,\"'()")))
+        guard cleaned.count >= 2 else { return nil }
+        let low = cleaned.lowercased()
+        let skip: Set<String> = ["none", "nothing", "nowhere", "empty", "n/a", "stay", "stays", "staying", "stays put", "here", "gone out", "away"]
+        if skip.contains(low) { return nil }
+
+        // Gather all canonical room/place names.
+        var candidates: [String] = []
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            if let ex = excluding, !ex.isEmpty, t.caseInsensitiveCompare(ex) == .orderedSame { return }
+            if !candidates.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                candidates.append(t)
+            }
+        }
+        for r in a.rooms { add(r.name) }
+        for d in a.rooms.flatMap(\.doors) { add(d.leadsTo) }
+        for p in a.places { add(p) }
+        for p in a.lore where p.kind == .place { add(p.name) }
+
+        guard !candidates.isEmpty else { return nil }
+
+        // 1. Exact case-insensitive match
+        if let exact = candidates.first(where: { $0.caseInsensitiveCompare(cleaned) == .orderedSame }) {
+            return exact
+        }
+        // 2. Article-stripped exact match ("bridge" -> "The Bridge")
+        let bare = stripArticle(low)
+        if let bareHit = candidates.first(where: { stripArticle($0.lowercased()) == bare }) {
+            return bareHit
+        }
+        // 3. Unique substring / keyword match ("engineering" -> "Engineering Deck", "sensor" -> "Sensor Bay")
+        if bare.count >= 4 {
+            let subHits = candidates.filter { c in
+                let cb = stripArticle(c.lowercased())
+                return cb.contains(bare) || bare.contains(cb) || Continuity.names(place: c, in: cleaned)
+            }
+            if subHits.count == 1 { return subHits[0] }
+        }
+        // 4. Distinctive word overlap (e.g., "down to engineering" -> "Engineering Deck")
+        let rawWords = Continuity.wordSet(bare).filter { $0.count >= 4 }
+        if !rawWords.isEmpty {
+            let scored = candidates.compactMap { c -> (String, Int)? in
+                let cw = Continuity.wordSet(stripArticle(c.lowercased())).filter { $0.count >= 4 }
+                let overlap = rawWords.intersection(cw).count
+                return overlap > 0 ? (c, overlap) : nil
+            }.sorted { $0.1 > $1.1 }
+            if let top = scored.first, scored.count == 1 || scored[0].1 > scored[1].1 {
+                return top.0
+            }
+        }
+        return nil
+    }
+
+    /// Scans free text (e.g. player command or GM reply) for a connected room name other than `currentRoom`.
+    static func inferMentionedRoom(in text: String, adventure a: Adventure, excluding currentRoom: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        var targets: [String] = []
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, t.caseInsensitiveCompare(currentRoom) != .orderedSame else { return }
+            if !targets.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                targets.append(t)
+            }
+        }
+        for d in a.room?.doors ?? [] { add(d.leadsTo) }
+        for r in a.rooms { add(r.name) }
+        for p in a.places { add(p) }
+
+        let low = text.lowercased()
+        // Prefer full room name mentions first.
+        let fullHits = targets.filter { low.contains(stripArticle($0.lowercased())) }
+        if fullHits.count == 1 { return fullHits[0] }
+
+        // Fall back to unique distinctive room head word ("engineering", "sensors", "bakery", "greenhouse").
+        let words = Continuity.wordSet(low)
+        let generic: Set<String> = ["room", "deck", "hall", "shop", "house", "place", "area", "door", "lift", "north", "south", "east", "west", "main", "side"]
+        let wordHits = targets.filter { t in
+            let distinctive = Continuity.wordSet(stripArticle(t.lowercased())).filter { $0.count >= 4 && !generic.contains($0) }
+            return !distinctive.isDisjoint(with: words)
+        }
+        if wordHits.count == 1 { return wordHits[0] }
+        return nil
+    }
+
+    // MARK: - Character State Transitions (Conservation-Preserving)
+
+    /// Records a character's stated intention/heading (e.g. "Engineering Deck") BEFORE they walk out.
+    static func setHeading(_ a: inout Adventure, name: String, to rawDestination: String) {
+        ensureInitialized(&a)
+        let clean = rawDestination.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,\"'")))
+        guard !clean.isEmpty, !["none", "nothing", "nowhere", "empty", "stays", "staying"].contains(clean.lowercased()) else { return }
+        guard let idx = index(of: name, in: a) else { return }
+        let currentRoom = a.whereabouts[idx].place?.roomName ?? a.location
+        let resolved = resolveRoomName(clean, in: a, excluding: currentRoom) ?? clean
+        if resolved.caseInsensitiveCompare(currentRoom) != .orderedSame {
+            a.whereabouts[idx].heading = resolved
+        }
+    }
+
+    /// Moves a character out of their current room toward a destination.
+    /// Guarantees Conservation of Characters: they ALWAYS land in a known room, in transit to
+    /// a known room, or explicitly offstage with a real destination—never stuck in the room they left.
+    @discardableResult
+    static func depart(
+        _ a: inout Adventure,
+        name: String,
+        to rawDestination: String? = nil,
+        contextText: String = "",
+        task: String = "",
+        elapsedMinutes: Int = 0
+    ) -> String {
+        ensureInitialized(&a)
+        guard let idx = index(of: name, in: a) else { return "" }
+        let canonicalName = Cards.card(for: a.whereabouts[idx], in: a)?.name ?? a.whereabouts[idx].name
+        let fromRoom = a.whereabouts[idx].place?.roomName ?? a.location
+
+        // Only depart someone who is actually in a room (prevents duplicate departures on echo turns).
+        if case .inRoom(let r) = a.whereabouts[idx].place, !a.location.isEmpty,
+           r.caseInsensitiveCompare(a.location) != .orderedSame {
+            return ""
+        }
+
+        // Destination resolution priority chain:
+        // 1. Explicit `rawDestination` matching a known room
+        // 2. Previously recorded `heading` matching a known room
+        // 3. Connected room named in `contextText` (reply + player input)
+        // 4. Explicit non-room offstage destination (rawDestination or heading)
+        // 5. Safe fallback offstage description ("left <fromRoom>")
+        let explicitDest = (rawDestination ?? "").trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,\"'")))
+        let knownRoom: String? =
+            resolveRoomName(explicitDest, in: a, excluding: fromRoom)
+            ?? resolveRoomName(a.whereabouts[idx].heading, in: a, excluding: fromRoom)
+            ?? inferMentionedRoom(in: contextText, adventure: a, excluding: fromRoom)
+
+        let clockNow = a.clock
+        let timeTag = clockNow.map { " at " + Continuity.clockText($0) } ?? ""
+
+        if let destRoom = knownRoom {
+            let arriveImmediately = elapsedMinutes >= 3
+            let cleanTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+            let errandTask = cleanTask.isEmpty
+                ? (a.whereabouts[idx].doing.isEmpty ? "handling things in \(destRoom)" : a.whereabouts[idx].doing)
+                : cleanTask
+            let eta = clockNow.map { $0 + 2 }
+            let errand = Errand(
+                task: errandTask,
+                originRoom: fromRoom,
+                targetRoom: destRoom,
+                phase: arriveImmediately ? .working : .enRoute,
+                startedClock: clockNow,
+                arriveAtClock: arriveImmediately ? clockNow : eta,
+                turnsElapsed: 0,
+                hasReported: false
+            )
+            a.whereabouts[idx].errand = errand
+            a.whereabouts[idx].engaged = false
+            a.whereabouts[idx].posture = .standing
+            a.whereabouts[idx].seatName = nil
+
+            if arriveImmediately {
+                a.whereabouts[idx].place = .inRoom(destRoom)
+                a.whereabouts[idx].heading = ""
+                a.whereabouts[idx].at = destRoom
+                a.whereabouts[idx].lastMovedNote = fromRoom.isEmpty ? "arrived\(timeTag)" : "went there from \(fromRoom)\(timeTag)"
+            } else {
+                a.whereabouts[idx].place = .inTransit(from: fromRoom, to: destRoom, arriveAt: eta)
+                a.whereabouts[idx].heading = destRoom
+                a.whereabouts[idx].at = "on the way to " + destRoom
+                a.whereabouts[idx].lastMovedNote = fromRoom.isEmpty ? "headed to \(destRoom)\(timeTag)" : "left \(fromRoom) for \(destRoom)\(timeTag)"
+            }
+            syncLegacyFlags(&a.whereabouts[idx], playerLocation: a.location)
+            reconcileRooms(&a)
+            return arriveImmediately
+                ? "\(canonicalName) moved to \(destRoom)"
+                : "\(canonicalName) headed to \(destRoom) (in transit)"
+        } else {
+            let offText: String = {
+                let lowExp = explicitDest.lowercased()
+                if !explicitDest.isEmpty, !["none", "nothing", "gone out", "left", "away"].contains(lowExp) {
+                    return explicitDest
+                }
+                let prevHeading = a.whereabouts[idx].heading.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prevHeading.isEmpty, prevHeading.caseInsensitiveCompare(fromRoom) != .orderedSame {
+                    return prevHeading
+                }
+                return fromRoom.isEmpty ? "away from here" : "left \(fromRoom)"
+            }()
+            a.whereabouts[idx].place = .offstage(offText)
+            a.whereabouts[idx].heading = ""
+            a.whereabouts[idx].errand = nil
+            a.whereabouts[idx].engaged = false
+            a.whereabouts[idx].posture = .standing
+            a.whereabouts[idx].seatName = nil
+            a.whereabouts[idx].at = offText
+            a.whereabouts[idx].lastMovedNote = fromRoom.isEmpty ? "left\(timeTag)" : "left \(fromRoom)\(timeTag)"
+            syncLegacyFlags(&a.whereabouts[idx], playerLocation: a.location)
+            reconcileRooms(&a)
+            return "\(canonicalName) left (\(offText))"
+        }
+    }
+
+    /// Places a character into a specific room (e.g. returning from an errand or joining the player).
+    static func arrive(
+        _ a: inout Adventure,
+        name: String,
+        in roomName: String,
+        engaged: Bool = false,
+        clearErrand: Bool = true
+    ) {
+        ensureInitialized(&a)
+        guard !roomName.isEmpty else { return }
+        let canonicalRoom = resolveRoomName(roomName, in: a) ?? roomName
+        let timeTag = a.clock.map { " at " + Continuity.clockText($0) } ?? ""
+        if let idx = index(of: name, in: a) {
+            let prevRoom = a.whereabouts[idx].place?.roomName ?? a.whereabouts[idx].errand?.targetRoom ?? ""
+            a.whereabouts[idx].place = .inRoom(canonicalRoom)
+            a.whereabouts[idx].heading = ""
+            a.whereabouts[idx].at = canonicalRoom
+            if clearErrand { a.whereabouts[idx].errand = nil }
+            if !prevRoom.isEmpty, prevRoom.caseInsensitiveCompare(canonicalRoom) != .orderedSame {
+                a.whereabouts[idx].lastMovedNote = "came from \(prevRoom)\(timeTag)"
+            }
+            syncLegacyFlags(&a.whereabouts[idx], playerLocation: a.location)
+            if a.whereabouts[idx].here == true {
+                a.whereabouts[idx].engaged = engaged
+            }
+        } else {
+            let isHere = canonicalRoom.caseInsensitiveCompare(a.location) == .orderedSame
+            var w = Whereabout(name: name, at: canonicalRoom, here: isHere, leftAt: isHere ? nil : canonicalRoom, engaged: isHere ? engaged : false)
+            w.place = .inRoom(canonicalRoom)
+            a.whereabouts.append(w)
+        }
+        reconcileRooms(&a)
+    }
+
+    /// Updates sitting/standing posture for either the player (`personName == nil`) or an NPC
+    /// in the current room, keeping `Thing.on`, grid cell, and `Whereabout.posture` strictly synced.
+    @discardableResult
+    static func setPosture(_ a: inout Adventure, personName: String?, posture: Posture, seatHint: String? = nil) -> Bool {
+        guard var r = a.room else { return false }
+        let target: Thing?
+        if let name = personName {
+            target = r.named(name).flatMap { $0.kind == .person ? $0 : nil }
+        } else {
+            target = r.player
+        }
+        guard let person = target else { return false }
+
+        let currentlySitting = person.on != nil
+        var changed = false
+
+        switch posture {
+        case .sitting:
+            if !currentlySitting {
+                let seatZone: Zone
+                if let hint = seatHint, !hint.isEmpty, let z = Placer.resolveZone(hint, in: r) {
+                    seatZone = z
+                } else if let nearestSeat = r.objects
+                    .filter({ $0.on == nil && Rules.seats.contains($0.icon) })
+                    .min(by: { RoomGrid.distance($0, person) < RoomGrid.distance($1, person) }),
+                          RoomGrid.distance(nearestSeat, person) <= 2.4 {
+                    seatZone = .on(nearestSeat.name)
+                } else {
+                    return false
+                }
+                let res = Placer.seatPerson(&r, person.id, at: seatZone, preferTable: RoomBuilder.diningTypes.contains(r.type))
+                if let seat = res.seat {
+                    changed = true
+                    let label = person.kind == .player ? "you" : person.name
+                    r.log.append("move: \(label) sits on " + Fovea.bare(seat.name))
+                }
+            }
+        case .standing:
+            if currentlySitting {
+                let seatName = person.on.flatMap { r.thing($0)?.name }
+                let standZone: Zone = seatName.map { .beside($0) } ?? .anywhere
+                _ = Placer.placePerson(&r, person, zone: standZone, allowSit: false)
+                changed = true
+                let label = person.kind == .player ? "you" : person.name
+                r.log.append("move: \(label) stands up" + (seatName.map { " beside " + Fovea.bare($0) } ?? ""))
+            }
+        }
+
+        if changed {
+            a.room = r
+            if let name = personName, let idx = index(of: name, in: a), let updated = r.thing(person.id) {
+                a.whereabouts[idx].posture = updated.on != nil ? .sitting : .standing
+                a.whereabouts[idx].seatName = updated.on.flatMap { r.thing($0)?.name }
+            }
+        }
+        return changed
+    }
+
+    // MARK: - Offscreen Errand Progression (0 LLM calls)
+
+    /// Detects whether the current story world supports remote ship/radio/phone comms.
+    static func hasComms(in a: Adventure) -> Bool {
+        let blob = ([a.setup.world, a.setup.describe, a.bible]
+            + a.facts
+            + a.rooms.flatMap { [$0.inside, $0.sound] + $0.objects.map { $0.name + " " + $0.makeup } })
+            .joined(separator: " ")
+            .lowercased()
+        let pattern = #"\b(comms?|comm\s*keys?|intercom|starship|bridge|vessel|spaceship|spacecraft|radio|shortwave|walkie|transceiver|headset|telephone|phone|smartphone|cellphone|pager)\b"#
+        return blob.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// Advances active NPC errands by one player turn (pure Swift, 0 LLM calls).
+    /// - Resolves `.inTransit` → `.inRoom(targetRoom)` when clock/turns allow or player enters `targetRoom`.
+    /// - Fires at most ONE remote comms hail (when comms exist and the player is needed at `targetRoom`).
+    /// - Or physically returns the NPC through the connecting door when no comms exist or the errand finishes.
+    static func advanceErrands(_ a: inout Adventure) -> ErrandPulse {
+        ensureInitialized(&a)
+        var pulse = ErrandPulse()
+        let commsAvailable = hasComms(in: a)
+        let nextPoleRoom = a.caseBoard?.nextClue?.room ?? ""
+
+        for i in a.whereabouts.indices {
+            guard var errand = a.whereabouts[i].errand else { continue }
+            let name = Cards.card(for: a.whereabouts[i], in: a)?.name ?? a.whereabouts[i].name
+
+            // If the player is already in the errand's target room, resolve transit and clear the errand!
+            if !a.location.isEmpty && errand.targetRoom.caseInsensitiveCompare(a.location) == .orderedSame {
+                if case .inTransit = a.whereabouts[i].place {
+                    a.whereabouts[i].place = .inRoom(errand.targetRoom)
+                    a.whereabouts[i].heading = ""
+                    a.whereabouts[i].at = errand.targetRoom
+                }
+                a.whereabouts[i].errand = nil
+                syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+                continue
+            }
+
+            errand.turnsElapsed += 1
+
+            // Step 1: Promote .enRoute -> .working once ETA passed or after 1 turn.
+            let arrivedByClock: Bool = {
+                guard let eta = errand.arriveAtClock, let now = a.clock else { return false }
+                return now >= eta
+            }()
+            if errand.phase == .enRoute && (arrivedByClock || errand.turnsElapsed >= 1) {
+                errand.phase = .working
+                a.whereabouts[i].place = .inRoom(errand.targetRoom)
+                a.whereabouts[i].heading = ""
+                a.whereabouts[i].at = errand.targetRoom
+                syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+            }
+
+            // Step 2: Once working for >= 2 turns (and hasn't reported yet), either hail over comms
+            // or walk back in person.
+            if errand.phase == .working && !errand.hasReported && errand.turnsElapsed >= 2 {
+                let playerNeededAtTarget = !nextPoleRoom.isEmpty
+                    && nextPoleRoom.caseInsensitiveCompare(errand.targetRoom) == .orderedSame
+
+                if playerNeededAtTarget && commsAvailable {
+                    // One-shot remote comms hail from targetRoom: NPC stays in targetRoom waiting for you.
+                    errand.hasReported = true
+                    errand.phase = .readyToReport
+                    let colleagues = a.whereabouts.compactMap { w -> String? in
+                        guard w.name.caseInsensitiveCompare(name) != .orderedSame,
+                              w.place?.isIn(errand.targetRoom) == true else { return nil }
+                        return Cards.card(for: w, in: a)?.name ?? w.name
+                    }
+                    pulse.commsHails.append(.init(
+                        name: name,
+                        fromRoom: errand.targetRoom,
+                        task: errand.task,
+                        colleagues: colleagues
+                    ))
+                    a.whereabouts[i].errand = errand
+                } else {
+                    // No comms available (e.g. village/historical) OR non-blocking errand complete:
+                    // NPC physically returns through the connecting door into the player's room!
+                    let fromRoom = errand.targetRoom
+                    let doorWall = a.room?.doors.first(where: {
+                        $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame
+                    })?.wall.rawValue
+                    a.whereabouts[i].errand = nil
+                    a.whereabouts[i].place = .inRoom(a.location)
+                    a.whereabouts[i].heading = ""
+                    a.whereabouts[i].at = a.location
+                    a.whereabouts[i].lastMovedNote = "returned from \(fromRoom)"
+                    syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+                    pulse.returningNow.append(.init(
+                        name: name,
+                        fromRoom: fromRoom,
+                        doorWall: doorWall,
+                        task: errand.task
+                    ))
+                }
+                continue
+            }
+
+            a.whereabouts[i].errand = errand
+        }
+
+        reconcileRooms(&a)
+        return pulse
+    }
+
+    // MARK: - Multi-Room Spatial Projection & Conservation Audit
+
+    /// Projects the Cast Map cleanly onto ALL drawn rooms in `a.rooms`:
+    /// - Resolves any `.inTransit` character whose ETA passed or whose destination the player entered.
+    /// - Ensures every `.inRoom(R)` character is physically on room `R`'s grid (placing newcomers by
+    ///   the connecting door or beside an occupant) and absent from every other room.
+    /// - Enforces hard posture/seat geometry (nobody standing inside a chair/stool cell).
+    /// - Keeps `here`, `leftAt`, `engaged`, `posture`, and `seatName` 100% consistent.
+    @discardableResult
+    static func reconcileRooms(_ a: inout Adventure) -> Bool {
+        ensureInitialized(&a)
+        let beforeRooms = a.rooms
+        let beforeWhere = a.whereabouts
+
+        // 1. Resolve in-transit arrivals whose ETA passed or whose destination is the player's current room.
+        for i in a.whereabouts.indices {
+            if case .inTransit(let from, let to, let arriveAt) = a.whereabouts[i].place {
+                let clockReached = arriveAt.flatMap { eta in a.clock.map { $0 >= eta } } ?? false
+                let playerEnteredDest = !a.location.isEmpty && to.caseInsensitiveCompare(a.location) == .orderedSame
+                if clockReached || playerEnteredDest {
+                    a.whereabouts[i].place = .inRoom(to)
+                    a.whereabouts[i].heading = ""
+                    a.whereabouts[i].at = to
+                    if var err = a.whereabouts[i].errand, err.phase == .enRoute {
+                        err.phase = playerEnteredDest ? .readyToReport : .working
+                        a.whereabouts[i].errand = playerEnteredDest ? nil : err
+                    }
+                    let timeTag = a.clock.map { " at " + Continuity.clockText($0) } ?? ""
+                    a.whereabouts[i].lastMovedNote = from.isEmpty ? "arrived\(timeTag)" : "arrived from \(from)\(timeTag)"
+                }
+            }
+            syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
+        }
+
+        let meFirst = Cards.first(a.playerName).lowercased()
+
+        // 2. Project CastMap onto EVERY drawn room in `a.rooms`.
+        for ri in a.rooms.indices {
+            var r = a.rooms[ri]
+            let isPlayerRoom = !a.location.isEmpty && r.name.caseInsensitiveCompare(a.location) == .orderedSame
+
+            // Player belongs ONLY in the player's current room.
+            if !isPlayerRoom && r.player != nil {
+                r.things.removeAll { $0.kind == .player }
+            }
+
+            // Determine exact set of NPCs who belong in this room.
+            let expected: [Whereabout] = a.whereabouts.filter { w in
+                let f = Cards.first(w.name).lowercased()
+                guard !f.isEmpty, f != meFirst, f != "you" else { return false }
+                return w.place?.isIn(r.name) == true
+            }
+            let expectedNames = Set(expected.map { (Cards.card(for: $0, in: a)?.name ?? $0.name).lowercased() })
+
+            // Remove anyone on this room's grid who is no longer in this room.
+            let departing = r.things.filter { $0.kind == .person && !expectedNames.contains($0.name.lowercased()) }
+            for g in departing {
+                let destSuffix: String = {
+                    if let w = a.whereabouts.first(where: { matches($0, name: g.name, in: a) }), let p = w.place {
+                        switch p {
+                        case .inRoom(let dest): return " → \(dest)"
+                        case .inTransit(_, let dest, _): return " → \(dest)"
+                        case .offstage(let whereText): return whereText.isEmpty ? "" : " (\(whereText))"
+                        }
+                    }
+                    return ""
+                }()
+                r.log.append("leave: " + g.name + destSuffix)
+            }
+            r.things.removeAll { $0.kind == .person && !expectedNames.contains($0.name.lowercased()) }
+
+            // Place or sync everyone who belongs in this room.
+            for w in expected {
+                let card = Cards.card(for: w, in: a)
+                let canonicalName = card?.name ?? w.name
+                let existingIdx = r.things.firstIndex { $0.kind == .person && $0.name.caseInsensitiveCompare(canonicalName) == .orderedSame }
+
+                if let ti = existingIdx {
+                    var t = r.things[ti]
+                    t.doing = w.doing
+                    t.feeling = a.feelings[canonicalName.lowercased()] ?? t.feeling
+                    if let c = card, t.backstory.isEmpty {
+                        t.backstory = c.desc + (c.privateLife.isEmpty ? "" : " Private: " + c.privateLife)
+                    }
+                    if t.wearing.isEmpty, let c = card, !c.wears.isEmpty {
+                        t.wearing = c.wears
+                    }
+                    r.things[ti] = t
+                } else {
+                    // Newly arrived in this room (even an offscreen room like Engineering Deck!).
+                    var t = Thing(kind: .person, name: canonicalName)
+                    t.doing = w.doing
+                    t.feeling = a.feelings[canonicalName.lowercased()] ?? "steady"
+                    if let c = card {
+                        t.wearing = c.wears
+                        t.backstory = c.desc + (c.privateLife.isEmpty ? "" : " Private: " + c.privateLife)
+                    }
+                    let origin = w.errand?.originRoom ?? ""
+                    placeArrival(&r, &t, fromRoom: origin, preferredZoneText: w.at, isPlayerRoom: isPlayerRoom, engaged: w.engaged == true)
+                    let fromTag = origin.isEmpty ? "" : " (from \(origin))"
+                    r.log.append("enter: " + canonicalName + fromTag)
+                }
+
+                // Enforce posture/seat geometry invariant & mirror posture back onto Whereabout.
+                if let ti = r.things.firstIndex(where: { $0.kind == .person && $0.name.caseInsensitiveCompare(canonicalName) == .orderedSame }) {
+                    enforceStandingOffSeat(&r, personIndex: ti)
+                    let finalThing = r.things[ti]
+                    if let wi = index(of: canonicalName, in: a) {
+                        a.whereabouts[wi].posture = finalThing.on != nil ? .sitting : .standing
+                        a.whereabouts[wi].seatName = finalThing.on.flatMap { r.thing($0)?.name }
+                    }
+                }
+            }
+
+            // Also enforce standing-off-seat for the player if present.
+            if let pi = r.things.firstIndex(where: { $0.kind == .player }) {
+                enforceStandingOffSeat(&r, personIndex: pi)
+            }
+
+            r.log = Array(r.log.suffix(60))
+            a.rooms[ri] = r
+        }
+
+        return a.rooms != beforeRooms || a.whereabouts != beforeWhere
+    }
+
+    /// Places a newly arrived NPC cleanly inside `room`: near the connecting door from `fromRoom`,
+    /// or beside an existing colleague/player, facing inward—never overlapping furniture or seats.
+    private static func placeArrival(
+        _ r: inout Room,
+        _ t: inout Thing,
+        fromRoom: String,
+        preferredZoneText: String,
+        isPlayerRoom: Bool,
+        engaged: Bool
+    ) {
+        if isPlayerRoom, let pl = r.player {
+            if !fromRoom.isEmpty, r.doors.contains(where: { $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame }) {
+                let entry = RoomBuilder.entrance(r, from: fromRoom)
+                Adventure.standNear(&r, &t, entry)
+                Placer.put(&r, t)
+                Placer.turn(&r, t.id, toward: "you")
+                return
+            }
+            if engaged {
+                let target = Cell(x: pl.x + pl.facing.dx, y: pl.y + pl.facing.dy)
+                Adventure.standNear(&r, &t, target)
+                Placer.put(&r, t)
+                Placer.turn(&r, t.id, toward: "you")
+                return
+            }
+        }
+
+        // Offscreen room arrival (e.g. Tala arriving in Engineering Deck from The Bridge):
+        // Step in from the connecting door toward an existing occupant (e.g. Nadia) or the room center.
+        if let colleague = r.people.first(where: { $0.kind == .person && $0.id != t.id }) {
+            let note = Placer.placePerson(&r, t, zone: .beside(colleague.name), allowSit: false)
+            _ = note
+            if let placed = r.thing(t.id) {
+                t = placed
+                Placer.turn(&r, t.id, toward: colleague.name)
+                return
+            }
+        }
+
+        if !fromRoom.isEmpty, r.doors.contains(where: { $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame }) {
+            let entry = RoomBuilder.entrance(r, from: fromRoom)
+            Adventure.standNear(&r, &t, entry)
+            t.facing = Facing.toward(dx: r.width / 2 - t.x, dy: r.depth / 2 - t.y) ?? .s
+            Placer.put(&r, t)
+            return
+        }
+
+        if let z = Adventure.zone(from: preferredZoneText, in: r) {
+            Placer.placePerson(&r, t, zone: z, allowSit: false)
+            if let placed = r.thing(t.id) { t = placed }
+            return
+        }
+
+        Placer.placePerson(&r, t, zone: .centre, allowSit: false)
+        if let placed = r.thing(t.id) { t = placed }
+    }
+
+    /// Hard geometry invariant: a standing person (`on == nil`) can NEVER occupy the same square as a seat
+    /// (`chair`, `stool`, `sofa`, `bed`, `bench`). Steps them to the nearest adjacent open cell.
+    private static func enforceStandingOffSeat(_ r: inout Room, personIndex idx: Int) {
+        guard r.things.indices.contains(idx) else { return }
+        let person = r.things[idx]
+        guard person.isPerson, person.on == nil else { return }
+        let cell = Cell(x: person.x, y: person.y)
+        let overlappingSeat = r.objects.first { o in
+            o.on == nil && Rules.seats.contains(o.icon) && o.cells.contains(cell)
+        }
+        guard overlappingSeat != nil else { return }
+        let free = Placer.freeCells(r, except: person.id)
+        let goal = (Double(person.x) + 0.5, Double(person.y) + 0.5)
+        let nonDoor = free.filter { !r.doorClear.contains($0) }
+        let pool = nonDoor.isEmpty ? free : nonDoor
+        if let best = pool.min(by: { Placer.cellScore($0, goal) < Placer.cellScore($1, goal) }) {
+            r.things[idx].x = best.x
+            r.things[idx].y = best.y
+        }
+    }
+
+    // MARK: - Ground Truth Formatting (Foveated Radar, Inquiry, Trace Export)
+
+    /// Compact (~20 token) peripheral radar lines for offscreen cast members on an active errand
+    /// or currently in transit. Empty when everyone away is simply stationed elsewhere.
+    static func radarLines(in a: Adventure) -> [String] {
+        var lines: [String] = []
+        for w in a.whereabouts {
+            let name = Cards.card(for: w, in: a)?.name ?? w.name
+            if case .inTransit(let from, let to, _) = w.place {
+                let taskBit = (w.errand?.task.isEmpty == false) ? " (\(Fovea.clip(w.errand!.task, 55)))" : ""
+                lines.append("\(name) is heading from \(from) to \(to)\(taskBit).")
+            } else if let errand = w.errand, w.place?.isIn(a.location) != true {
+                let colleagues = a.whereabouts.compactMap { other -> String? in
+                    guard other.name.caseInsensitiveCompare(name) != .orderedSame,
+                          other.place?.isIn(errand.targetRoom) == true else { return nil }
+                    return Cards.card(for: other, in: a)?.name ?? other.name
+                }
+                let withBit = colleagues.isEmpty ? "" : " with " + colleagues.joined(separator: " and ")
+                let taskBit = errand.task.isEmpty ? "" : " (\(Fovea.clip(errand.task, 55)))"
+                lines.append("\(name) is in \(errand.targetRoom)\(withBit)\(taskBit).")
+            }
+        }
+        return lines
+    }
+
+    /// Plain-English location truth for an away character, used by `Inquiry`, `Fovea`, and UI.
+    static func locationDescription(for w: Whereabout, in a: Adventure) -> String {
+        let place = w.place ?? inferredPlace(for: w, in: a, fallbackRoom: a.location)
+        let movedNote = w.lastMovedNote.isEmpty ? "" : " (\(w.lastMovedNote))"
+        switch place {
+        case .inRoom(let roomName):
+            if place.isIn(a.location) {
+                return "here in \(roomName)"
+            }
+            return "in \(roomName)\(movedNote); not in this room, cannot be seen or heard"
+        case .inTransit(let from, let to, _):
+            return "currently on the way from \(from) to \(to) (not in this room)"
+        case .offstage(let whereText):
+            let loc = whereText.isEmpty ? "away from here" : whereText
+            return "away (\(loc)\(movedNote.isEmpty ? "" : "; " + w.lastMovedNote)); not in this room"
+        }
+    }
+
+    /// Concise Cast Map summary lines for the session Markdown export / debug trace.
+    static func exportLines(in a: Adventure) -> [String] {
+        var lines: [String] = []
+        let playerLoc = a.location.isEmpty ? "on the move" : a.location
+        if let r = a.room, let me = r.player {
+            let post = me.on.flatMap { r.thing($0) }.map { "sitting on " + Fovea.bare($0.name) } ?? "standing"
+            lines.append("- You: \(playerLoc) (\(post), facing \(me.facing.word))")
+        } else {
+            lines.append("- You: \(playerLoc)")
+        }
+
+        for c in a.cast where !c.isPlayer {
+            let role = c.role.isEmpty ? "" : " (\(c.role))"
+            guard let w = a.whereabouts.first(where: { matches($0, name: c.name, in: a) }) else {
+                lines.append("- \(c.name)\(role): unplaced")
+                continue
+            }
+            let place = w.place ?? inferredPlace(for: w, in: a, fallbackRoom: a.location)
+            var details: [String] = []
+            switch place {
+            case .inRoom(let rm):
+                if let roomObj = a.rooms.first(where: { $0.name.caseInsensitiveCompare(rm) == .orderedSame }),
+                   let t = roomObj.named(c.name) {
+                    if let seat = roomObj.thing(t.on) {
+                        details.append("sitting on " + Fovea.bare(seat.name))
+                    } else {
+                        details.append("standing")
+                    }
+                    details.append("facing " + t.facing.word)
+                } else {
+                    details.append(w.posture.rawValue)
+                }
+                if !w.heading.isEmpty { details.append("heading → \(w.heading)") }
+                if let err = w.errand { details.append("errand: \(err.phase.rawValue)") }
+                if !w.lastMovedNote.isEmpty { details.append(w.lastMovedNote) }
+                lines.append("- \(c.name)\(role): \(rm) (\(details.joined(separator: ", ")))")
+            case .inTransit(let from, let to, _):
+                lines.append("- \(c.name)\(role): in transit (\(from) → \(to))")
+            case .offstage(let whereText):
+                let moved = w.lastMovedNote.isEmpty ? "" : ", \(w.lastMovedNote)"
+                lines.append("- \(c.name)\(role): offstage (\(whereText)\(moved))")
+            }
+        }
+        return lines
+    }
+
+    /// Deterministic Conservation of Characters audit (for `ReadChecks` and debugging).
+    /// Returns an empty array when every invariant holds.
+    static func auditConservation(in a: Adventure) -> [String] {
+        var issues: [String] = []
+        let meFirst = Cards.first(a.playerName).lowercased()
+
+        // 1. Player appears in at most 1 room (and exactly 1 when current location is drawn).
+        let playerRooms = a.rooms.filter { $0.player != nil }.map(\.name)
+        if playerRooms.count > 1 {
+            issues.append("Player appears in multiple rooms: \(playerRooms.joined(separator: ", "))")
+        }
+
+        // 2. Every cast member has a valid place and consistent room grid presence.
+        for c in a.cast where !c.isPlayer {
+            let f = Cards.first(c.name).lowercased()
+            guard !f.isEmpty, f != meFirst, f != "you" else { continue }
+            guard let w = a.whereabouts.first(where: { matches($0, name: c.name, in: a) }) else {
+                issues.append("\(c.name) missing from CastMap whereabouts")
+                continue
+            }
+            guard let place = w.place else {
+                issues.append("\(c.name) has nil CharacterPlace")
+                continue
+            }
+            let drawnIn = a.rooms.filter { $0.things.contains { $0.kind == .person && $0.name.caseInsensitiveCompare(c.name) == .orderedSame } }
+            switch place {
+            case .inRoom(let roomName):
+                let isDrawn = a.rooms.contains { $0.name.caseInsensitiveCompare(roomName) == .orderedSame }
+                if isDrawn && drawnIn.count != 1 {
+                    issues.append("\(c.name) is .inRoom(\(roomName)) but appears in \(drawnIn.count) room grids: \(drawnIn.map(\.name))")
+                } else if isDrawn, let only = drawnIn.first, only.name.caseInsensitiveCompare(roomName) != .orderedSame {
+                    issues.append("\(c.name) is .inRoom(\(roomName)) but sits on grid of \(only.name)")
+                }
+                if !place.isIn(a.location) && w.engaged == true {
+                    issues.append("\(c.name) is engaged while in another room (\(roomName))")
+                }
+            case .inTransit, .offstage:
+                if !drawnIn.isEmpty {
+                    issues.append("\(c.name) is \(place.shortLabel) but still on room grid(s): \(drawnIn.map(\.name))")
+                }
+                if w.engaged == true {
+                    issues.append("\(c.name) is engaged while \(place.shortLabel)")
+                }
+            }
+        }
+
+        // 3. No standing person overlaps a seat cell in any room.
+        for r in a.rooms {
+            for p in r.people where p.on == nil {
+                let c = Cell(x: p.x, y: p.y)
+                if let seat = r.objects.first(where: { $0.on == nil && Rules.seats.contains($0.icon) && $0.cells.contains(c) }) {
+                    issues.append("\(p.name) is standing on the same cell (\(c.x),\(c.y)) as \(seat.name) in \(r.name)")
+                }
+            }
+        }
+
+        return issues
+    }
+
+    // MARK: - Helpers
+
+    static func index(of name: String, in a: Adventure) -> Int? {
+        a.whereabouts.firstIndex { matches($0, name: name, in: a) }
+    }
+
+    static func matches(_ w: Whereabout, name: String, in a: Adventure) -> Bool {
+        if w.name.caseInsensitiveCompare(name) == .orderedSame { return true }
+        if let c = Cards.card(for: w, in: a), c.name.caseInsensitiveCompare(name) == .orderedSame { return true }
+        let f1 = Cards.first(w.name).lowercased(), f2 = Cards.first(name).lowercased()
+        return f1.count >= 3 && f1 == f2
+    }
+
+    private static func stripArticle(_ s: String) -> String {
+        for p in ["the ", "a ", "an "] where s.hasPrefix(p) {
+            return String(s.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+}

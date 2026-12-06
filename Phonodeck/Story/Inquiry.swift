@@ -400,12 +400,12 @@ enum Inquiry {
                 // Position & Dual-POV sightline (can YOU see them vs. can PARTNER see them?).
                 if let w = a.whereabouts.first(where: { Cards.card(for: $0, in: a)?.id == c.id }) {
                     if w.here == false {
-                        let at = w.leftAt.map { "at " + $0 } ?? Continuity.placed(w.at)
-                        lines.append("Location: elsewhere (\(at); not in this room, cannot be seen or heard).")
+                        lines.append("Location: " + CastMap.locationDescription(for: w, in: a) + ".")
                     } else if let r = a.room, let me = r.player, let t = r.named(c.name) {
                         let pos = Fovea.gridSpot(a, c.name) ?? "in the room"
                         let pov = sightlineNote(viewer: me, partner: isPartner ? nil : partnerThing, target: t, in: r)
-                        lines.append("Position & sightline: " + pos + (pov.isEmpty ? "." : " — " + pov + "."))
+                        let headingBit = w.heading.isEmpty ? "" : " (preparing to head to \(w.heading))"
+                        lines.append("Position & sightline: " + pos + headingBit + (pov.isEmpty ? "." : " — " + pov + "."))
                     } else {
                         let doing = w.doing.isEmpty ? "" : ", " + w.doing
                         lines.append("Position: in the room" + doing + ".")

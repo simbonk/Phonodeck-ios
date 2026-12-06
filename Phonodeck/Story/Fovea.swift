@@ -163,7 +163,7 @@ enum Fovea {
         if t.isPerson {
             if RoomGrid.faces(t, me) {
                 s += ", facing you"
-            } else if let other = r.things.filter({ $0.id != t.id && $0.id != me.id && $0.icon != "rug" && !Rules.rule($0.icon).small })
+            } else if let other = r.things.filter({ $0.id != t.id && $0.id != me.id && $0.id != t.on && $0.icon != "rug" && !Rules.rule($0.icon).small && RoomGrid.distance($0, t) > 0.05 })
                         .filter({ RoomGrid.faces(t, $0) }).min(by: { RoomGrid.distance($0, t) < RoomGrid.distance($1, t) }) {
                 s += ", facing " + (other.isPerson ? other.name : bare(other.name))
             } else if abs(RoomGrid.angle(from: t, to: me)) > 110 {
@@ -282,8 +282,7 @@ enum Fovea {
             let theirs: [String] = c.map { Array(Cards.facts(about: $0, in: a).suffix(2)) } ?? []
             if w.here == false {
                 guard c.map({ Cards.mentions($0, in: input) }) ?? input.lowercased().contains(f) else { continue }
-                let awayAt = (w.leftAt.flatMap { $0.isEmpty ? nil : "at " + $0 }) ?? Continuity.placed(w.at)
-                add("other", name + role + " is " + awayAt + ", not here: they can be talked about, not seen or heard.")
+                add("other", name + role + " is " + CastMap.locationDescription(for: w, in: a) + ".")
             } else if let r = a.room, let you = r.player, let t = r.named(name) {
                 // The grid decides what the player can perceive.
                 switch RoomGrid.seen(r, from: you, to: t) {

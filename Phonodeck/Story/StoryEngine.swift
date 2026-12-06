@@ -194,6 +194,9 @@ final class StoryEngine {
     /// Existing cast members from elsewhere whom the player's message brings into the room now
     /// ("Nadia, Tala and Oren all show up"): placed on the map before the reply.
     private var returnersThisTurn: [String] = []
+    /// Offscreen cast members speaking over comms/radio on this turn (exempt from PresenceFilter
+    /// and included in VoiceCast attribution while remaining physically in their other room).
+    private var commsSpeakersThisTurn: [String] = []
     /// The player asked who is here (or about the room): everyone here is in the moment, and the
     /// reply names them all.
     private var roomAskedThisTurn = false
@@ -1264,16 +1267,25 @@ final class StoryEngine {
     @discardableResult
     static func rejoin(_ a: inout Adventure) -> [String] {
         var back: [String] = []
-        // The map of the room you come back to still holds whoever you left there: they count as
-        // here even when their note of where they were left was lost. (Nov 27: back in the Great
-        // Room, the lodge owner was still on its map but missing from who is here.)
         let stored = a.rooms.first { $0.name.caseInsensitiveCompare(a.location) == .orderedSame }
             ?? a.rooms.first { Continuity.names(place: $0.name, in: a.location) && Continuity.names(place: a.location, in: $0.name) }
-        for i in a.whereabouts.indices where a.whereabouts[i].here == false && a.whereabouts[i].at != "gone out" {
+        for i in a.whereabouts.indices where a.whereabouts[i].here == false {
+            if case .offstage = a.whereabouts[i].place { continue }
+            if a.whereabouts[i].place == nil && a.whereabouts[i].at == "gone out" { continue }
+            let inHere = a.whereabouts[i].place?.isIn(a.location) == true
+            let arrivingHere: Bool = {
+                if case .inTransit(_, let to, _) = a.whereabouts[i].place {
+                    return to.caseInsensitiveCompare(a.location) == .orderedSame
+                }
+                return false
+            }()
             let at = a.whereabouts[i].leftAt ?? ""
             let leftHere = !at.isEmpty && (at.caseInsensitiveCompare(a.location) == .orderedSame || Continuity.names(place: at, in: a.location))
-            let onMap = at.isEmpty && stored?.named(a.whereabouts[i].name)?.isPerson == true
-            guard leftHere || onMap else { continue }
+            let onMap = at.isEmpty && a.whereabouts[i].place == nil && stored?.named(a.whereabouts[i].name)?.isPerson == true
+            guard inHere || arrivingHere || leftHere || onMap else { continue }
+            a.whereabouts[i].place = .inRoom(a.location)
+            a.whereabouts[i].heading = ""
+            a.whereabouts[i].errand = nil
             a.whereabouts[i].here = true
             a.whereabouts[i].engaged = false
             a.whereabouts[i].leftAt = nil
@@ -1284,8 +1296,14 @@ final class StoryEngine {
 
     /// Resolves who the player is talking to right after arriving in a different room.
     /// Drops any stale addressee left behind in the previous room (since `TurnRouter` ran before
-    /// the room transition) and engages a stationed local NPC when entering alone.
-    static func resolveArrivalAddressee(to: String, alsoTo: String, whereabouts: [Whereabout]) -> (to: String, alsoTo: String, autoEngageIndex: Int?) {
+    /// the room transition) and engages a stationed local NPC when entering alone (preferring
+    /// `preferredSpecialist` when multiple characters occupy the room).
+    static func resolveArrivalAddressee(
+        to: String,
+        alsoTo: String,
+        whereabouts: [Whereabout],
+        preferredSpecialist: String = ""
+    ) -> (to: String, alsoTo: String, autoEngageIndex: Int?) {
         let present = Set(whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
         var nextTo = present.contains(to.lowercased()) ? to : ""
         var nextAlso = present.contains(alsoTo.lowercased()) ? alsoTo : ""
@@ -1298,6 +1316,10 @@ final class StoryEngine {
         if !alreadyEngaged {
             if !nextTo.isEmpty, let idx = whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(nextTo) == .orderedSame }) {
                 autoEngageIndex = idx
+            } else if !preferredSpecialist.isEmpty,
+                      let specIdx = whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(preferredSpecialist) == .orderedSame }) {
+                autoEngageIndex = specIdx
+                nextTo = whereabouts[specIdx].name
             } else if let firstLocal = whereabouts.firstIndex(where: { $0.here != false }) {
                 autoEngageIndex = firstLocal
                 nextTo = whereabouts[firstLocal].name
@@ -1530,7 +1552,7 @@ final class StoryEngine {
             let role: String = p.role.isEmpty ? "" : " (\(p.role))"
             let hidden: String = names && !p.known && !p.byPlayer ? " [name not said yet]" : ""
             let spot: String = w.map { ww in
-                if ww.here == false, let la = ww.leftAt, !la.isEmpty { return ", at " + la }
+                if ww.here == false { return ", " + CastMap.locationDescription(for: ww, in: a) }
                 return ", " + Continuity.placed(ww.at)
             } ?? ""
             let filed: String = facts == 0 ? "" : facts == 1 ? " · 1 fact on file" : " · \(facts) facts on file"
@@ -1553,6 +1575,10 @@ final class StoryEngine {
             out += ["", "## Story Poles Blueprint", board.blueprintMarkdown(currentRoom: a.location)]
         }
         if !a.facts.isEmpty { out += ["", "## Facts on file (\(a.facts.count); each reply gets only the ones it needs)"] + a.facts.map { "- " + $0 } }
+        let castMapLines = CastMap.exportLines(in: a)
+        if !castMapLines.isEmpty {
+            out += ["", "## Cast Map (above the rooms; every character is accounted for)"] + castMapLines
+        }
         for r in a.rooms {
             out += ["", "## Room: " + r.name + " (\(r.type), \(r.width) × \(r.depth) m" + (r.id == a.roomID ? ", you are here" : "") + ")",
                     "```", RoomGrid.ascii(r), "```"]
@@ -1699,7 +1725,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-04-spatial-and-poles-v15"
+    static let build = "build 2026-12-05-cast-map-v16"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2521,10 +2547,18 @@ final class StoryEngine {
             read.newPlace = ""
         }
 
+        CastMap.ensureInitialized(&a)
         // Someone the player turns to who isn't placed yet is in the room with them.
         if !read.to.isEmpty, !a.whereabouts.contains(where: { $0.name.caseInsensitiveCompare(read.to) == .orderedSame }) {
-            a.whereabouts.append(Whereabout(name: read.to, at: "with you", here: true, engaged: true))
+            a.whereabouts.append(Whereabout(name: read.to, at: "with you", here: true, engaged: true, place: a.location.isEmpty ? nil : .inRoom(a.location)))
         }
+        let resolvedDest: String = {
+            guard leaving, !targetPlace.isEmpty else { return "" }
+            if isNewPlace {
+                return Self.placeName(targetPlace, known: a.lore.filter { $0.kind == .place }.map(\.name) + a.places)
+            }
+            return CastMap.resolveRoomName(targetPlace, in: a) ?? targetPlace
+        }()
         for i in a.whereabouts.indices {
             let fullName = a.whereabouts[i].name
             let first = Cards.first(fullName).lowercased()
@@ -2534,15 +2568,33 @@ final class StoryEngine {
                 let comes = comingSet.contains(fullName.lowercased())
                     || comingSet.contains(Cards.card(for: a.whereabouts[i], in: a)?.name.lowercased() ?? "")
                 if comes {
+                    a.whereabouts[i].place = .inRoom(resolvedDest)
+                    a.whereabouts[i].heading = ""
+                    a.whereabouts[i].errand = nil
                     a.whereabouts[i].here = true; a.whereabouts[i].engaged = true; a.whereabouts[i].leftAt = nil
                 } else if a.whereabouts[i].here != false {
+                    if !from.isEmpty { a.whereabouts[i].place = .inRoom(from) }
                     a.whereabouts[i].here = false; a.whereabouts[i].engaged = false; a.whereabouts[i].leftAt = from
                     let lowAt = a.whereabouts[i].at.lowercased()
                     if lowAt.contains("you") || lowAt.isEmpty {
                         a.whereabouts[i].at = from.isEmpty ? "elsewhere" : "in " + from
                     }
-                } else if !isNewPlace, let at = a.whereabouts[i].leftAt, !at.isEmpty, at.caseInsensitiveCompare(targetPlace) == .orderedSame {
-                    a.whereabouts[i].here = true; a.whereabouts[i].leftAt = nil
+                } else if !isNewPlace {
+                    let alreadyAtDest = a.whereabouts[i].place?.isIn(resolvedDest) == true
+                    let inTransitToDest: Bool = {
+                        if case .inTransit(_, let to, _) = a.whereabouts[i].place {
+                            return to.caseInsensitiveCompare(resolvedDest) == .orderedSame
+                        }
+                        return false
+                    }()
+                    let legacyAtDest = (a.whereabouts[i].leftAt ?? "").caseInsensitiveCompare(resolvedDest) == .orderedSame
+                        && a.whereabouts[i].at.caseInsensitiveCompare("gone out") != .orderedSame
+                    if alreadyAtDest || inTransitToDest || legacyAtDest {
+                        a.whereabouts[i].place = .inRoom(resolvedDest)
+                        a.whereabouts[i].heading = ""
+                        a.whereabouts[i].errand = nil
+                        a.whereabouts[i].here = true; a.whereabouts[i].leftAt = nil
+                    }
                 }
             } else if everyone, a.whereabouts[i].here != false {
                 // "I ask them both": everyone in the room is part of it.
@@ -2550,24 +2602,28 @@ final class StoryEngine {
             } else if !addressed.isEmpty {
                 if isTarget {
                     a.whereabouts[i].engaged = true
-                    if a.whereabouts[i].here == nil { a.whereabouts[i].here = true }
+                    if a.whereabouts[i].here == nil {
+                        a.whereabouts[i].here = true
+                        if !a.location.isEmpty { a.whereabouts[i].place = .inRoom(a.location) }
+                    }
                 } else if a.whereabouts[i].here != false {
                     a.whereabouts[i].engaged = false
                 }
             }
         }
-        if leaving, !isNewPlace, !targetPlace.isEmpty {
-            a.visit(targetPlace, from: from)
-            a.location = targetPlace
-            a.things = a.placeThings[targetPlace.lowercased()] ?? []
-        } else if leaving, isNewPlace, !targetPlace.isEmpty {
-            let loc = Self.placeName(targetPlace, known: a.lore.filter { $0.kind == .place }.map(\.name) + a.places)
-            a.visit(loc, from: from)
-            a.location = loc
-            a.things = a.placeThings[loc.lowercased()] ?? []
-            if !a.lore.contains(where: { $0.kind == .place && $0.name.caseInsensitiveCompare(loc) == .orderedSame }) {
-                _ = addLore(&a, LoreEntry(name: loc, kind: .place))
+        if leaving, !isNewPlace, !resolvedDest.isEmpty {
+            a.visit(resolvedDest, from: from)
+            a.location = resolvedDest
+            a.things = a.placeThings[resolvedDest.lowercased()] ?? []
+            CastMap.reconcileRooms(&a)
+        } else if leaving, isNewPlace, !resolvedDest.isEmpty {
+            a.visit(resolvedDest, from: from)
+            a.location = resolvedDest
+            a.things = a.placeThings[resolvedDest.lowercased()] ?? []
+            if !a.lore.contains(where: { $0.kind == .place && $0.name.caseInsensitiveCompare(resolvedDest) == .orderedSame }) {
+                _ = addLore(&a, LoreEntry(name: resolvedDest, kind: .place))
             }
+            CastMap.reconcileRooms(&a)
         }
         lastRead = "to " + (read.to.isEmpty ? "nobody" : read.to) + "; " + (leaving ? "going: " + a.location : "staying")
     }
@@ -2741,6 +2797,7 @@ final class StoryEngine {
         handedOverThisTurn = []
         leaversThisTurn = []
         returnersThisTurn = []
+        commsSpeakersThisTurn = []
         roomAskedThisTurn = false
         gotBackThisTurn = ""
         walkedThisTurn = false
@@ -3110,8 +3167,20 @@ final class StoryEngine {
                     }
                 }
                 // Clear any stale addressee left behind in the previous room (TurnRouter ran before
-                // the transition), then auto-engage a stationed local NPC if entering alone.
-                let resolved = Self.resolveArrivalAddressee(to: read?.to ?? "", alsoTo: read?.alsoTo ?? "", whereabouts: a.whereabouts)
+                // the transition), then auto-engage a stationed local NPC (preferring this room's
+                // active Story Pole specialist when multiple officers are here).
+                let poleSpecialist: String = {
+                    guard let next = a.caseBoard?.nextClue,
+                          next.sourceKind == .person,
+                          next.room.caseInsensitiveCompare(a.location) == .orderedSame else { return "" }
+                    return next.sourceName
+                }()
+                let resolved = Self.resolveArrivalAddressee(
+                    to: read?.to ?? "",
+                    alsoTo: read?.alsoTo ?? "",
+                    whereabouts: a.whereabouts,
+                    preferredSpecialist: poleSpecialist
+                )
                 if let idx = resolved.autoEngageIndex {
                     a.whereabouts[idx].engaged = true
                 }
@@ -3128,6 +3197,29 @@ final class StoryEngine {
                 lastRead = "to " + (resolved.to.isEmpty ? "nobody" : resolved.to) + "; going: " + a.location
                 if arrivedTogetherThisTurn, !companionsNow.isEmpty {
                     extra.append("You and " + companionsNow.joined(separator: " and ") + " arrive right beside each other, staying close together.")
+                }
+                // Resolve any errand targeting the room the player just walked into.
+                _ = CastMap.advanceErrands(&a)
+            } else {
+                // Player stayed in the same room: advance any offscreen NPC errands (0 LLM calls).
+                let pulse = CastMap.advanceErrands(&a)
+                for hail in pulse.commsHails {
+                    commsSpeakersThisTurn.append(hail.name)
+                    let withColleagues = hail.colleagues.isEmpty ? "" : " alongside " + hail.colleagues.joined(separator: " and ")
+                    extra.append("INCOMING COMMS (\(hail.fromRoom)): \(hail.name) hails you over ship/radio comms from \(hail.fromRoom) (VOICE ONLY—\(hail.name) is NOT physically in \(a.location); never describe them walking over or touching you here). \(hail.name) is in \(hail.fromRoom)\(withColleagues) and briefly tells you over the speaker why they need you down in \(hail.fromRoom) in person right now.")
+                    step("Offscreen comms → \(hail.name) from \(hail.fromRoom)")
+                }
+                for ret in pulse.returningNow {
+                    if !returnersThisTurn.contains(where: { $0.caseInsensitiveCompare(ret.name) == .orderedSame }) {
+                        returnersThisTurn.append(ret.name)
+                    }
+                    let doorPhrase = ret.doorWall.map { "through the \($0) door " } ?? ""
+                    extra.append("RETURNING: \(ret.name) walks back into \(a.location) \(doorPhrase)from \(ret.fromRoom) (now physically back in the room, standing near the entrance) to report back about: \(ret.task).")
+                    step("Returned → \(ret.name) from \(ret.fromRoom)")
+                }
+                if !pulse.commsHails.isEmpty || !pulse.returningNow.isEmpty {
+                    adventure?.whereabouts = a.whereabouts
+                    adventure?.rooms = a.rooms
                 }
             }
             let facingNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
@@ -3907,7 +3999,7 @@ final class StoryEngine {
         // If it passes, it flies untouched; any spatial slips become gentle grounding notes for next turn.
         var gridReport: GridCheck.Report? = nil
         if !opening {
-            let gr = GridCheck.check(reply: reply, in: a, focus: focusThisTurn)
+            let gr = GridCheck.check(reply: reply, in: a, focus: focusThisTurn, commsSpeakers: commsSpeakersThisTurn)
             gridReport = gr
             trace("CODE", "Grid check → " + gr.summary)
             a.fixes.removeAll { $0.hasPrefix(Self.checked) }
@@ -4435,6 +4527,22 @@ final class StoryEngine {
             let holders: [String] = ["you"] + others + ["the room"]
             let hands: [String] = ["you: " + (start.carrying.isEmpty ? "nothing" : start.carrying.joined(separator: ", "))]
                 + room.people.filter { $0.kind == .person }.map { $0.name + ": " + ($0.holding.isEmpty ? "nothing" : $0.holding.joined(separator: ", ")) }
+            let postureList: [String] = room.people.map { p in
+                let label = p.kind == .player ? "You" : p.name
+                let post = p.on.flatMap { room.thing($0) }.map { "sitting on " + Fovea.bare($0.name) } ?? "standing"
+                return "\(label) (\(post))"
+            }
+            let connectedRooms: [String] = {
+                var out: [String] = []
+                for d in room.doors where !d.leadsTo.isEmpty {
+                    let s = "\(d.leadsTo) (\(d.wall.rawValue) door)"
+                    if !out.contains(s) { out.append(s) }
+                }
+                for r in start.rooms where r.name.caseInsensitiveCompare(room.name) != .orderedSame {
+                    if !out.contains(where: { $0.localizedCaseInsensitiveContains(r.name) }) { out.append(r.name) }
+                }
+                return out
+            }()
             let was = start.whereabouts.first { Cards.first($0.name).lowercased() == Cards.first(focus).lowercased() }?.doing ?? ""
             let activeThreadsHeader: String = (start.caseBoard == nil && !start.activeThreads.isEmpty)
                 ? "\nACTIVE THREADS BEFORE: " + start.activeThreads.joined(separator: "; ")
@@ -4443,7 +4551,9 @@ final class StoryEngine {
                 ? "\"new_thread\":\"ONLY if the player clearly committed to a new concrete plan, errand, or investigation in this turn, one short phrase (at most 10 words); usually empty\","
                   + "\"closed_thread\":\"ONLY if one of ACTIVE THREADS BEFORE was just fulfilled or clearly dropped in this turn, repeat its short phrase; usually empty\"}"
                 : "\"new_thread\":\"always empty\",\"closed_thread\":\"always empty\"}"
-            let q = "IN HAND BEFORE: " + hands.joined(separator: "; ")
+            let q = "HERE NOW: " + postureList.joined(separator: "; ")
+                + (connectedRooms.isEmpty ? "" : "\nCONNECTED ROOMS: " + connectedRooms.joined(separator: "; "))
+                + "\nIN HAND BEFORE: " + hands.joined(separator: "; ")
                 + "\n" + focus + " WAS: " + (was.isEmpty ? "nothing in particular" : clip(was, 80))
                 + activeThreadsHeader
                 + "\nFill in this form about the moment, only from what THE PLAYER and THE STORY plainly say. Output ONLY one JSON object:\n"
@@ -4456,14 +4566,17 @@ final class StoryEngine {
                 + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
                 + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
                 + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
-                + "\"npc_left\":\"exact name ONLY if a character plainly walked out of the room in this reply; otherwise empty\","
+                + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
+                + "\"npc_to\":\"if npc_left is non-empty OR " + focus + " plainly stated where they are heading next, copy the destination from CONNECTED ROOMS or a short place phrase (e.g. 'Engineering Deck', 'out into the rain'); otherwise empty\","
+                + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
+                + "\"posture_npc\":\"stays unless " + focus + " explicitly sat down ('sitting') or stood up ('standing') in this reply\","
                 + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
                 + threadSchema + "\n"
                 + "moved is [] unless a thing plainly changed hands to another person or was set down on a surface (clipping/pocketing one's own item at their hip or belt is NOT a transfer—leave moved []). facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
             rebuildStep = "What changed?"
             let t0 = Date()
             let raw = (try? await llm.complete(system: nil, prompt: base + q,
-                                               options: .init(maxTokens: 380, temperature: 0.2, repetitionPenalty: 1.1,
+                                               options: .init(maxTokens: 420, temperature: 0.2, repetitionPenalty: 1.1,
                                                               grammar: JSONGrammar.stateDiff(steps: steps, holders: holders)))) ?? ""
             noteQ("rebuild", "What changed?", raw, since: t0)
             times.append("What changed? " + String(format: "%.1fs", Date().timeIntervalSince(t0)))
@@ -4536,18 +4649,48 @@ final class StoryEngine {
                 if warmsUp, let c = start.cast.first(where: { $0.name.caseInsensitiveCompare(focus) == .orderedSame }) {
                     maybeOpenUp(c, warmsUp: true)
                 }
-                // AI-detected NPC departure on a quiet turn.
+                // AI-detected NPC departure or heading on a quiet turn (routed through CastMap so
+                // characters NEVER disappear into limbo and always land in their destination room!).
                 let leftRaw = JSONExtract.text(m["npc_left"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                let toRaw = JSONExtract.text(m["npc_to"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                let passedRaw = JSONExtract.text(m["passed"]).lowercased()
+                let elapsedMin = Self.timeSteps.first(where: { $0.0 == passedRaw })?.1 ?? 1
+                let doingHint = JSONExtract.text(m["doing"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if let leftName = TurnRouter.resolvePerson(leftRaw, in: start, includeElsewhere: false),
                    let leftCard = start.cast.first(where: { $0.name.caseInsensitiveCompare(leftName) == .orderedSame }),
                    Cards.mentions(leftCard, in: reply) {
                     commit { now in
-                        if let i = now.whereabouts.firstIndex(where: { $0.name.caseInsensitiveCompare(leftName) == .orderedSame && $0.here != false }) {
-                            now.whereabouts[i].here = false
-                            now.whereabouts[i].engaged = false
-                            now.whereabouts[i].leftAt = now.location.isEmpty ? nil : now.location
-                            now.whereabouts[i].at = "gone out"
-                            filed.append("Out of view: " + leftName)
+                        let note = CastMap.depart(
+                            &now,
+                            name: leftName,
+                            to: toRaw.isEmpty ? nil : toRaw,
+                            contextText: playerSaid + " " + reply,
+                            task: doingHint,
+                            elapsedMinutes: elapsedMin
+                        )
+                        if !note.isEmpty { filed.append("Cast map: " + note) }
+                    }
+                } else if !toRaw.isEmpty, !Self.echoesPrompt(toRaw), !focus.isEmpty {
+                    commit { now in
+                        CastMap.setHeading(&now, name: focus, to: toRaw)
+                    }
+                }
+                // AI-detected sitting/standing posture changes on a quiet turn (0 ms player wait).
+                let youPostRaw = JSONExtract.text(m["posture_you"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let npcPostRaw = JSONExtract.text(m["posture_npc"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                if youPostRaw == "sitting" || youPostRaw == "standing" {
+                    let targetPosture: Posture = youPostRaw == "sitting" ? .sitting : .standing
+                    commit { now in
+                        if CastMap.setPosture(&now, personName: nil, posture: targetPosture) {
+                            filed.append("Your posture: " + targetPosture.rawValue)
+                        }
+                    }
+                }
+                if (npcPostRaw == "sitting" || npcPostRaw == "standing"), !focus.isEmpty {
+                    let targetPosture: Posture = npcPostRaw == "sitting" ? .sitting : .standing
+                    commit { now in
+                        if CastMap.setPosture(&now, personName: focus, posture: targetPosture) {
+                            filed.append(focus + " posture: " + targetPosture.rawValue)
                         }
                     }
                 }
@@ -4778,20 +4921,14 @@ final class StoryEngine {
                     guard shown else { continue }
                     if let i = now.whereabouts.firstIndex(where: { Cards.card(for: $0, in: now)?.id == c.id }) {
                         if isListed, now.whereabouts[i].here == false, Self.showsArriving(c, in: reply) {
-                            now.whereabouts[i].here = true
-                            now.whereabouts[i].engaged = false
-                            now.whereabouts[i].leftAt = nil
-                            if !now.location.isEmpty { now.whereabouts[i].at = now.location }
+                            CastMap.arrive(&now, name: c.name, in: now.location, engaged: false, clearErrand: true)
                             filed.append("Came into view: " + c.name)
                         } else if !isListed, now.whereabouts[i].here != false {
-                            now.whereabouts[i].here = false
-                            now.whereabouts[i].engaged = false
-                            now.whereabouts[i].leftAt = now.location.isEmpty ? nil : now.location
-                            now.whereabouts[i].at = "gone out"
-                            filed.append("Out of view: " + c.name)
+                            let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, elapsedMinutes: 3)
+                            if !note.isEmpty { filed.append(note) }
                         }
                     } else if isListed {
-                        now.whereabouts.append(Whereabout(name: c.name, at: now.location.isEmpty ? "here" : now.location, here: true, engaged: false))
+                        CastMap.arrive(&now, name: c.name, in: now.location, engaged: false, clearErrand: true)
                         filed.append("Came into view: " + c.name)
                     }
                 }
@@ -4946,18 +5083,9 @@ final class StoryEngine {
                     // Arriving somewhere together, the story shows them leaving the last place with you:
                     // that is not leaving you. Only someone walking out of where you are now has gone.
                     let arrivedTogether = !placeBeforeTurn.isEmpty && now.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
-                    if whereSaid == Self.goneOut, !arrivedTogether, let i = now.whereabouts.firstIndex(where: { Cards.card(for: $0, in: now)?.id == c.id }) {
-                        now.whereabouts[i].here = false
-                        now.whereabouts[i].engaged = false
-                        now.whereabouts[i].at = "gone out"
-                        now.whereabouts[i].leftAt = nil
-                        // Off the map now too, not only off the list of who is here.
-                        if var rr = now.room {
-                            rr.things.removeAll { $0.kind == .person && $0.name.caseInsensitiveCompare(c.name) == .orderedSame }
-                            rr.log.append("leave: " + c.name)
-                            now.room = rr
-                        }
-                        filed.append(c.name + " left")
+                    if whereSaid == Self.goneOut, !arrivedTogether {
+                        let note = CastMap.depart(&now, name: c.name, contextText: playerSaid + " " + reply, task: doing, elapsedMinutes: 3)
+                        if !note.isEmpty { filed.append(note) }
                         return
                     }
                     if doneNow, let i = now.whereabouts.firstIndex(where: { Cards.card(for: $0, in: now)?.id == c.id }), !now.whereabouts[i].doing.isEmpty {
@@ -5026,17 +5154,8 @@ final class StoryEngine {
             let departed = leaversThisTurn
             commit { now in
                 for who in departed {
-                    guard let i = now.whereabouts.firstIndex(where: { $0.here != false && (Cards.card(for: $0, in: now)?.name ?? $0.name).caseInsensitiveCompare(who) == .orderedSame }) else { continue }
-                    now.whereabouts[i].here = false
-                    now.whereabouts[i].engaged = false
-                    now.whereabouts[i].at = "gone out"
-                    now.whereabouts[i].leftAt = nil
-                    if var rr = now.room {
-                        rr.things.removeAll { $0.kind == .person && $0.name.caseInsensitiveCompare(who) == .orderedSame }
-                        rr.log.append("leave: " + who)
-                        now.room = rr
-                    }
-                    filed.append(who + " left (in your words)")
+                    let note = CastMap.depart(&now, name: who, contextText: playerSaid + " " + reply, elapsedMinutes: 3)
+                    if !note.isEmpty { filed.append(note + " (in your words)") }
                 }
             }
         }
@@ -6815,18 +6934,19 @@ final class StoryEngine {
     /// Puts someone who had gone out back in the room with the player: here again, and on the map
     /// by the door, facing the player.
     private func bringBack(_ a: inout Adventure, _ who: String) {
+        if !a.location.isEmpty {
+            CastMap.arrive(&a, name: who, in: a.location, engaged: false, clearErrand: true)
+            if var r = a.room, let t = r.named(who) {
+                Placer.turn(&r, t.id, toward: "you")
+                a.room = r
+            }
+            return
+        }
         if let i = a.whereabouts.firstIndex(where: { (Cards.card(for: $0, in: a)?.name ?? $0.name).caseInsensitiveCompare(who) == .orderedSame }) {
             a.whereabouts[i].here = true
             a.whereabouts[i].leftAt = nil
             a.whereabouts[i].heading = ""
-            if !a.location.isEmpty { a.whereabouts[i].at = a.location }
-        }
-        if var r = a.room, a.location.isEmpty || r.name.caseInsensitiveCompare(a.location) == .orderedSame, r.named(who) == nil {
-            let p = Thing(kind: .person, name: who)
-            let note = Placer.placePerson(&r, p, zone: r.doors.isEmpty ? .anywhere : .doorCorner)
-            Placer.turn(&r, p.id, toward: "you")
-            r.log.append("enter: " + who + " comes back in" + (note.isEmpty ? "" : " (" + note + ")"))
-            a.room = r
+            a.whereabouts[i].errand = nil
         }
     }
 
@@ -7329,7 +7449,8 @@ final class StoryEngine {
     private func attributeQuoteSpeakers(reply: String, adventure a: Adventure, defaultSpeaker: String) async -> [String] {
         let quotesWithCtx = VoiceCast.extractQuotesWithContext(reply)
         guard !quotesWithCtx.isEmpty else { return [] }
-        let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+        let commsNames = Set(commsSpeakersThisTurn.map { $0.lowercased() })
+        let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNames)
         let present = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
         let people = present.isEmpty ? a.cast.filter { !$0.isPlayer } : present
         guard people.count >= 2 else {
@@ -7441,6 +7562,7 @@ final class StoryEngine {
             if first == me || first == "you" || first.count < 3 { return nil }
             if said.contains(first) || planned.contains(first) { return nil }
             if returnersThisTurn.contains(where: { w.name.caseInsensitiveCompare($0) == .orderedSame }) { return nil }
+            if commsSpeakersThisTurn.contains(where: { w.name.caseInsensitiveCompare($0) == .orderedSame }) { return nil }
             var role = ""
             if a.nameless, let entry = a.lore.first(where: { $0.name == w.name && $0.kind == .person }), !entry.known, !entry.byPlayer {
                 role = Continuity.roleLabel(entry.role)

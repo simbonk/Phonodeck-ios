@@ -395,7 +395,7 @@ enum Continuity {
     /// like, before or after it (strictly in narration outside spoken quotes, so an NPC saying
     /// "You said earlier..." inside quotes never false-triggers).
     static func speaksForPlayer(_ reply: String) -> Bool {
-        let verbs = "say|said|whisper|whispered|murmur|murmured|admit|admitted|reply|replied|answer|answered|ask|asked|tell|echo|echoed|add|added|call|called|offer|offered|confess|confessed|laugh|laughed"
+        let verbs = "say|said|whisper|whispered|murmur|murmured|mutter|muttered|repeat|repeated|state|stated|command|commanded|order|ordered|admit|admitted|reply|replied|answer|answered|ask|asked|tell|echo|echoed|add|added|call|called|offer|offered|confess|confessed|laugh|laughed"
         var spans: [(text: String, isQuote: Bool)] = []
         var buf = ""
         var inQ = false

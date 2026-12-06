@@ -22,6 +22,8 @@ struct WorldView: View {
     @State private var openCards: Set<String> = []
     /// The name as the panel last showed it, to tell the player's own edit apart.
     @State private var shownName = ""
+    /// Room selected in CastMapView / RoomMapView (nil follows the player's current room).
+    @State private var selectedRoomID: UUID?
 
     var body: some View {
         if embedded {
@@ -97,7 +99,8 @@ struct WorldView: View {
         if let board = a.caseBoard {
             caseBoardPanel(board, in: a)
         }
-        RoomMapView()
+        CastMapView(adventure: a, selectedRoomID: $selectedRoomID)
+        RoomMapView(selectedRoom: $selectedRoomID)
         if !a.frames.isEmpty { turnGuide(a) }
         Button {
             editing = LoreEntry(name: "", kind: .person)
@@ -382,7 +385,8 @@ struct WorldView: View {
             let props = a.placeThings[key] ?? (current ? a.things : [])
             if !props.isEmpty { attr("Props", props.joined(separator: "; ")) }
             let there = a.whereabouts.filter { w in
-                current ? w.here != false : (w.leftAt?.lowercased() == key)
+                if let p = w.place { return p.isIn(place) }
+                return current ? w.here != false : (w.leftAt?.lowercased() == key)
             }.map { display($0.name, a) }
             if !there.isEmpty { attr("People", there.joined(separator: ", ")) }
         }
@@ -404,7 +408,7 @@ struct WorldView: View {
             }
             if !p.desc.isEmpty { Text(Continuity.unnamed(p.desc, in: a)).font(.callout).foregroundStyle(Theme.fg).multilineTextAlignment(.leading) }
             if p.byPlayer { Text("✎ your edit").font(.caption).foregroundStyle(Theme.dim) }
-            if let w, !w.at.isEmpty { attr("Where", w.at) }
+            if let w { attr("Where", CastMap.locationDescription(for: w, in: a)) }
             if let w, !w.doing.isEmpty { attr("Doing", Continuity.unnamed(w.doing, in: a)) }
             if let w, !w.heading.isEmpty { attr("Heading to", w.heading) }
             ForEach(Array(about.enumerated()), id: \.offset) { _, f in

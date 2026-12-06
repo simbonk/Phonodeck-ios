@@ -228,6 +228,8 @@ enum PrebuiltWorlds {
         a.rooms = [room] + extraRooms
         a.roomID = room.id
         a.caseBoard = caseBoard
+        CastMap.ensureInitialized(&a)
+        CastMap.reconcileRooms(&a)
         return a
     }
 
@@ -822,7 +824,7 @@ enum PrebuiltWorlds {
             soundscape: "night"
         )
 
-        let pNadia = npcThing(nadia.name, x: 5, y: 4, facing: .s, doing: "checking the auxiliary deflector relay tolerances", wearing: nadia.wears, expression: "focused and practical", feeling: "ready", holding: ["torque driver"])
+        let pNadia = npcThing(nadia.name, x: 6, y: 4, facing: .n, doing: "checking the auxiliary deflector relay tolerances", wearing: nadia.wears, expression: "focused and practical", feeling: "ready", holding: ["torque driver"])
         let engRoom = Room(
             name: engName, type: "workshop", width: 8, depth: 6,
             inside: "The warm, rhythmic heart of the Meridian: a tall cobalt-lit fusion drive core humming steadily behind safety rails, scratched steel workbenches, and glowing deflector relay boards.",

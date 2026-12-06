@@ -1235,6 +1235,86 @@ enum ReadChecks {
                     check(aloneDecision?.move == .leaveRoom,
                           "TurnRouter.parseDecision must upgrade stay->leaveRoom when alone in a street and addressing someone inside the shop: \(String(describing: aloneDecision))")
                 }
+
+                // v16: CastMap Conservation of Characters, Transit, Comms Hail, Physical Return, and Posture/Facing Checks.
+                if var orbitCast = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                    // 1. Clean initial conservation + zero standing-on-seat overlap (Nadia fixed off workshop stool).
+                    let initAudit = CastMap.auditConservation(in: orbitCast)
+                    check(initAudit.isEmpty, "Quiet Orbit initial CastMap audit must pass cleanly, got: \(initAudit)")
+                    // 2. Self-facing chair bug fixed: Oren sitting on helm chair must NOT be described as "facing the helm chair".
+                    let orenSpot = Fovea.gridSpot(orbitCast, "Helmsman Oren Pike") ?? ""
+                    check(!orenSpot.localizedCaseInsensitiveContains("facing the helm chair"),
+                          "Fovea.gridSpot must never say a seated NPC is facing their own chair, got: \(orenSpot)")
+                    // 3. Heading + Departure to Engineering Deck (immediate arrival after 5 min): Tala leaves Bridge AND lands on Engineering Deck grid!
+                    CastMap.setHeading(&orbitCast, name: "Commander Tala Reyes", to: "Engineering Deck")
+                    let depNote = CastMap.depart(&orbitCast, name: "Commander Tala Reyes", to: nil, contextText: "Head down to engineering, commander.", task: "coordinating hidden stabilizer rig", elapsedMinutes: 5)
+                    check(depNote.contains("Engineering Deck"), "CastMap.depart must resolve heading to Engineering Deck, got: \(depNote)")
+                    let postDepartAudit = CastMap.auditConservation(in: orbitCast)
+                    check(postDepartAudit.isEmpty, "Post-departure CastMap audit must preserve Conservation of Characters, got: \(postDepartAudit)")
+                    let bridgeHasTala = orbitCast.rooms.first(where: { $0.name == "The Bridge" })?.named("Commander Tala Reyes") != nil
+                    let engHasTala = orbitCast.rooms.first(where: { $0.name == "Engineering Deck" })?.named("Commander Tala Reyes") != nil
+                    check(!bridgeHasTala && engHasTala,
+                          "Tala must leave The Bridge grid AND appear on Engineering Deck grid (bridge=\(bridgeHasTala), eng=\(engHasTala))")
+                    // Inquiry ground truth & Foveated Radar both reflect Engineering Deck (never stale "at The Bridge"!).
+                    if let talaW = orbitCast.whereabouts.first(where: { $0.name == "Commander Tala Reyes" }) {
+                        let locStr = CastMap.locationDescription(for: talaW, in: orbitCast)
+                        check(locStr.contains("Engineering Deck") && !locStr.contains("at The Bridge"),
+                              "CastMap.locationDescription must report Engineering Deck, got: \(locStr)")
+                    }
+                    let radar = CastMap.radarLines(in: orbitCast)
+                    check(radar.contains(where: { $0.contains("Commander Tala Reyes") && $0.contains("Engineering Deck") }),
+                          "CastMap.radarLines must keep Tala on peripheral radar while on an active errand: \(radar)")
+                    // 4. Advance errands while player stays on Bridge with Pole #2 (tractor_flare) in Engineering Deck -> 1-shot comms hail!
+                    _ = orbitCast.caseBoard?.discover(id: "orbital_decay")
+                    let pulse1 = CastMap.advanceErrands(&orbitCast)
+                    check(pulse1.commsHails.isEmpty, "Errand should wait until turn 2 before hailing over comms")
+                    let pulse2 = CastMap.advanceErrands(&orbitCast)
+                    check(pulse2.commsHails.count == 1 && pulse2.commsHails[0].name == "Commander Tala Reyes" && pulse2.commsHails[0].fromRoom == "Engineering Deck",
+                          "Errand on turn 2 in comms-capable world with next pole in targetRoom must trigger 1-shot comms hail: \(pulse2)")
+                    let pulse3 = CastMap.advanceErrands(&orbitCast)
+                    check(pulse3.commsHails.isEmpty, "Comms hail must be one-shot (no nagging on turn 3): \(pulse3)")
+                    // GridCheck must allow comms speaker without false 'elsewhere acting in this room' error!
+                    let commsReply = "The bridge comm chirps softly. \"Captain, Nadia needs your command override down here in Engineering Deck,\" Tala calls over the channel."
+                    let commsCheck = GridCheck.check(reply: commsReply, in: orbitCast, focus: "Helmsman Oren Pike", commsSpeakers: ["Commander Tala Reyes"])
+                    check(commsCheck.hardIssues.isEmpty, "GridCheck must allow active commsSpeaker without hard issue: \(commsCheck.hardIssues)")
+                    // 5. Player travels to Engineering Deck -> Tala & Nadia are BOTH present, and Pole specialist Nadia is auto-engaged!
+                    orbitCast.location = "Engineering Deck"
+                    _ = StoryEngine.rejoin(&orbitCast)
+                    CastMap.reconcileRooms(&orbitCast)
+                    let engResolved = StoryEngine.resolveArrivalAddressee(to: "", alsoTo: "", whereabouts: orbitCast.whereabouts, preferredSpecialist: "Chief Engineer Nadia Koval")
+                    check(engResolved.to == "Chief Engineer Nadia Koval",
+                          "Entering Engineering Deck with both Nadia & Tala must prefer Pole specialist Nadia, got: \(engResolved.to)")
+                    // 6. Posture check: sitting/standing toggle + GridCheck posture & 'you repeat' detection.
+                    check(CastMap.setPosture(&orbitCast, personName: nil, posture: .standing) || orbitCast.room?.player?.on == nil,
+                          "Player posture can be set to standing cleanly")
+                    check(Continuity.speaksForPlayer("\"Computer: locate Commander Tala Reyes,\" you repeat."),
+                          "Continuity.speaksForPlayer must catch '..., you repeat.'")
+                    if let eng = orbitCast.rooms.first(where: { $0.name == "Engineering Deck" }) {
+                        orbitCast.roomID = eng.id
+                        let postureSlip = GridCheck.check(reply: "Nadia leans back in her chair. \"While I sit here holding a wrench, Captain.\"", in: orbitCast, focus: "Chief Engineer Nadia Koval")
+                        check(postureSlip.softNotes.contains(where: { $0.localizedCaseInsensitiveContains("standing on the room map") }),
+                              "GridCheck must flag standing NPC described as sitting: \(postureSlip.softNotes)")
+                    }
+                    // 7. Offstage departure does NOT resurrect character on returning to the room they left.
+                    if var pub = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        _ = CastMap.depart(&pub, name: "Dolores Vega", to: "out into the rainy night", elapsedMinutes: 5)
+                        let pubAudit = CastMap.auditConservation(in: pub)
+                        check(pubAudit.isEmpty, "Offstage departure in Speakeasy must pass CastMap audit: \(pubAudit)")
+                        let rejoinedPub = StoryEngine.rejoin(&pub)
+                        check(!rejoinedPub.contains("Dolores Vega"), "Offstage character must NOT resurrect on rejoin: \(rejoinedPub)")
+                    }
+                    // 8. Non-comms world (Apothecary's Cure) physical return: Pip sent to Greenhouse walks back into Bakery after 2 turns.
+                    if var village = PrebuiltWorlds.adventure(for: CuratedExperiences.apothecaryCure, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        _ = CastMap.depart(&village, name: "Pip", to: "The Herbalist's Greenhouse", task: "asking Old Maren about moonleaf", elapsedMinutes: 3)
+                        check(!CastMap.hasComms(in: village), "Cozy village world must not have sci-fi comms")
+                        _ = CastMap.advanceErrands(&village)
+                        let retPulse = CastMap.advanceErrands(&village)
+                        check(retPulse.returningNow.contains(where: { $0.name == "Pip" && $0.fromRoom == "The Herbalist's Greenhouse" }),
+                              "In no-comms world, NPC on errand must physically walk back into the player's room: \(retPulse)")
+                        check(village.rooms.first(where: { $0.name == "The Sunlit Bakery" })?.named("Pip") != nil,
+                              "Returning Pip must be placed back on The Sunlit Bakery room grid")
+                    }
+                }
             }
         }
 
