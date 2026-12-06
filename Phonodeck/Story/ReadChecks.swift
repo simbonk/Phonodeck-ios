@@ -1456,6 +1456,23 @@ enum ReadChecks {
                     let headingAfter2 = orbit17.whereabouts.first(where: { $0.name == "Commander Tala Reyes" })?.heading ?? ""
                     check(!headingAfter1.isEmpty && headingAfter2.isEmpty,
                           "Unacted heading must persist 1 turn and expire after 2 turns (t1='\(headingAfter1)', t2='\(headingAfter2)')")
+
+                    // 9. Post-pole "what do I do now?" (missionInInquiry) overrides stale finished-room procedures.
+                    if var b18 = orbit17.caseBoard {
+                        _ = b18.discover(id: "orbital_decay")
+                        _ = b18.discover(id: "tractor_flare")
+                        let postPoleLines = b18.briefingLines(
+                            in: orbit17,
+                            partner: "Commander Tala Reyes",
+                            room: "Engineering Deck",
+                            newlyUnlocked: [],
+                            missionInInquiry: true
+                        ).joined(separator: "\n")
+                        check(postPoleLines.contains("PLAYER ASKED WHAT TO DO NEXT — ANSWER DIRECTLY")
+                              && postPoleLines.contains("ALREADY COMPLETE")
+                              && postPoleLines.contains("Sensor Bay"),
+                              "missionInInquiry in completed Engineering Deck must directly point to Sensor Bay: \(postPoleLines)")
+                    }
                 }
             }
         }

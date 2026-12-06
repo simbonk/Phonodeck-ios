@@ -619,6 +619,11 @@ final class TestRunner {
             return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)"
                 + (nextStep.isEmpty ? " Work with the person here to uncover what's needed before leaving." : " Next step: \(nextStep).")
         }()
+        let elsewhereRoster: [String] = a.whereabouts.compactMap { w in
+            guard w.here == false else { return nil }
+            let name = Cards.card(for: w, in: a)?.name ?? w.name
+            return "\(name) (\(CastMap.locationDescription(for: w, in: a)))"
+        }
         geminiCallsUsed += 1
         return await GeminiJudge.nextAutonomousMove(
             storyTitle: a.setup.title,
@@ -630,7 +635,8 @@ final class TestRunner {
             turnInSession: turnInSession,
             lastPlayerInput: lastInput,
             lastStoryReply: lastReply,
-            recentTurns: recentYou
+            recentTurns: recentYou,
+            elsewhereRoster: elsewhereRoster
         )
     }
 
@@ -748,7 +754,8 @@ final class TestRunner {
             guard n < 2, let folder = runFolder else { continue }
             tracesKept[key] = n + 1
             var text = "# \(r.check), block \(block) turn \(turnNo), \(story), scenario \(scenario)\n\n"
-            text += "PLAYER: " + input + "\n\nREPLY: " + reply + "\n\nQUESTIONS THIS TURN (\(qCount)):\n" + asked.joined(separator: "\n")
+            text += "PLAYER: " + input + "\n\nREPLY: " + reply + "\n\nCAST MAP:\n" + Self.castMapSummary(after)
+            text += "\n\nQUESTIONS THIS TURN (\(qCount)):\n" + asked.joined(separator: "\n")
             text += "\n\nTRACE:\n" + engine.traceEntries(from: traceFrom).joined(separator: "\n")
             try? text.write(to: folder.appending(path: "traces/" + safe(key) + "-\(n + 1).txt"), atomically: true, encoding: .utf8)
         }
@@ -770,6 +777,11 @@ final class TestRunner {
         blockLines.append("**YOU:** \(input)")
         blockLines.append("")
         blockLines.append(reply.isEmpty ? "_(no reply)_" : reply)
+        let mapLine = Self.castMapSummary(after)
+        if !mapLine.isEmpty {
+            blockLines.append("")
+            blockLines.append("> **CastMap:** \(mapLine)")
+        }
         if !failedList.isEmpty {
             blockLines.append("")
             blockLines.append("⚠️ **FAILED:** " + failedList.joined(separator: " | "))
@@ -778,6 +790,32 @@ final class TestRunner {
         return TurnOutcome(passed: !scenarioFailed, hardAbort: hard, wrongRoom: wrongRoom,
                            seconds: secs, questions: qCount, failedChecks: failedList,
                            transcriptBlock: blockLines.joined(separator: "\n"))
+    }
+
+    /// Compact one-line Cast Map snapshot for overnight arc transcripts and failure traces.
+    private static func castMapSummary(_ a: Adventure) -> String {
+        let meFirst = Cards.first(a.playerName).lowercased()
+        let items: [String] = a.whereabouts.compactMap { w in
+            let name = Cards.card(for: w, in: a)?.name ?? w.name
+            let f = Cards.first(name).lowercased()
+            guard !f.isEmpty, f != meFirst, f != "you" else { return nil }
+            let place = w.place?.shortLabel ?? (w.here == false ? (w.leftAt ?? w.at) : a.location)
+            var tags: [String] = []
+            if w.posture == .sitting { tags.append("sitting") }
+            if !w.heading.isEmpty { tags.append("→ \(w.heading)") }
+            if let err = w.errand {
+                var eTag = err.phase.rawValue
+                if !err.fetchItem.isEmpty { eTag += ": \(err.fetchItem)" }
+                if !err.bringBack.isEmpty { eTag += " +\(Cards.first(err.bringBack))" }
+                tags.append(eTag)
+            }
+            if let held = a.rooms.compactMap({ $0.named(name)?.holding }).first(where: { !$0.isEmpty }) {
+                tags.append("holding: \(held.joined(separator: ", "))")
+            }
+            let suffix = tags.isEmpty ? "" : " (\(tags.joined(separator: ", ")))"
+            return "\(Cards.first(name)): \(place)\(suffix)"
+        }
+        return items.joined(separator: " · ")
     }
 
     // MARK: Checks every turn
@@ -819,19 +857,27 @@ final class TestRunner {
         let onMap = room?.player != nil
         out.append(("player-on-map", "Where are you now?", "you are on the map", onMap ? "yes, in " + (room?.name ?? "") : "not on the map", onMap))
 
+        // Conservation of Characters audit (CastMap above the rooms: zero vanished NPCs,
+        // zero multi-room duplicates, zero standing-on-seat overlaps, zero engaged-while-elsewhere).
+        let castAudit = CastMap.auditConservation(in: after)
+        out.append(("cast-conservation", "CastMap", "every cast member accounted for with valid grid & posture",
+                    castAudit.isEmpty ? "clean" : castAudit.prefix(2).joined(separator: "; "), castAudit.isEmpty))
+
         if let room, !RoomBuilder.outdoor.contains(room.type) {
             let furnished = room.objects.count >= 2
             out.append(("indoor-furnished", "Build the room", "indoor room has furniture (≥2 objects)", "\(room.objects.count) object(s) in \(room.name) (\(room.type))", furnished))
         }
 
-        // Spatial & reality check (speaking for the player, or an absent NPC acting in this room).
+        // Spatial & reality check (speaking for the player, or an absent NPC acting in this room;
+        // respects active commsSpeakers so remote voice-only replies never false-fail).
+        let comms = engine.commsSpeakersThisTurn
         let focus = after.whereabouts.first(where: { $0.engaged == true })?.name ?? ""
-        let grid = GridCheck.check(reply: reply, in: after, focus: focus)
+        let grid = GridCheck.check(reply: reply, in: after, focus: focus, commsSpeakers: comms)
         out.append(("grid-hard", "The reply", "no reality breaks (speaking for player / absent NPC acting here)",
                     grid.hardIssues.isEmpty ? "clean" : grid.hardIssues.joined(separator: "; "), grid.hardIssues.isEmpty))
 
         // 3rd-person self-reference inside a character's own quoted speech (e.g. Nadia saying "Nadia's already...").
-        if let slip = Self.hasSelfThirdPerson(reply: reply, adventure: after, focus: focus) {
+        if let slip = Self.hasSelfThirdPerson(reply: reply, adventure: after, focus: focus, commsSpeakers: comms) {
             out.append(("no-self-third-person", "The reply", "characters speak in first person (never own name as 3rd person)", slip, false))
         } else {
             out.append(("no-self-third-person", "The reply", "characters speak in first person (never own name as 3rd person)", "clean", true))
@@ -847,10 +893,10 @@ final class TestRunner {
             }
         }
 
-        // Multi-voice cast check (0ms, pure Swift): quoted dialogue with NPCs present gets character voices.
+        // Multi-voice cast check (0ms, pure Swift): quoted dialogue with NPCs or comms speakers gets character voices.
         let presentNPCs = room?.people.filter { $0.kind == .person } ?? []
-        if !presentNPCs.isEmpty {
-            let vc = Self.evaluateVoiceCast(reply: reply, adventure: after, focus: focus)
+        if !presentNPCs.isEmpty || !comms.isEmpty {
+            let vc = Self.evaluateVoiceCast(reply: reply, adventure: after, focus: focus, commsSpeakers: comms)
             if vc.dialogueCount > 0 {
                 let ok = vc.unassigned == 0 && !vc.collidesWithNarrator
                 let detail = ok ? "\(vc.dialogueCount) line(s), \(vc.distinctSpeakers) voice(s)"
@@ -888,8 +934,9 @@ final class TestRunner {
     /// Detects when a speaking character refers to themselves in third person inside their own
     /// quoted dialogue (e.g. Nadia saying `"Nadia's already capped the stabilizers"`), while
     /// allowing another speaker to talk about them (`"Nadia is monitoring the ion-flare"`).
-    static func hasSelfThirdPerson(reply: String, adventure a: Adventure, focus: String) -> String? {
-        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() })
+    static func hasSelfThirdPerson(reply: String, adventure a: Adventure, focus: String, commsSpeakers: [String] = []) -> String? {
+        let commsSet = Set(commsSpeakers.map { $0.lowercased() })
+        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() }).union(commsSet)
         var presentCast = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
         if !focus.isEmpty,
            !presentCast.contains(where: { $0.name.caseInsensitiveCompare(focus) == .orderedSame }),
@@ -897,7 +944,8 @@ final class TestRunner {
             presentCast.append(focusEntry)
         }
         let effectiveCast = presentCast.isEmpty ? a.cast : presentCast
-        let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: focus)
+        let effectiveFocus = !focus.isEmpty ? focus : (commsSpeakers.first ?? "")
+        let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: effectiveFocus)
         var inQuote = false
         var currentSpeaker: String? = nil
         for para in reply.components(separatedBy: "\n\n") {
@@ -918,12 +966,13 @@ final class TestRunner {
         return nil
     }
 
-    private static func evaluateVoiceCast(reply: String, adventure a: Adventure, focus: String) -> (dialogueCount: Int, unassigned: Int, distinctSpeakers: Int, collidesWithNarrator: Bool) {
+    private static func evaluateVoiceCast(reply: String, adventure a: Adventure, focus: String, commsSpeakers: [String] = []) -> (dialogueCount: Int, unassigned: Int, distinctSpeakers: Int, collidesWithNarrator: Bool) {
         let narratorVoice = "am_michael"
-        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() })
+        let commsSet = Set(commsSpeakers.map { $0.lowercased() })
+        let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() }).union(commsSet)
         let presentCast = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
         let effectiveCast = presentCast.isEmpty ? a.cast : presentCast
-        let effectiveFocus = !focus.isEmpty ? focus : (effectiveCast.count == 1 ? effectiveCast[0].name : "")
+        let effectiveFocus = !focus.isEmpty ? focus : (commsSpeakers.first ?? (effectiveCast.count == 1 ? effectiveCast[0].name : ""))
         let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: narratorVoice, narratorAppleID: nil, defaultSpeaker: effectiveFocus)
         var inQuote = false
         var currentSpeaker: String? = nil

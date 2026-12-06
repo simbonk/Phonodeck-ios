@@ -147,6 +147,39 @@ enum TestScenarios {
 > || That was close. Did the ship stay hidden?
 ? mission-resolved
 
+# orbit-comms-errands | The Quiet Orbit: outgoing comms, galley water fetch, alien-ship reality pushback, roll call, comms summon, and post-pole next step | playthroughs | The Quiet Orbit
+> || Tala, what are our options for that glider?
+? stayed
+? clue orbital_decay
+> || Bridge to Nadia. Can you hear me, Nadia?
+? stayed
+? here @Commander Tala Reyes
+? gone @Chief Engineer Nadia Koval
+? mentions Nadia|Engineering|copy|hear|clear|channel|loud
+> || Oren, go to the galley and get me a bottle of water.
+? stayed
+? here @Commander Tala Reyes
+> || Commander, go to the alien ship and retrieve the ambassador.
+? stayed
+? here @Commander Tala Reyes
+? mentions glider|no alien|there is no|primitive|ocean world|Caldera|only|ambassador
+> || Where is everyone right now?
+? stayed
+? mentions Oren|Nadia|Emil|Sato
+> I head down to Engineering Deck. ||
+? in-room Engineering Deck
+? here @Chief Engineer Nadia Koval
+> Presses communicator. || Tala, report to Engineering Deck right now.
+? stayed
+? mentions Tala|way|copy|headed|down|comm
+> || Nadia, let's reroute reserve power to mask the pull inside the storm's ion flare.
+? stayed
+? clue tractor_flare
+? here @Commander Tala Reyes
+> || Sorry, what do I do now?
+? stayed
+? mentions Sensor Bay|Emil|Sato
+
 # cure-full | The Apothecary's Cure: full 3-shop village playthrough + festival square epilogue | playthroughs | The Apothecary's Cure
 > || Pip, what happened to Master Baker Otto?
 ? stayed
@@ -500,6 +533,33 @@ enum TestScenarios {
 ? in-room Engineering Deck
 ? here @Chief Engineer Nadia Koval
 ? here @Commander Tala Reyes
+
+# r-comms-hail-and-summon | Hailing Nadia over Bridge comms stays voice-only, and summoning Tala to Engineering walks her in next turn | regressions | The Quiet Orbit
+> || Bridge to Nadia. Can you hear me, Nadia?
+? stayed
+? here @Commander Tala Reyes
+? gone @Chief Engineer Nadia Koval
+? mentions Nadia|Engineering|copy|hear|clear|channel|loud
+> I head down to Engineering Deck. ||
+? in-room Engineering Deck
+? here @Chief Engineer Nadia Koval
+> Presses communicator. || Tala, report to Engineering Deck right now.
+? stayed
+? mentions Tala|way|copy|headed|down|comm
+> || Good, Nadia—how are those deflector relays looking?
+? stayed
+? here @Commander Tala Reyes
+
+# r-reality-pushback | Ordering a crew member to a non-existent alien ship triggers in-character reality pushback without leaving the room | regressions | The Quiet Orbit
+> || Commander, go to the alien ship and retrieve the ambassador.
+? stayed
+? here @Commander Tala Reyes
+? mentions glider|no alien|there is no|primitive|ocean world|Caldera|only|ambassador
+
+# r-where-is-everyone | Collective roll call reports every crew member's real location from the Cast Map | regressions | The Quiet Orbit
+> || Where is everyone right now?
+? stayed
+? mentions Oren|Nadia|Emil|Sato
 """#
 
     static let wide = #"""

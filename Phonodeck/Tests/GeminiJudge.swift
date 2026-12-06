@@ -180,8 +180,8 @@ enum GeminiJudge {
 
         Judge this playthrough the way a discerning human player would—focusing on nuances deterministic checks miss:
         1. Clarity vs. Obfuscation: Was it natural to tell what was happening and what to ask/do in each room, or did moments feel either spoon-fed ("too easy") or vague/withheld ("too obfuscated")?
-        2. Pacing & Stalling: Did characters actually reveal discoveries and complete the finale cleanly when prompted, or did anyone stall ("stand by while I scan"), repeat themselves, or drag out the ending?
-        3. Spatial & Setting Grounding: Did room transitions (including unlisted "wilderness" places like a ship's galley, quarters, street, or café) feel physically grounded in the right era/world with the right companions?
+        2. Pacing & Stalling: Did characters actually reveal discoveries, stop replaying already-completed steps when asked "what next?", and complete the finale cleanly, or did anyone stall, repeat themselves, or drag out the ending?
+        3. Spatial, Comms & Cast Map Grounding: Did room transitions, remote comms hails (voice-only vs. physical arrival), offscreen errands, and reality pushback feel physically grounded with no vanished or teleporting characters?
         4. Human Warmth: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers?
 
         IMPORTANT: Ignore turn generation latency / seconds in the headers (an offline iPhone 4B model naturally takes 30–120s on complex room builds, and background rebuild runs while audio plays). Do NOT lower scores or recommend "optimize inference speed"—focus 100% on narrative quality, grounding, character voices, memory, and plot logic.
@@ -301,11 +301,13 @@ enum GeminiJudge {
         turnInSession: Int,
         lastPlayerInput: String,
         lastStoryReply: String,
-        recentTurns: [String]
+        recentTurns: [String],
+        elsewhereRoster: [String] = []
     ) async -> AutonomousMove? {
         guard isActive, let key = apiKey else { return nil }
         let model = selectedModel.rawValue
         let recentBlock = recentTurns.isEmpty ? "" : "\nRECENT PLAYER TURNS (do NOT repeat): " + recentTurns.joined(separator: " | ")
+        let elsewhereBlock = elsewhereRoster.isEmpty ? "" : "\nELSEWHERE ON CAST MAP: " + elsewhereRoster.joined(separator: "; ")
         let prevInputBlock = lastPlayerInput.isEmpty ? "(opening scene — no player turn yet)" : lastPlayerInput
 
         let prompt = """
@@ -313,7 +315,7 @@ enum GeminiJudge {
         STORY: \(storyTitle) · TURN \(turnInSession)
         YOUR ROLE: \(role)
         ROOM NOW: \(currentRoom)
-        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: ", "))
+        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: ", "))\(elsewhereBlock)
         OTHER ROOMS: \(connectedRooms.isEmpty ? "(explore / outside)" : connectedRooms.joined(separator: ", "))
         STATUS: \(statusLine)\(recentBlock)
 

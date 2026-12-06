@@ -586,7 +586,11 @@ struct CaseBoard: Codable, Hashable {
                     let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
                     if !nextLead.isEmpty {
                         let nextLine = latestPull.isEmpty ? "Encourage the player in person to head to \(nextLead) next." : latestPull
-                        out.append("NEXT STEP: \(nextLine) (Go ONLY to \(nextLead) next — focus on this single step in order, never present two options or split up, never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
+                        if missionInInquiry && newlyUnlocked.isEmpty {
+                            out.append("PLAYER ASKED WHAT TO DO NEXT — ANSWER DIRECTLY: Everything in \(room) is ALREADY COMPLETE (do NOT replay finished levers, consoles, or procedures from earlier turns!). Have \(who) answer plainly and warmly in spoken quotes that \(room) is wrapped up and the single next step is \(nextLead). \(nextLine)")
+                        } else {
+                            out.append("NEXT STEP: \(nextLine) (Go ONLY to \(nextLead) next — focus on this single step in order, never present two options or split up, never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
+                        }
                     } else if !latestPull.isEmpty {
                         out.append("NEXT STEP: \(latestPull)")
                     }

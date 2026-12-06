@@ -196,7 +196,7 @@ final class StoryEngine {
     private var returnersThisTurn: [String] = []
     /// Offscreen cast members speaking over comms/radio on this turn (exempt from PresenceFilter
     /// and included in VoiceCast attribution while remaining physically in their other room).
-    private var commsSpeakersThisTurn: [String] = []
+    private(set) var commsSpeakersThisTurn: [String] = []
     /// Away cast member explicitly hailed by the player over comms/radio on this turn.
     private var commsToThisTurn = ""
     /// Everyday item name parsed by the gated plausibility check (e.g. "bottle of water") to attach
@@ -1730,7 +1730,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-05-cast-map-v17"
+    static let build = "build 2026-12-05-cast-map-v18"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3444,6 +3444,7 @@ final class StoryEngine {
         var roomSent: [String] = Fovea.roomView(a)
         let roomBlock: String = roomSent.isEmpty ? "" : "\n" + roomSent.joined(separator: "\n") + "\nKeep to this layout: who stands where, and what is between you."
         var lead = "[GAME MASTER BRIEFING: private, for this reply only]\n" + card + roomBlock + "\n[END OF BRIEFING]\n\n" + (hidden ? "INSTRUCTION: " : "THE PLAYER: ") + input
+        var missionGuidanceThisTurn = false
         if fov {
             // 1. AI-first in-room locomotion & seating: runs ONLY when the unified AI TurnRouter
             // decided `move == .inRoom` (0 ms on pure chat and room departures; catches every
@@ -3763,6 +3764,24 @@ final class StoryEngine {
                 pendingDeliveryClueIDsThisTurn = freshlyUnlocked.map(\.id)
                 a.caseBoard = board
                 adventure?.caseBoard = board
+                if !freshlyUnlocked.isEmpty {
+                    // Clear pre-discovery busy work & stale earlier-scene talk summaries for NPCs
+                    // in this room so finished procedures never bleed into later turns.
+                    let presentKeys = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+                    for idx in a.whereabouts.indices where a.whereabouts[idx].here != false {
+                        a.whereabouts[idx].doing = ""
+                    }
+                    if var rm = a.room {
+                        for idx in rm.things.indices where rm.things[idx].kind == .person {
+                            rm.things[idx].doing = ""
+                        }
+                        a.room = rm
+                        adventure?.room = rm
+                    }
+                    for k in presentKeys { a.talkSummary.removeValue(forKey: k) }
+                    adventure?.whereabouts = a.whereabouts
+                    adventure?.talkSummary = a.talkSummary
+                }
                 if !newlyUnlocked.isEmpty {
                     // Drop any stale "Doing right now:" line (e.g. "explaining the need for a bio-scan")
                     // from GROUND TRUTH so it never contradicts DISCOVERY UNLOCKED ("completes immediately").
@@ -3776,6 +3795,10 @@ final class StoryEngine {
                     inquiryResult.sections[mIdx] = "Mission & clues status (ground truth):\n  - " + board.statusSummary(in: a)
                 }
                 let missionInInquiry = inquiryResult.sections.contains(where: { $0.hasPrefix("Mission & clues status") })
+                let nextInOtherRoom = board.nextClue.map { !$0.room.isEmpty && $0.room.caseInsensitiveCompare(a.location) != .orderedSame } ?? false
+                if missionInInquiry && newlyUnlocked.isEmpty && (board.isReadyForFinale || nextInOtherRoom) {
+                    missionGuidanceThisTurn = true
+                }
                 events += board.briefingLines(
                     in: a,
                     partner: polePartner,
@@ -3853,7 +3876,7 @@ final class StoryEngine {
             if !alsoTo.isEmpty, !(read?.to ?? "").isEmpty {
                 events.append("The player is addressing both " + Cards.first(read?.to ?? "") + " and " + Cards.first(alsoTo) + "; both can respond naturally in turn.")
             }
-            if !partnerNow.isEmpty, let sum = a.talkSummary[partnerNow.lowercased()], !sum.isEmpty {
+            if !partnerNow.isEmpty, !missionGuidanceThisTurn, let sum = a.talkSummary[partnerNow.lowercased()], !sum.isEmpty {
                 events.insert("Earlier in your conversation with " + partnerNow + " (they remember this and build on it): " + sum, at: 0)
             }
             if talk {
@@ -3914,12 +3937,14 @@ final class StoryEngine {
         }
         // Keep a rich word-for-word conversation thread: up to 14 messages on talk turns and up to
         // 10 messages on in-room physical turns, so moving or picking up a glass never wipes memory.
+        // On explicit post-pole mission-guidance queries ("what do I do now?"), keep only the last
+        // 2 turns so earlier finished-step drama never overrides GROUND TRUTH / NEXT STEP.
         let budget = LLMService.contextBudget - maxOut - Self.safetyTokens
         var used = Self.tokens(system) + Self.tokens(lead)
         var kept: [StoryTurn] = []
         let past = hidden ? a.transcript : Array(a.transcript.dropLast())
-        let windowCount = talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow)
-        let windowTokens = talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750)
+        let windowCount = missionGuidanceThisTurn ? 2 : (talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow))
+        let windowTokens = missionGuidanceThisTurn ? 300 : (talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750))
         var talkUsed = 0
         for t in past.suffix(windowCount).reversed() {
             var t = t

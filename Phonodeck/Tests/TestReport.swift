@@ -279,7 +279,7 @@ enum TestReport {
     }
 
     /// Checks that should pass every time: counted apart from the scenario checks.
-    static let alwaysPass: Set<String> = ["replied", "turn-speed", "no-metres", "no-prompt-echo", "player-on-map", "map-people-have-cards",
+    static let alwaysPass: Set<String> = ["replied", "turn-speed", "no-metres", "no-prompt-echo", "player-on-map", "cast-conservation", "map-people-have-cards",
                                           "clock-forward", "clock-sane", "full-sentence",
                                           "grid-hard", "no-self-third-person", "discovery-spoken", "indoor-furnished", "voice-cast"]
 
