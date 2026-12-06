@@ -645,6 +645,7 @@ struct CaseBoard: Codable, Hashable {
     /// Clean 1-question trigger check: did the player do or ask something that uncovers this plot point's hidden discovery?
     /// Separates physical arrival/action from spoken dialogue so combined "walk in + ask specialist" turns
     /// evaluate the player's actual question/request to `partner` instead of tripping on the walking prefix.
+    @MainActor
     static func collaborationPrompt(
         clue: CaseClue,
         partner: String,

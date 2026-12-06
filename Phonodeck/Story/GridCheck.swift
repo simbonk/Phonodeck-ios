@@ -421,6 +421,7 @@ enum GridCheck {
         """
     }
 
+    @MainActor
     static func parseAwayPresence(_ raw: String) -> Bool {
         let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
         let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
