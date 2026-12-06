@@ -2286,10 +2286,12 @@ final class StoryEngine {
             guard !Task.isCancelled else { return nil }
             var combined = TurnRouter.parseDecision(raw, in: a, input: input)
             if let pureComms = TurnRouter.isPureCommsCall(input: input, parts: parts, in: a) {
-                combined.move = .stay
-                combined.commsTo = pureComms
-                combined.to = ""
-                combined.alsoTo = ""
+                var d = combined ?? TurnRouter.Decision()
+                d.move = .stay
+                d.commsTo = pureComms
+                d.to = ""
+                d.alsoTo = ""
+                combined = d
             }
             return combined
         }
