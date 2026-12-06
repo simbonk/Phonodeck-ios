@@ -776,7 +776,7 @@ struct CaseBoard: Codable, Hashable {
         return """
         GOAL: \(Fovea.clip(objective, 200))\(partialNote)
         STORY REPLY THAT JUST PLAYED:
-        \(Fovea.clip(reply, 2600))
+        \(StoryEngine.replyWindow(reply, max: 3200))
 
         QUESTION: Did the reply above carry out the final rescue/maneuver/goal or show it reaching an outcome?
         Answer "yes" if the key final action was carried out, the crisis was stabilized/resolved, or the crew is wrapping up—EVEN IF a character adds a warm closing remark or casual question at the very end.
@@ -803,7 +803,7 @@ struct CaseBoard: Codable, Hashable {
         return """
         DISCOVERY EXPECTED IN REPLY: \(Fovea.clip(clue.detail, 260))
         STORY REPLY THAT JUST PLAYED:
-        \(Fovea.clip(reply, 2000))
+        \(StoryEngine.replyWindow(reply, max: 3200))
 
         QUESTION: Did the reply above share the core breakthrough or key finding from DISCOVERY EXPECTED IN REPLY?
         - Answer "yes" if the character revealed the main finding or fix (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person (e.g. "now we need Dr. Sato's scan" or "tap the corrected bearing over the buzzer").

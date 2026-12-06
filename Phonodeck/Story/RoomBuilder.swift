@@ -117,7 +117,7 @@ enum RoomBuilder {
             return ("huge", [p("a long table", "table", .centre), p("a bench", "sofa", .wall(.north)), p("the fireplace", "fireplace", .wall(.east)),
                              p("a pillar", "pillar", .centre)])
         case "corridor":
-            return ("small", [p("a lamp", "lamp", .farCorner)])
+            return ("small", [p("a lamp", "lamp", .farCorner), p("a narrow bench", "sofa", .wall(.west))])
         case "ship's deck":
             return ("large", [p("the mast", "pillar", .centre), p("crates", "crate", .wall(.east)), p("barrels", "crate", .wall(.west))])
         case "street":

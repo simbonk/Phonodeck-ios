@@ -185,7 +185,7 @@ enum TestScenarios {
 ? stayed
 ? clue cryo_drop
 ? mentions EECOM|Ray|Simulation Bay|12-amp|amps
-? no-spoiler Goldstone|hypothermia
+? no-spoiler 18-second|16 hours|44 degrees|hypothermia
 > I walk east down the glass corridor to the EECOM Simulation Bay. || Ray, can we hold Odyssey-4 on a 12-amp survival bus?
 ? in-room EECOM Simulation Bay
 ? clue amp_margin

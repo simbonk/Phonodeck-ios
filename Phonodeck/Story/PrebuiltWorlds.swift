@@ -367,7 +367,7 @@ enum PrebuiltWorlds {
             inside: "A low-ceilinged hidden speakeasy behind a downtown flower shop: warm amber lamplight over polished mahogany, rain drumming on the skylight overhead, and soft jazz crackling from the corner.",
             outside: "A heavy February downpour lashing downtown Los Angeles alleys.",
             sound: "Rain drumming steadily on the skylight and a crackling jazz record on the gramophone.",
-            doors: [Opening(wall: .south, at: 3, width: 1, leadsTo: "flower shop back passage")],
+            doors: [Opening(wall: .south, at: 3, width: 1, leadsTo: "rain-slicked back alley")],
             windows: [Opening(wall: .east, at: 1, width: 2, view: "rain-streaked alley bricks")],
             things: [bar, stool1, stool2, stool3, taps, barLamp, shelf, gramStand, gramophone, booth, boothTable, sideTable, sideChair, floorLamp, pWalter, pDolores, pPlayer],
             log: [

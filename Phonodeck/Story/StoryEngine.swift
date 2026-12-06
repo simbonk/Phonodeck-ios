@@ -1739,7 +1739,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-06-ai-polish-v23"
+    static let build = "build 2026-12-06-ai-polish-v24"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2060,7 +2060,7 @@ final class StoryEngine {
 
     /// Preserves the full reply when within `max` characters; if longer, keeps a brief lead plus
     /// the full tail so scene arrivals and final positions/people are never truncated away.
-    static func replyWindow(_ text: String, max limit: Int = 3200) -> String {
+    nonisolated static func replyWindow(_ text: String, max limit: Int = 3200) -> String {
         guard text.count > limit, limit > 500 else { return text }
         let lead = 380
         let tail = limit - lead - 5
@@ -2353,16 +2353,13 @@ final class StoryEngine {
             // If the player physically moved ("I head over to see Sato") OR is alone in a non-comms
             // room and Q2 targeted someone in ANOTHER room, that is leaving the current room.
             // Hailing over comms while staying put keeps `move == .stay` and `commsTo` populated.
-            if decision.move == .inRoom, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
+            let walkedToElsewhere = decision.commsTo.isEmpty
+                && (decision.move == .inRoom || herePeople.isEmpty || TurnRouter.hasPlayerLocomotionAction(input: input, parts: parts))
+            if walkedToElsewhere, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
                 decision.move = .leaveRoom
                 decision.to = ""
                 decision.about = ""
                 decision.commsTo = ""
-                return decision
-            } else if herePeople.isEmpty, decision.commsTo.isEmpty, TurnRouter.elsewherePerson(in: whoRaw, adventure: a) != nil {
-                decision.move = .leaveRoom
-                decision.to = ""
-                decision.about = ""
                 return decision
             }
         }
@@ -2518,7 +2515,7 @@ final class StoryEngine {
         QUESTION: Where does the next moment take place?
         - "return": The player goes to ANY place in CONNECTED & VISITED PLACES—including heading back inside, returning to PREVIOUS ROOM or STARTING ROOM ("back inside to where I started"), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay"). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
         - "new": The player leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, street, corner café, tavern, town square). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": ONLY if the player is NOT actually leaving \(a.location) yet (e.g. merely approaching someone in PEOPLE HERE, or politely asking "Would you like to step outside?" without leaving). If the player says they head/walk/step back inside or out to another place, NEVER choose "stay"!
+        - "stay": If the player is NOT actually leaving \(a.location) yet (e.g. merely approaching someone in PEOPLE HERE, politely asking "Would you like to step outside?" without leaving, OR giving an in-place tactical/execution command that names NO destination room like "Go in blind, execute the masked pull right now!" — NEVER invent a room like "Commander's Quarters" when no destination was named!). If the player says they head/walk/step back inside or out to another place, NEVER choose "stay"!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -3440,7 +3437,9 @@ final class StoryEngine {
                         return "another room"
                     }()
                     let summonCue = #"(?i)\b(report\s+(to|down|up|in\s+person)|come\s+(down|up|over|here|to)|get\s+(down|up|over|here)|join\s+me|head\s+(down|up|over|here|to)|meet\s+me)\b"#
-                    if input.range(of: summonCue, options: .regularExpression) != nil,
+                    let spokenWords = TurnRouter.splitTurn(input: input, parts: partsThisTurn).said
+                    if !spokenWords.isEmpty,
+                       spokenWords.range(of: summonCue, options: .regularExpression) != nil,
                        !a.location.isEmpty,
                        CastMap.summonOverComms(&a, name: commsToThisTurn, to: a.location, task: "reporting to \(a.location)") {
                         extra.append("OUTGOING COMMS (\(commsToThisTurn) is in \(awayRoom)): You hail \(commsToThisTurn) over ship/radio comms. \(commsToThisTurn) answers clearly over the speaker (VOICE ONLY—\(commsToThisTurn) is NOT physically in \(a.location) yet; never describe them standing beside you here), acknowledges your order, and says they are heading to \(a.location) right now.")
@@ -6174,9 +6173,25 @@ final class StoryEngine {
         var playerSeat: Thing? = nil
         switch arr.posture {
         case .sitting:
-            let sitZone: Zone
+            let sitPartner: Thing? = {
+                guard !arr.companionComes else { return nil }
+                if !arr.facing.isEmpty, let f = r.named(arr.facing), f.isPerson { return f }
+                if !targetName.isEmpty, let t = r.named(targetName), t.isPerson { return t }
+                return nil
+            }()
+            var sitZone: Zone
             if let z = targetZone {
-                sitZone = z
+                // Hard geometry guard: if the player is walking over to sit with a specific NPC
+                // (e.g. Dolores in the corner booth) but the model picked a generic furniture piece
+                // across the room (e.g. "at the small round table" 6 squares away), sit beside the NPC!
+                if let sp = sitPartner, case .at(let n) = z, let obj = r.named(n), !obj.isPerson,
+                   RoomGrid.distance(obj, sp) > 2.2 {
+                    sitZone = .beside(sp.name)
+                } else {
+                    sitZone = z
+                }
+            } else if let sp = sitPartner {
+                sitZone = .beside(sp.name)
             } else if let tb = Placer.nearestTable(r, to: me0) {
                 sitZone = .at(tb.name)
             } else if !arr.companionComes, let first = engagedCompanions.first {
@@ -6184,7 +6199,7 @@ final class StoryEngine {
             } else {
                 sitZone = .beside(me0.name)
             }
-            let res = Placer.seatPerson(&r, me0.id, at: sitZone, preferTable: dining)
+            let res = Placer.seatPerson(&r, me0.id, at: sitZone, near: sitPartner, preferTable: dining)
             playerSeat = res.seat
             playerTable = res.table
             if let tb = res.table {

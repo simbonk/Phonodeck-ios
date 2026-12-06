@@ -405,25 +405,40 @@ enum JSONExtract {
     static func object(_ text: String) -> [String: Any]? {
         var s = text
         if let r = s.range(of: "```json") { s = String(s[r.upperBound...]) } else if let r = s.range(of: "```") { s = String(s[r.upperBound...]) }
-        guard let start = s.firstIndex(of: "{") else { return nil }
-        var depth = 0, inString = false, escaped = false
-        var end: String.Index?
-        for i in s[start...].indices {
-            let c = s[i]
-            if inString {
-                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
-                continue
+        guard s.contains("{") else { return nil }
+
+        // Collect all balanced top-level `{...}` objects and merge them in order: on-device MLX
+        // occasionally closes `}` after `"why"` and emits a second `{...}` for the actual answer.
+        var merged: [String: Any] = [:]
+        var foundAny = false
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            guard let start = s[idx...].firstIndex(of: "{") else { break }
+            var depth = 0, inString = false, escaped = false
+            var end: String.Index?
+            for i in s[start...].indices {
+                let c = s[i]
+                if inString {
+                    if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+                    continue
+                }
+                if c == "\"" { inString = true } else if c == "{" { depth += 1 } else if c == "}" {
+                    depth -= 1
+                    if depth == 0 { end = i; break }
+                }
             }
-            if c == "\"" { inString = true } else if c == "{" { depth += 1 } else if c == "}" {
-                depth -= 1
-                if depth == 0 { end = i; break }
+            var candidate = end.map { String(s[start...$0]) } ?? String(s[start...]) + String(repeating: "}", count: max(depth, 0))
+            // Small models often leave trailing commas.
+            candidate = candidate.replacingOccurrences(of: ",\\s*([}\\]])", with: "$1", options: .regularExpression)
+            if let data = candidate.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                for (k, v) in obj { merged[k] = v }
+                foundAny = true
             }
+            guard let endIdx = end else { break }
+            idx = s.index(after: endIdx)
         }
-        var candidate = end.map { String(s[start...$0]) } ?? String(s[start...]) + String(repeating: "}", count: max(depth, 0))
-        // Small models often leave trailing commas.
-        candidate = candidate.replacingOccurrences(of: ",\\s*([}\\]])", with: "$1", options: .regularExpression)
-        guard let data = candidate.data(using: .utf8) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return foundAny ? merged : nil
     }
 
     static func decode<T: Decodable>(_ type: T.Type, from text: String) -> T? {

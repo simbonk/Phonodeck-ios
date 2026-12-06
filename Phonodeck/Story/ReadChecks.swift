@@ -1691,8 +1691,8 @@ enum ReadChecks {
                             input: "I say: \"All right, everyone, to the galley, let's go have drinks! That's an order.\"",
                             parts: (did: "", said: "All right, everyone, to the galley, let's go have drinks! That's an order.")
                         )
-                        check(mpVoice.contains("voice mode ACTION is often") && !mpVoice.contains("checking ACTION first"),
-                              "TurnRouter.movePrompt must support voice-mode spoken departures without ACTION-first bias")
+                        check(mpVoice.contains("(voice mode)") && mpVoice.contains("tactical commands naming NO destination room"),
+                              "TurnRouter.movePrompt must support voice-mode spoken departures while keeping destination-less commands as stay")
                         // Companion holding & wearing must survive CastMap.reconcileRooms across drawn rooms.
                         if let bi = orbit22.rooms.firstIndex(where: { $0.name == "The Bridge" }),
                            let ti = orbit22.rooms[bi].things.firstIndex(where: { $0.name == "Commander Tala Reyes" }) {
@@ -1792,6 +1792,47 @@ enum ReadChecks {
                         check(!CastMap.hasComms(in: bar23) && CastMap.radioablePeople(in: bar23).isEmpty,
                               "1925 Speakeasy must NOT enable voice radio pills")
                     }
+
+                    // 14. v24: Split-JSON object merging, physical walk non-comms guard, full reply-tail
+                    // preservation in verifyDeliveryPrompt, NPC-anchored seating, and corridor furnishing.
+                    let splitRaw = #"{"why":"The player explicitly stated they are hurrying back to Snag Trench Fire-Bay,"} {"move":"return","place":"Snag Trench Fire-Bay","type":"","indoors":"","with_you":[],"together":"no"}"#
+                    let splitParsed = StoryEngine.parseSceneTransition(
+                        splitRaw,
+                        currentLocation: "Signals & Aid Sap",
+                        visitedPlaces: ["Snag Trench Fire-Bay", "Company Dugout"],
+                        presentPeople: ["Signaller Jack Mercer"]
+                    )
+                    check(splitParsed?.mode == .returning && splitParsed?.place == "Snag Trench Fire-Bay",
+                          "JSONExtract.object must merge consecutive top-level JSON objects from MLX split output: \(String(describing: splitParsed))")
+                    if let orbit24 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let walkWho = TurnRouter.parseWho(#"{"why":"The player is heading over to see Sato.","to":"Dr. Emil Sato","about":"none"}"#, in: orbit24, input: "I head over to see Sato.")
+                        check(walkWho.commsTo.isEmpty && TurnRouter.hasPlayerLocomotionAction(input: "I head over to see Sato.", parts: nil),
+                              "Physical walk 'I head over to see Sato.' without comms cue must NOT become commsTo: \(walkWho)")
+                        if let clue = orbit24.caseBoard?.clue(id: "tractor_flare") {
+                            let longReply = String(repeating: "Warm cobalt light fills Engineering Deck. ", count: 65) + "Get Dr. Sato's bio-telemetry from Sensor Bay right now!"
+                            let dp = CaseBoard.verifyDeliveryPrompt(clue: clue, reply: longReply)
+                            check(dp.contains("Get Dr. Sato's bio-telemetry from Sensor Bay right now!"),
+                                  "verifyDeliveryPrompt must preserve the full tail of long arrival replies via replyWindow")
+                        }
+                    }
+                    if var bar24 = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let distantArr = StoryEngine.RoomArrangement(
+                            moves: true,
+                            whereText: "at the small round table",
+                            posture: .sitting,
+                            companionComes: false,
+                            companionPosture: .stays,
+                            facing: "Dolores Vega"
+                        )
+                        _ = StoryEngine.applyRoomArrangement(&bar24, distantArr, targetName: "Dolores Vega")
+                        if let rm = bar24.room, let me = rm.player, let dol = rm.named("Dolores Vega") {
+                            let dist = RoomGrid.distance(me, dol)
+                            check(dist <= 2.2,
+                                  "Sitting down facing Dolores Vega must seat player near Dolores (not 6 squares away at a distant table): dist=\(dist)")
+                        }
+                    }
+                    check(RoomBuilder.template("corridor").pieces.count >= 2,
+                          "RoomBuilder corridor template must have >= 2 pieces to satisfy indoor-furnished")
                 }
             }
         }
