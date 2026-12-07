@@ -192,7 +192,7 @@ enum Fovea {
     static func roomView(_ a: Adventure) -> [String] {
         guard let r = a.room, let me = r.player else { return [] }
         var l: [String] = ["THE ROOM: " + roomLine(a)]
-        l.append("YOU: " + youAt(r, me) + ".")
+        l.append("YOU: " + youAt(r, me, frame: a.spatialFrame) + ".")
         for p in r.people where p.id != me.id {
             switch RoomGrid.seen(r, from: me, to: p) {
             case .hidden(let by): l.append(p.name + ": out of sight behind " + bare(by) + ".")
@@ -208,13 +208,13 @@ enum Fovea {
     }
 
     /// Where the player is, in words: "at the long mahogany bar, facing the bartender".
-    static func youAt(_ r: Room, _ me: Thing) -> String {
+    static func youAt(_ r: Room, _ me: Thing, frame: SpatialFrame = .compass) -> String {
         var you: String
         if let seat = r.thing(me.on) { you = "sitting on " + bare(seat.name) } else if let by = r.objects.filter({ $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" })
             .min(by: { RoomGrid.distance($0, me) < RoomGrid.distance($1, me) }), RoomGrid.distance(by, me) < 1.6 {
             you = "at " + bare(by.name)
         } else { you = "standing in the room" }
-        if let f = r.people.filter({ $0.id != me.id }).first(where: { RoomGrid.faces(me, $0) }) { you += ", facing " + f.name } else { you += ", facing " + me.facing.word }
+        if let f = r.people.filter({ $0.id != me.id }).first(where: { RoomGrid.faces(me, $0) }) { you += ", facing " + f.name } else { you += ", facing " + me.facing.word(in: frame) }
         return you
     }
 
@@ -312,7 +312,7 @@ enum Fovea {
                 switch RoomGrid.seen(r, from: you, to: o) { case .front, .side: return true; default: return false }
             }.sorted { RoomGrid.distance($0, you) < RoomGrid.distance($1, you) }
             for o in inView.prefix(5) { add("around", "Around you: " + o.name + ", " + (gridSpot(a, o.name) ?? "")) }
-            for d in r.doors where !d.leadsTo.isEmpty { add("around", "A door on the " + d.wall.rawValue + " side leads to " + d.leadsTo + (d.view.isEmpty ? "" : " (" + clip(d.view, 100) + ")")) }
+            for d in r.doors where !d.leadsTo.isEmpty { add("around", "A door on the " + d.wall.label(in: a.spatialFrame) + " side leads to " + d.leadsTo + (d.view.isEmpty ? "" : " (" + clip(d.view, 100) + ")")) }
             for w in r.windows where !w.view.isEmpty { add("around", "Through the window: " + w.view) }
         } else {
             for t in Cards.props(a).prefix(4) { add("around", "Around you: " + t) }
@@ -444,7 +444,14 @@ enum Fovea {
            !voiceRules.isEmpty {
             s += "\n- Authentic era voice & vocabulary: " + clip(voiceRules, 320)
         }
-        if playerNamed, !a.playerName.isEmpty { s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)." }
+        if playerNamed, !a.playerName.isEmpty {
+            s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)."
+        } else if a.playerName.isEmpty {
+            s += "\n- The player has not given a personal name yet: address them by their role/title or naturally without inventing a name or adopting a stray/misheard word as their name."
+        }
+        if a.spatialFrame == .shipboard {
+            s += "\n- Shipboard directions: use forward, aft, port, and starboard (never compass north/south/east/west)."
+        }
         let saved = PlayerDetails.saved
         let pGender = saved.gender.trimmingCharacters(in: .whitespacesAndNewlines)
         let pRomance = a.setup.romance.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -673,6 +680,12 @@ enum Fovea {
                      to: String = "", also: String = "", reach showReach: Bool = true,
                      parts: (did: String, said: String)? = nil) -> String {
         var l: [String] = ["[FOR THIS MOMENT: private, never mention it]", "WHEN AND WHERE: " + whenWhere(a)]
+        if let countLine = a.ledger.countdownGroundingLine(at: a.clock) {
+            l.append(countLine)
+        }
+        if let sitLine = a.ledger.situationGroundingLine() {
+            l.append(sitLine)
+        }
         // Talking to one person: only fixed facts typed straight in (the city, the weather), the two
         // of you, and nothing else in the room.
         let talk = talkTo != nil

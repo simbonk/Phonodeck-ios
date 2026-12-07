@@ -193,11 +193,15 @@ enum PrebuiltWorlds {
         nameless: Bool = true,
         extraRooms: [Room] = [],
         extraPlaces: [(name: String, desc: String, things: [String], ambience: String)] = [],
-        caseBoard: CaseBoard? = nil
+        caseBoard: CaseBoard? = nil,
+        ledger: WorldLedger = WorldLedger(),
+        spatialFrame: SpatialFrame = .compass
     ) -> Adventure {
         var a = Adventure(setup: setup, title: setup.title.isEmpty ? "Untitled" : setup.title, minutes: max(5, setup.minutes))
         a.nameless = nameless
         a.playerName = player.name
+        a.spatialFrame = spatialFrame
+        a.ledger = ledger
         let interest = player.interest.trimmingCharacters(in: .whitespacesAndNewlines)
         if a.setup.romance.isEmpty, !interest.isEmpty {
             a.setup.romance = "attracted to \(interest)"
@@ -247,6 +251,9 @@ enum PrebuiltWorlds {
         a.rooms = [room] + extraRooms
         a.roomID = room.id
         a.caseBoard = setup.caseBoard?.resetForExport() ?? caseBoard
+        if let b = a.caseBoard {
+            a.ledger.sync(with: b)
+        }
         applyAuthorEdits(&a, from: setup)
         CastMap.ensureInitialized(&a)
         CastMap.reconcileRooms(&a)
@@ -932,7 +939,7 @@ enum PrebuiltWorlds {
             "It is the year 2342 aboard the deep-space survey vessel Meridian, holding silent orbit above the uncontacted ocean world Caldera IV.",
             "You are the Captain of the Meridian, respected by your small crew of four officers.",
             "The Meridian operates under a strict non-interference charter prohibiting exposure to pre-FTL civilizations.",
-            "The Bridge connects via the north lift to Engineering Deck (where Chief Engineer Nadia Koval is on duty) and via the west door to the Sensor Bay (where Dr. Emil Sato is analyzing telemetry)."
+            "The Bridge connects via the forward lift to Engineering Deck (where Chief Engineer Nadia Koval is on duty) and via the port door to the Sensor Bay (where Dr. Emil Sato is analyzing telemetry)."
         ]
 
         return finish(
@@ -940,7 +947,7 @@ enum PrebuiltWorlds {
             player: player,
             location: bridgeName,
             placeDesc: setup.place,
-            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm with roughly 18 minutes before upper-atmosphere shear tears its wings apart. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval, north lift off The Bridge), and the Sensor Bay (Dr. Emil Sato, west door off The Bridge) to work out a rescue that saves the pilot without revealing your ship.",
+            bible: "Year 2342 aboard the interstellar survey vessel Meridian in silent orbit above the uncontacted ocean world Caldera IV. A primitive high-altitude glider from the moon below has been swept into the upper atmosphere by a freak storm with roughly 18 minutes before upper-atmosphere shear tears its wings apart. As Captain, you can walk between The Bridge (Commander Tala Reyes and Helmsman Oren Pike), Engineering Deck (Chief Engineer Nadia Koval, forward lift off The Bridge), and the Sensor Bay (Dr. Emil Sato, port door off The Bridge) to work out a rescue that saves the pilot without revealing your ship.",
             clock: 21 * 60 + 15,
             eraDate: "Ship's Night Watch (21:15), 2342",
             spot: "in the captain's command chair on The Bridge",
@@ -951,7 +958,7 @@ enum PrebuiltWorlds {
             feels: "steady, responsible, determined to find a humane solution",
             cast: [tala, oren, nadia, emil],
             whereabouts: [
-                Whereabout(name: tala.name, at: "beside the captain's command chair", doing: "monitoring the 18-minute orbital decay telemetry", here: true, engaged: true),
+                Whereabout(name: tala.name, at: "beside the captain's command chair", doing: "monitoring the orbital decay telemetry", here: true, engaged: true),
                 Whereabout(name: oren.name, at: "at the helm control console", doing: "holding silent orbit above Caldera IV", here: true, engaged: false),
                 Whereabout(name: nadia.name, at: "at the auxiliary deflector console", doing: "checking the auxiliary deflector relay tolerances", here: false, leftAt: engName, engaged: false),
                 Whereabout(name: emil.name, at: "at the bio-telemetry console", doing: "studying bio-scans and shortwave static", here: false, leftAt: sensorName, engaged: false),
@@ -964,7 +971,15 @@ enum PrebuiltWorlds {
                 (engName, "Warm, cobalt-lit Engineering Deck housing the Meridian's humming fusion drive core, auxiliary deflector console, and magnetic tool locker.", ["pulsing fusion drive core", "auxiliary deflector console", "magnetic tool locker"], "Deep rhythmic hum of the fusion core and crisp metallic clicks of relay switches."),
                 (sensorName, "Hush-quiet dark glass Sensor Bay bathed in soft teal light from a holographic orbital table and shortwave receiver array.", ["holographic orbital table", "bio-telemetry console", "shortwave receiver array"], "Soft teal console shimmer and a faint crackling shortwave carrier signal.")
             ],
-            caseBoard: board
+            caseBoard: board,
+            ledger: WorldLedger(
+                countdown: WorldLedger.Countdown(
+                    label: "glider enters upper-atmosphere shear",
+                    dueAt: 21 * 60 + 15 + 18,
+                    consequence: "upper-atmosphere shear tears the wooden glider's wings apart before it can be stabilized"
+                )
+            ),
+            spatialFrame: .shipboard
         )
     }
 
@@ -1158,7 +1173,14 @@ enum PrebuiltWorlds {
                 (eecomName, "Cramped backroom simulator bay packed with green-trace oscilloscopes, jumper cables, a spacecraft breaker mockup, and bubbling coffee.", ["wired spacecraft switchboard simulator", "hand-annotated amp-draw schematic", "oscilloscope and meter rack"], "Crisp snap of toggle breakers, oscilloscope hum, and bubbling percolator coffee."),
                 (loftName, "Quiet glass-walled medical and tracking gallery overlooking the Trench with emerald EKG strip-charts and the Goldstone deep-space dish feed.", ["biomedical EKG telemetry console", "Goldstone deep-space tracking monitor", "lithium-hydroxide canister manual"], "Soft tick of paper strip-chart styluses and faint biomedical pulse tones.")
             ],
-            caseBoard: board
+            caseBoard: board,
+            ledger: WorldLedger(
+                countdown: WorldLedger.Countdown(
+                    label: "Odyssey-4 hits lunar Loss of Signal (LOS)",
+                    dueAt: 2 * 60 + 18 + 22,
+                    consequence: "Odyssey-4 slips behind the Moon without a verified power-down or burn pad"
+                )
+            )
         )
     }
 
@@ -1352,7 +1374,14 @@ enum PrebuiltWorlds {
                 (fireBayName, "Open-air mud-and-chalk fire-bay in Snag Trench with wet hessian sandbags, slippery duckboards, a box periscope angled at the Butte de Warlencourt, and brass Very flare cartridges.", ["sandbagged front parapet", "timber box trench periscope", "brass Very flare pistol and cartridge box"], "Hiss of November rain on steel helmets, squelching mud, and distant star-shells."),
                 (sapName, "Candlelit timbered signals and aid gallery with a brass-keyed Fullerphone telegraph bench, B Battery range table, simmering Tommy cooker, and rolled stretchers.", ["plank Fullerphone telegraph bench", "B Battery artillery range table", "sputtering Tommy cooker and tin mug"], "Dry click of the Fullerphone brass key, hissing Tommy cooker, and dripping chalk water.")
             ],
-            caseBoard: board
+            caseBoard: board,
+            ledger: WorldLedger(
+                countdown: WorldLedger.Countdown(
+                    label: "05:30 creeping barrage opens",
+                    dueAt: 5 * 60 + 30,
+                    consequence: "B Battery's 18-pounders shell Corporal Harrison's patrol in the chalk crater"
+                )
+            )
         )
     }
 }

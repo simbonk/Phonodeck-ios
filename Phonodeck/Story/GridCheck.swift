@@ -215,6 +215,12 @@ enum GridCheck {
         var lines: [String] = []
         let whereWhen = Fovea.whenWhere(a)
         if !whereWhen.isEmpty { lines.append("When and where: " + whereWhen) }
+        if let countLine = a.ledger.countdownGroundingLine(at: a.clock) {
+            lines.append(countLine)
+        }
+        if let sitLine = a.ledger.situationGroundingLine() {
+            lines.append(sitLine)
+        }
 
         if let r = a.room, let me = r.player {
             if detailed {
@@ -226,7 +232,7 @@ enum GridCheck {
             }
 
             // Where you and the person(s) you're with are positioned on the grid.
-            let spot = Fovea.youAt(r, me).components(separatedBy: ", facing").first ?? "in the room"
+            let spot = Fovea.youAt(r, me, frame: a.spatialFrame).components(separatedBy: ", facing").first ?? "in the room"
             var pos = "You are " + spot
             if me.on != nil { pos += " (already seated)" }
 

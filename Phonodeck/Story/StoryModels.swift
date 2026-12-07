@@ -503,6 +503,11 @@ struct Adventure: Codable, Identifiable, Hashable {
     /// Organic player-initiated intentions / active threads in open Experience Simulator stories
     /// (empty during pure presence; created only when the player probes or commits to acting on a hint).
     var activeThreads: [String] = []
+    /// Central optional Director's Ledger (countdown clock pinned to `clock`, live situation gauges).
+    /// Empty / N/A by default so open hangouts stay uncluttered with 0 extra prompt tokens.
+    var ledger: WorldLedger = WorldLedger()
+    /// Navigation frame for walls and headings: `.compass` (north/south/east/west) or `.shipboard` (forward/aft/starboard/port).
+    var spatialFrame: SpatialFrame = .compass
 
     var playerTurns: Int { transcript.filter { $0.role == .player }.count }
     var isShort: Bool { minutes <= 15 }
@@ -518,7 +523,7 @@ struct Adventure: Codable, Identifiable, Hashable {
              summarisedTurns, goalProgress, mood, transcript, minutes, elapsed, lastSendAt, turnTimes, left, ended, report, lastDirector,
              notes, notesTurn, notesStale, bibleTurn, places, links, sequelOf, link, facts, fixes, nextMove, scene,
              storyTime, timeline, whereabouts, gmWait, clock, carrying, things, placeThings, nameless, checks, frames, placeSeen,
-             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard, activeThreads
+             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard, activeThreads, ledger, spatialFrame
     }
 
     /// Tolerant: stories saved by an older version (with "cast" instead of "lore") still open.
@@ -557,6 +562,8 @@ struct Adventure: Codable, Identifiable, Hashable {
         rooms = v(.rooms, [Room]()); roomID = try? c.decodeIfPresent(UUID.self, forKey: .roomID)
         caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
         activeThreads = v(.activeThreads, [String]())
+        ledger = v(.ledger, WorldLedger())
+        spatialFrame = v(.spatialFrame, .compass)
         talkSummary = v(.talkSummary, [String: String]()); talkSummarised = v(.talkSummarised, [String: Int]())
         opened = v(.opened, [String: Int]()); openedAt = v(.openedAt, [String: Int]())
     }
@@ -586,6 +593,8 @@ struct Adventure: Codable, Identifiable, Hashable {
         try c.encode(rooms, forKey: .rooms); try c.encodeIfPresent(roomID, forKey: .roomID)
         try c.encodeIfPresent(caseBoard, forKey: .caseBoard)
         try c.encode(activeThreads, forKey: .activeThreads)
+        try c.encode(ledger, forKey: .ledger)
+        try c.encode(spatialFrame, forKey: .spatialFrame)
         try c.encode(talkSummary, forKey: .talkSummary); try c.encode(talkSummarised, forKey: .talkSummarised)
         try c.encode(opened, forKey: .opened); try c.encode(openedAt, forKey: .openedAt)
         try c.encode(places, forKey: .places); try c.encode(links, forKey: .links)
@@ -604,7 +613,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         frames = o.frames; placeSeen = o.placeSeen
         pending = o.pending; feelings = o.feelings; spot = o.spot; ambience = o.ambience
         wants = o.wants; knows = o.knows; body = o.body; feels = o.feels; progress = o.progress; placeClock = o.placeClock; between = o.between
-        rooms = o.rooms; roomID = o.roomID; caseBoard = o.caseBoard
+        rooms = o.rooms; roomID = o.roomID; caseBoard = o.caseBoard; ledger = o.ledger; spatialFrame = o.spatialFrame
         talkSummary = o.talkSummary; talkSummarised = o.talkSummarised; opened = o.opened; openedAt = o.openedAt
     }
 

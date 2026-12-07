@@ -447,6 +447,7 @@ enum JSONGrammar {
                 key("gave_name") + " s40",
                 key("new_thread") + " s80",
                 key("closed_thread") + " s80",
+                key("deadline") + " s80",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"moves ::= "[" ws ( mv ( "," ws mv )? )? ws "]""#,
             "mv ::= \"{\" ws " + [key("item") + " s40", key("from") + " hd", key("to") + " hd"].joined(separator: " \",\" ws ") + " ws \"}\"",

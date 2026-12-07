@@ -5,7 +5,14 @@ import Foundation
 // what the player can see, what is in the way, and who is facing whom; the storyteller only ever
 // gets that reading in plain words, never the grid itself.
 
-/// One of eight ways to face. North is the top of the map; y grows southward.
+/// How directions are described aloud in this world: compass directions for land/buildings/trenches,
+/// or shipboard directions (forward/aft/starboard/port) for starships, submarines, and vessels.
+enum SpatialFrame: String, Codable, Hashable, Sendable {
+    case compass
+    case shipboard
+}
+
+/// One of eight ways to face. North/forward is the top of the map; y grows southward/aft.
 enum Facing: Int, Codable, CaseIterable, Hashable {
     case n = 0, ne, e, se, s, sw, w, nw
 
@@ -14,7 +21,16 @@ enum Facing: Int, Codable, CaseIterable, Hashable {
     /// Clockwise from north, in radians.
     var angle: Double { Double(rawValue) * .pi / 4 }
     var opposite: Facing { Facing(rawValue: (rawValue + 4) % 8) ?? .s }
-    var word: String { ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][rawValue] }
+    var word: String { word(in: .compass) }
+
+    func word(in frame: SpatialFrame) -> String {
+        switch frame {
+        case .compass:
+            return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][rawValue]
+        case .shipboard:
+            return ["forward", "forward-starboard", "starboard", "aft-starboard", "aft", "aft-port", "port", "forward-port"][rawValue]
+        }
+    }
 
     /// The facing closest to a direction (nil for no direction).
     static func toward(dx: Int, dy: Int) -> Facing? {
@@ -29,6 +45,20 @@ enum Wall: String, Codable, CaseIterable, Hashable {
     case north, south, east, west
     /// The way you face when you look at this wall from inside the room.
     var facing: Facing { switch self { case .north: .n; case .south: .s; case .east: .e; case .west: .w } }
+
+    func label(in frame: SpatialFrame) -> String {
+        switch frame {
+        case .compass:
+            return rawValue
+        case .shipboard:
+            switch self {
+            case .north: return "forward"
+            case .south: return "aft"
+            case .east: return "starboard"
+            case .west: return "port"
+            }
+        }
+    }
 }
 
 /// A door or a window: a stretch of wall.

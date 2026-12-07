@@ -96,6 +96,7 @@ struct WorldView: View {
 
     @ViewBuilder
     private func world(_ a: Adventure) -> some View {
+        WorldLedgerView(adventure: a)
         if let board = a.caseBoard {
             caseBoardPanel(board, in: a)
         }

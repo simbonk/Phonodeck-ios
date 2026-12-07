@@ -778,7 +778,7 @@ enum CastMap {
                 let fromRoom = errand.originRoom
                 let doorWall = a.room?.doors.first(where: {
                     $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame
-                })?.wall.rawValue
+                })?.wall.label(in: a.spatialFrame)
                 a.whereabouts[i].errand = nil
                 a.whereabouts[i].place = .inRoom(a.location)
                 a.whereabouts[i].heading = ""
@@ -856,7 +856,7 @@ enum CastMap {
                     let fromRoom = errand.targetRoom
                     let doorWall = a.room?.doors.first(where: {
                         $0.leadsTo.caseInsensitiveCompare(fromRoom) == .orderedSame
-                    })?.wall.rawValue
+                    })?.wall.label(in: a.spatialFrame)
                     var broughtName = ""
                     if !errand.bringBack.isEmpty,
                        let bi = index(of: errand.bringBack, in: a),
@@ -1195,7 +1195,7 @@ enum CastMap {
         let playerLoc = a.location.isEmpty ? "on the move" : a.location
         if let r = a.room, let me = r.player {
             let post = me.on.flatMap { r.thing($0) }.map { "sitting on " + Fovea.bare($0.name) } ?? "standing"
-            lines.append("- You: \(playerLoc) (\(post), facing \(me.facing.word))")
+            lines.append("- You: \(playerLoc) (\(post), facing \(me.facing.word(in: a.spatialFrame)))")
         } else {
             lines.append("- You: \(playerLoc)")
         }
@@ -1217,7 +1217,7 @@ enum CastMap {
                     } else {
                         details.append("standing")
                     }
-                    details.append("facing " + t.facing.word)
+                    details.append("facing " + t.facing.word(in: a.spatialFrame))
                 } else {
                     details.append(w.posture.rawValue)
                 }

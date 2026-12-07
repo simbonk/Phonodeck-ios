@@ -1081,6 +1081,10 @@ final class StoryEngine {
                 if let generated = CaseBoard.parseBlueprint(braw, in: a) {
                     a.caseBoard = generated
                     a.setup.caseBoard = generated.resetForExport()
+                    let extras = CaseBoard.parseBlueprintExtras(braw, at: a.clock)
+                    if let cd = extras.countdown { a.ledger.countdown = cd }
+                    if let fr = extras.frame { a.spatialFrame = fr }
+                    a.ledger.sync(with: generated)
                     adventure = a
                     library.save(a)
                 }
@@ -1627,6 +1631,10 @@ final class StoryEngine {
         if !a.activeThreads.isEmpty { out.append("- Active threads: " + a.activeThreads.joined(separator: " · ")) }
         let here = Cards.props(a)
         if !here.isEmpty { out.append("- Props here: " + here.joined(separator: "; ")) }
+        let ledgerLines = a.ledger.markdownLines(at: a.clock)
+        if !ledgerLines.isEmpty {
+            out += ["", "## Director's Ledger"] + ledgerLines
+        }
         if let board = a.caseBoard {
             out += ["", "## Story Poles Blueprint", board.blueprintMarkdown(currentRoom: a.location)]
         }
@@ -1781,7 +1789,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v26"
+    static let build = "build 2026-12-07-ai-polish-v27"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2055,23 +2063,25 @@ final class StoryEngine {
 
     /// Dedicated tiny AI-first companion prompt (runs ONLY when leaving a room that has NPCs present):
     /// resolves who leaves WITH the player from any natural phrasing (name, role, pronoun, or group).
-    static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String], destinationPeople: [String] = []) -> String {
+    static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String], destinationPeople: [String] = [], lastReply: String = "") -> String {
         let roster = presentCards.map { c -> String in
             let role = c.role.isEmpty ? "" : " (\(Continuity.roleLabel(c.role)))"
             let engaged = engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) ? " [talking with you]" : ""
             return "\(c.name)\(role)\(engaged)"
         }.joined(separator: "; ")
         let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination): \(destinationPeople.joined(separator: "; "))"
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentLine = recent.isEmpty ? "" : "\nPREVIOUS NPC LINE: …\(Fovea.clip(String(recent.suffix(200)), 200))"
         return """
         CURRENT ROOM: \(currentLocation)
         DESTINATION: \(destination)
-        PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)\(destLine)
+        PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now? (Default is [] — solo!)
         - MERELY TALKING / PARTING REMARK: Turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT an invitation—they stay in \(currentLocation) ([]).
         - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
-        - ONE NAMED PERSON OR ROLE: Return ONE person ONLY if the player explicitly invites, brings, or narrates them going to \(destination) WITH the player (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go") and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
+        - ONE NAMED PERSON OR ROLE: Return ONE person ONLY if the player explicitly invites, brings, or narrates them going to \(destination) WITH the player (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go") OR answers affirmatively ("Yes", "Sure", "Ready", "Okay") right after THAT person in PREVIOUS NPC LINE invited them to go to \(destination) together ("Are you ready to go down there with me?")—and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
         - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
         - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT anyone in \(currentLocation); return []!
         - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
@@ -2105,16 +2115,18 @@ final class StoryEngine {
 
     /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
     /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
-    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = []) -> String {
+    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "") -> String {
         let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination) (NOT leaving \(currentLocation)): \(destinationPeople.joined(separator: "; "))"
+        let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentLine = recent.isEmpty ? "" : "\nPREVIOUS NPC LINE: …\(Fovea.clip(String(recent.suffix(200)), 200))"
         return """
         CURRENT ROOM: \(currentLocation)
         PLAYER'S DESTINATION: \(destination)
-        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))\(destLine)
+        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        DOUBLE-CHECK: Did the player EXPLICITLY invite, bring, or narrate the proposed person(s) traveling TOGETHER WITH the player to \(destination) right now?
-        - Answer "yes" ONLY for genuine co-travel to \(destination): e.g. "<name/role> and I ... together", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", or "let's go to \(destination)". Put ONLY the invited people in "keep".
+        DOUBLE-CHECK: Did the player EXPLICITLY invite, bring, or narrate the proposed person(s) traveling TOGETHER WITH the player to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
+        - Answer "yes" ONLY for genuine co-travel to \(destination): e.g. "<name/role> and I ... together", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", "let's go to \(destination)", OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the invited people in "keep".
         - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
@@ -2327,6 +2339,18 @@ final class StoryEngine {
         return true
     }
 
+    /// True when the Opening turn (Turn 0, empty `playerSaid`) already starts in a ready-built room
+    /// (`PrebuiltWorlds` with exact cast, seats, outfits, props, and ledger): skips the redundant
+    /// 12-question legacy opening rebuild (~26s GPU savings + prevents Turn-0 prop/facing corruption).
+    static func shouldSkipPrebuiltOpeningRebuild(
+        playerSaid: String,
+        room: Room?,
+        location: String
+    ) -> Bool {
+        guard playerSaid.isEmpty, let r = room, r.built else { return false }
+        return r.name.caseInsensitiveCompare(location) == .orderedSame
+    }
+
     /// True when background `rebuild` should spend an LLM call checking `Did you give your name?`.
     /// Skips in 0 ms when a name is already set, when the player spoke nothing aloud (silent walks/actions),
     /// on bare 1-word acknowledgements ("Yes", "Engage"), or in a titled CaseBoard role unless the router flagged `.name`.
@@ -2356,9 +2380,9 @@ final class StoryEngine {
         let allPeople = a.cast.filter { !$0.isPlayer }.map(\.name)
         let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
 
-        // 0 ms fast-path: bare pure-speech acknowledgements/orders ("Yes", "Engage", "Okay", "Ready")
-        // with no action and a clear single active partner never move, trigger inquiry, or change targets.
-        if TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
+        // 0 ms fast-path: bare pure-speech acknowledgements/orders with no action and a clear single
+        // active partner — ONLY when context confirms it's not an affirmative reply to a move invitation.
+        if TurnRouter.canFastStay(input: input, parts: parts, lastReply: lastReply, in: a) {
             let activeTarget: String? = engaged.count == 1 ? engaged[0] : (herePeople.count == 1 ? herePeople[0] : nil)
             if let activeTarget {
                 return TurnRouter.Decision(move: .stay, to: activeTarget, alsoTo: "", about: "", inquiry: false, extras: [])
@@ -2396,7 +2420,7 @@ final class StoryEngine {
         let pureCommsTarget = TurnRouter.isPureCommsCall(input: input, parts: parts, in: a)
 
         // Q1: Movement / posture / room-exit check (think-first + context-aware via lastReply).
-        if pureCommsTarget != nil || TurnRouter.isTrivialStaySpeech(input: input, parts: parts) {
+        if pureCommsTarget != nil || TurnRouter.canFastStay(input: input, parts: parts, lastReply: lastReply, in: a) {
             decision.move = .stay
         } else {
             let movePrompt = TurnRouter.movePrompt(in: a, input: input, parts: parts, lastReply: lastReply)
@@ -2648,7 +2672,8 @@ final class StoryEngine {
                 input: input,
                 presentCards: presentCards,
                 engagedNames: engagedNames,
-                destinationPeople: destPeople
+                destinationPeople: destPeople,
+                lastReply: recentGM
             )
             let cq0 = Date()
             let craw = (try? await llm.complete(
@@ -2670,7 +2695,8 @@ final class StoryEngine {
                     destination: tr.place.isEmpty ? "the next room" : tr.place,
                     input: input,
                     proposedCompanions: parsed.companions,
-                    destinationPeople: destPeople
+                    destinationPeople: destPeople,
+                    lastReply: recentGM
                 )
                 let vq0 = Date()
                 let vraw = (try? await llm.complete(
@@ -3040,11 +3066,13 @@ final class StoryEngine {
         if !hidden, let said = Continuity.statedTime(input, near: a.clock) {
             a.clock = said
             a.storyTime = Continuity.storyTime(clock: said, old: a.storyTime)
+            if let exp = a.ledger.tick(at: said) { catchUpNotes.append(exp) }
         } else if !hidden, let c = a.clock, let skip = Continuity.laterBy(input, clock: c) {
             // "15 hours later": the clock jumps by what the player says.
             a.clock = c + skip
             a.storyTime = Continuity.storyTime(clock: c + skip, old: a.storyTime)
             catchUpNotes.append("Time skipped: " + Self.span(skip) + ", now " + Continuity.clockText(c + skip))
+            if let exp = a.ledger.tick(at: c + skip) { catchUpNotes.append(exp) }
         }
         // The last turn the player was in this place, for a catch-up when they come back.
         if !a.location.isEmpty {
@@ -3252,12 +3280,15 @@ final class StoryEngine {
                     guard !Task.isCancelled else { adventure = snapshot; return }
                     if let c = a.clock, Continuity.laterBy(input, clock: c) == nil, Continuity.statedTime(input, near: c) == nil,
                        tw.skipsHours > 0, tw.skipsHours <= 72 {
-                        a.clock = c + tw.skipsHours * 60
-                        a.storyTime = Continuity.storyTime(clock: c + tw.skipsHours * 60, old: a.storyTime)
+                        let jumped = c + tw.skipsHours * 60
+                        a.clock = jumped
+                        a.storyTime = Continuity.storyTime(clock: jumped, old: a.storyTime)
+                        if let exp = a.ledger.tick(at: jumped) { catchUpNotes.append(exp) }
                         adventure?.clock = a.clock
                         adventure?.storyTime = a.storyTime
+                        adventure?.ledger = a.ledger
                         skippedThisTurn = true
-                        step("Time skipped → " + Self.span(tw.skipsHours * 60) + ", now " + Continuity.clockText(c + tw.skipsHours * 60))
+                        step("Time skipped → " + Self.span(tw.skipsHours * 60) + ", now " + Continuity.clockText(jumped))
                     }
                     if !tw.weather.isEmpty, Continuity.grounded(tw.weather, in: Continuity.wordSet(input), share: 0.45), var rm = a.room {
                         rm.outside = clip(tw.weather, 100)
@@ -4063,7 +4094,9 @@ final class StoryEngine {
                 unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
                 pendingDeliveryClueIDsThisTurn = freshlyUnlocked.map(\.id)
                 a.caseBoard = board
+                a.ledger.sync(with: board)
                 adventure?.caseBoard = board
+                adventure?.ledger = a.ledger
                 if !freshlyUnlocked.isEmpty {
                     // Clear pre-discovery busy work & stale earlier-scene talk summaries for NPCs
                     // in this room so finished procedures never bleed into later turns.
@@ -4112,6 +4145,10 @@ final class StoryEngine {
                 )
             } else if !a.activeThreads.isEmpty {
                 events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
+            }
+            if let cd = a.ledger.countdown, cd.isActive, let rem = cd.remaining(at: a.clock), rem <= 0, !executingFinaleThisTurn {
+                let cons = cd.consequence.isEmpty ? "the window has closed" : cd.consequence
+                events.append("DEADLINE PASSED (\(cd.remainingText(at: a.clock) ?? "time up")): \(cd.label) is already past—\(cons). Show the honest aftermath/consequence instead of pretending minutes are still left.")
             }
             if arrivedNow, !executingFinaleThisTurn {
                 if returningToVisitedRoom {
@@ -4870,6 +4907,7 @@ final class StoryEngine {
                 if didResolve {
                     commit { now in
                         now.caseBoard?.resolved = true
+                        if let b = now.caseBoard { now.ledger.sync(with: b) }
                         now.pending.removeAll()
                         for idx in now.whereabouts.indices { now.whereabouts[idx].doing = "" }
                         for ri in now.rooms.indices {
@@ -4925,6 +4963,7 @@ final class StoryEngine {
                 commit { now in
                     let unlocked = now.caseBoard?.unlockByTrust(person: c.name) ?? []
                     for u in unlocked { filed.append("Mission lead unlocked (\(c.name)): " + u.title) }
+                    if !unlocked.isEmpty, let b = now.caseBoard { now.ledger.sync(with: b) }
                 }
             }
             let key = c.name.lowercased()
@@ -4981,6 +5020,27 @@ final class StoryEngine {
             }
         }
 
+        // Prebuilt curated openings already ship with a hand-built room map, exact cast positions,
+        // held props, and Director's Ledger: skip the heavy 12-question Turn-0 legacy rebuild (~26s GPU)
+        // that otherwise clones NPC-held props into player hands or hallucinates facing targets.
+        if Self.shouldSkipPrebuiltOpeningRebuild(playerSaid: playerSaid, room: start.room, location: start.location) {
+            asked.append("Prebuilt opening → room, cast, props, and ledger already settled")
+            commit { now in
+                CastMap.reconcileRooms(&now)
+                if let b = now.caseBoard { now.ledger.sync(with: b) }
+            }
+            if var now = adventure, now.id == start.id {
+                if !now.location.isEmpty {
+                    now.placeSeen[now.location.lowercased()] = now.playerTurns
+                    if let c = now.clock { now.placeClock[now.location.lowercased()] = c }
+                }
+                now.checks = Self.worldChanges(from: start, to: now, refused: refused, named: namesThisTurn)
+                adventure = now
+                library.save(now)
+            }
+            return
+        }
+
         // The state diff: one call for a quiet turn (ordinary talk, arranged in-room step, OR arrival/return
         // to an already-built room). Hands and clothes are sticky in code: they change only when the diff
         // names a thing changing hands, and never from a fresh "what do you have?" guess.
@@ -5009,7 +5069,7 @@ final class StoryEngine {
             let connectedRooms: [String] = {
                 var out: [String] = []
                 for d in room.doors where !d.leadsTo.isEmpty {
-                    let s = "\(d.leadsTo) (\(d.wall.rawValue) door)"
+                    let s = "\(d.leadsTo) (\(d.wall.label(in: start.spatialFrame)) door)"
                     if !out.contains(s) { out.append(s) }
                 }
                 for r in start.rooms where r.name.caseInsensitiveCompare(room.name) != .orderedSame {
@@ -5021,10 +5081,14 @@ final class StoryEngine {
             let activeThreadsHeader: String = (start.caseBoard == nil && !start.activeThreads.isEmpty)
                 ? "\nACTIVE THREADS BEFORE: " + start.activeThreads.joined(separator: "; ")
                 : ""
+            let deadlineField: String = !start.ledger.hasActiveCountdown
+                ? "\"deadline\":\"ONLY if THE PLAYER or THE STORY explicitly established a real concrete time limit in this turn (e.g. '20 min: last train leaves', '30 min: shop closes'), write '<minutes> min: <event>'; otherwise empty\"}"
+                : "\"deadline\":\"always empty\"}"
             let threadSchema: String = start.caseBoard == nil
                 ? "\"new_thread\":\"ONLY if the player clearly committed to a new concrete plan, errand, or investigation in this turn, one short phrase (at most 10 words); usually empty\","
-                  + "\"closed_thread\":\"ONLY if one of ACTIVE THREADS BEFORE was just fulfilled or clearly dropped in this turn, repeat its short phrase; usually empty\"}"
-                : "\"new_thread\":\"always empty\",\"closed_thread\":\"always empty\"}"
+                  + "\"closed_thread\":\"ONLY if one of ACTIVE THREADS BEFORE was just fulfilled or clearly dropped in this turn, repeat its short phrase; usually empty\","
+                  + deadlineField
+                : "\"new_thread\":\"always empty\",\"closed_thread\":\"always empty\"," + deadlineField
             let q = "HERE NOW: " + postureList.joined(separator: "; ")
                 + (connectedRooms.isEmpty ? "" : "\nCONNECTED ROOMS: " + connectedRooms.joined(separator: "; "))
                 + "\nIN HAND BEFORE: " + hands.joined(separator: "; ")
@@ -5071,9 +5135,18 @@ final class StoryEngine {
                         continue
                     }
                     func same(_ h: String) -> Bool { Self.similar(h, item) || Continuity.grounded(item, in: Continuity.wordSet(h), share: 0.6) || Continuity.grounded(h, in: Continuity.wordSet(item), share: 0.6) }
-                    if from == "you" { has.removeAll(where: same) } else if handsNow[from] != nil { handsNow[from]?.removeAll(where: same) }
-                    if to == "you" { if !has.contains(where: same) { has.append(clip(item, 60)) } }
-                    else if handsNow[to] != nil, handsNow[to]?.contains(where: same) == false { handsNow[to]?.append(clip(item, 50)) }
+                    // Enforce single-owner prop custody: a transferred item leaves every previous holder.
+                    if to == "you" {
+                        for k in handsNow.keys { handsNow[k]?.removeAll(where: same) }
+                        if !has.contains(where: same) { has.append(clip(item, 60)) }
+                    } else if handsNow[to] != nil {
+                        has.removeAll(where: same)
+                        for k in handsNow.keys where k != to { handsNow[k]?.removeAll(where: same) }
+                        if handsNow[to]?.contains(where: same) == false { handsNow[to]?.append(clip(item, 50)) }
+                    } else {
+                        if from == "you" { has.removeAll(where: same) }
+                        else if handsNow[from] != nil { handsNow[from]?.removeAll(where: same) }
+                    }
                     movedNotes.append(item + ": " + from + " → " + to)
                 }
                 asked.append("What changed hands? → " + (movedNotes.isEmpty ? "nothing" : movedNotes.joined(separator: "; ")))
@@ -5222,6 +5295,21 @@ final class StoryEngine {
                         }
                     }
                 }
+                // Optional dynamic countdown: starts as N/A (silent) and activates ONLY when the story
+                // or player explicitly establishes a concrete time limit in this turn.
+                if !start.ledger.hasActiveCountdown {
+                    let rawDeadline = JSONExtract.text(m["deadline"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                    if !rawDeadline.isEmpty, !Self.echoesPrompt(rawDeadline),
+                       let c = (adventure ?? start).clock,
+                       let parsed = WorldLedger.parseDynamicDeadline(rawDeadline, at: c),
+                       Continuity.grounded(parsed.label, in: words, share: 0.45) {
+                        commit { now in
+                            guard !now.ledger.hasActiveCountdown else { return }
+                            now.ledger.countdown = parsed
+                            filed.append("Countdown started: \(parsed.label) (\(parsed.dueAt - c) min)")
+                        }
+                    }
+                }
                 let mood = ((m["mood"] as? String) ?? "")
                 let answered = ((m["answered"] as? String) ?? "yes")
                 let rawDoing = ((m["doing"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5357,9 +5445,15 @@ final class StoryEngine {
             asked.append("How long did that take? → " + Self.span(lasted) + " (in your words)")
             commit { now in
                 guard let c = now.clock else { return }
-                now.clock = c + lasted
-                now.storyTime = Continuity.storyTime(clock: c + lasted, old: now.storyTime)
-                filed.append("Clock: +" + Self.span(lasted) + ", now " + Continuity.clockText(c + lasted))
+                let next = c + lasted
+                now.clock = next
+                now.storyTime = Continuity.storyTime(clock: next, old: now.storyTime)
+                if let exp = now.ledger.tick(at: next) { filed.append(exp) }
+                let remTag: String = {
+                    guard let cd = now.ledger.countdown, cd.isActive, let rem = cd.remaining(at: next) else { return "" }
+                    return rem > 0 ? " (\(rem)m left)" : " (expired)"
+                }()
+                filed.append("Clock: +" + Self.span(lasted) + ", now " + Continuity.clockText(next) + remTag)
             }
           } else {
             let steps = Self.timeSteps
@@ -5367,17 +5461,23 @@ final class StoryEngine {
                                JSONGrammar.one("passed", from: steps.map(\.0)), 20)
             let said = (tm?["passed"] as? String) ?? ""
             if var minutes = steps.first(where: { $0.0 == said })?.1 {
-                // Hours only pass when the words say so; going somewhere takes at least a few minutes.
+                // Hours only pass when the words say so; moving between rooms takes at least ~2 minutes.
                 let longWords = #"(?i)\b(hours?|sleep|slept|asleep|bed|night|morning|nap|wait(ed|ing)?|later|rest|all day)\b"#
                 if minutes >= 60, playerSaid.range(of: longWords, options: .regularExpression) == nil { minutes = 30 }
                 let moved = !placeBeforeTurn.isEmpty && (adventure?.location ?? "").caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
-                if moved, minutes < 5 { minutes = 5 }
+                if moved, minutes < 2 { minutes = 2 }
                 asked.append("How long did that take? → " + said)
                 commit { now in
                     guard let c = now.clock else { return }
-                    now.clock = c + minutes
-                    now.storyTime = Continuity.storyTime(clock: c + minutes, old: now.storyTime)
-                    filed.append("Clock: +" + Self.span(minutes) + ", now " + Continuity.clockText(c + minutes))
+                    let next = c + minutes
+                    now.clock = next
+                    now.storyTime = Continuity.storyTime(clock: next, old: now.storyTime)
+                    if let exp = now.ledger.tick(at: next) { filed.append(exp) }
+                    let remTag: String = {
+                        guard let cd = now.ledger.countdown, cd.isActive, let rem = cd.remaining(at: next) else { return "" }
+                        return rem > 0 ? " (\(rem)m left)" : " (expired)"
+                    }()
+                    filed.append("Clock: +" + Self.span(minutes) + ", now " + Continuity.clockText(next) + remTag)
                 }
             }
           }
@@ -5816,10 +5916,19 @@ final class StoryEngine {
                 refused.append(h + " (not in this reply)")
                 return false
             }
+            // Single-owner prop custody: a prop currently held by an NPC here stays theirs unless
+            // the player actually took it (`pickedThisTurn`) or received it back (`gotBackThisTurn`).
+            let npcHeld: [String] = ((adventure ?? start).room?.people ?? []).filter { $0.kind == .person }.flatMap(\.holding)
+            let wasPicked = !pickedThisTurn.isEmpty && Self.similar(pickedThisTurn, h)
+            let wasReturned = !gotBackThisTurn.isEmpty && Self.similar(gotBackThisTurn, h)
+            if npcHeld.contains(where: { Self.similar($0, h) || Continuity.grounded($0, in: Continuity.wordSet(h), share: 0.6) || Continuity.grounded(h, in: Continuity.wordSet($0), share: 0.6) }),
+               !wasPicked, !wasReturned {
+                refused.append(h + " (held by someone else here)")
+                return false
+            }
             // A thing on the map (the record on the gramophone, the mugs on the table) stays there
             // unless the player's own words or AI item resolver picked it up.
             let onMap: [String] = (start.room?.objects ?? []).map { Zone.short($0.name) } + (start.room?.people ?? []).flatMap(\.holding)
-            let wasPicked = !pickedThisTurn.isEmpty && Self.similar(pickedThisTurn, h)
             if onMap.contains(where: { Self.similar($0, h) || Continuity.grounded($0, in: Continuity.wordSet(h), share: 0.6) }),
                !wasPicked, !Continuity.grounded(h, in: mineSaid, share: 0.5) {
                 refused.append(h + " (it's in the room, not in your hands)")
@@ -6260,7 +6369,7 @@ final class StoryEngine {
         var prompt = "You direct the physical arrangement of people inside one room of an audio story.\n"
         prompt += "THE ROOM: " + r.name + " (" + r.type + ", \(r.width) × \(r.depth) m)\n"
         prompt += RoomBuilder.layoutSummary(r) + "\n"
-        prompt += "YOU ARE CURRENTLY: " + Fovea.youAt(r, me) + "\n"
+        prompt += "YOU ARE CURRENTLY: " + Fovea.youAt(r, me, frame: a.spatialFrame) + "\n"
         if !peopleRoster.isEmpty {
             prompt += "PEOPLE IN THIS ROOM (use their exact name for 'beside <Name>'):\n" + peopleRoster.joined(separator: "\n") + "\n"
         }

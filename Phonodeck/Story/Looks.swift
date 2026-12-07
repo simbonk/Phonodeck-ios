@@ -230,18 +230,20 @@ enum Looks {
         case .time:
             var l = a.storyTime.isEmpty ? (a.clock.map { Continuity.clockText($0) } ?? "") : a.storyTime
             if l.isEmpty { l = "No time on file: keep it vague." }
-            return Answer(look: look, lines: [l + "."])
+            var out = [l + "."]
+            if let cLine = a.ledger.countdownGroundingLine(at: a.clock) { out.append(cLine) }
+            return Answer(look: look, lines: out)
         case .outside:
             var l: [String] = []
             if let r = a.room {
                 if !r.outside.isEmpty { l.append("Outside: " + Cards.clip(r.outside, 160) + ".") }
-                for w in r.windows where !w.view.isEmpty { l.append("Through the " + w.wall.rawValue + " window: " + Cards.clip(w.view, 100) + ".") }
+                for w in r.windows where !w.view.isEmpty { l.append("Through the " + w.wall.label(in: a.spatialFrame) + " window: " + Cards.clip(w.view, 100) + ".") }
             }
             l += a.facts.filter { $0.range(of: #"(?i)\b(weather|rain|storm|snow|wind|sun|cold|hot|fog)\b"#, options: .regularExpression) != nil }.prefix(2).map { Cards.clip($0, 140) }
             return Answer(look: look, lines: l.isEmpty ? ["Nothing on file about outside: keep it to the weather already told."] : l)
         case .waysOut:
             guard let r = a.room, !r.doors.isEmpty else { return Answer(look: look, lines: ["No doors on the map yet."]) }
-            return Answer(look: look, lines: r.doors.map { "A door in the " + $0.wall.rawValue + " wall" + ($0.leadsTo.isEmpty ? "." : ", to " + $0.leadsTo + ".") })
+            return Answer(look: look, lines: r.doors.map { "A door in the " + $0.wall.label(in: a.spatialFrame) + " wall" + ($0.leadsTo.isEmpty ? "." : ", to " + $0.leadsTo + ".") })
         case .served:
             var l: [String] = []
             if let d = Cards.placeCard(a)?.desc, !d.isEmpty { l.append(a.location + ": " + Cards.clip(d, 200)) }

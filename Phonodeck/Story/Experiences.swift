@@ -93,10 +93,10 @@ enum CuratedExperiences {
                     id: "orbital_decay",
                     title: "The Bridge Briefing",
                     hook: "A tiny wooden glider from uncontacted Caldera IV has 18 minutes before upper-atmosphere shear tears it apart, and the non-interference charter forbids exposing the Meridian.",
-                    detail: "A direct rescue or raw tractor beam would expose the Meridian and break the non-interference charter—so before anything else, you need Chief Engineer Nadia Koval down in Engineering Deck (north lift) to figure out a hidden way to stabilize the glider.",
+                    detail: "A direct rescue or raw tractor beam would expose the Meridian and break the non-interference charter—so before anything else, you need Chief Engineer Nadia Koval down in Engineering Deck (forward lift) to figure out a hidden way to stabilize the glider.",
                     sourceKind: .person, sourceName: "Commander Tala Reyes", room: "The Bridge", gateKind: .collaborate,
                     trigger: "Ask Tala for options, about using a tractor beam, or what to do next",
-                    pull: "Head down in person to Engineering Deck (north lift) to work out a hidden stabilizer rig with Chief Engineer Nadia Koval.",
+                    pull: "Head down in person to Engineering Deck (forward lift) to work out a hidden stabilizer rig with Chief Engineer Nadia Koval.",
                     objectKeywords: ["datapad", "viewscreen", "tactical"],
                     nextPoles: ["tractor_flare"]
                 ),
@@ -107,7 +107,7 @@ enum CuratedExperiences {
                     detail: "Working together at the console, you reroute reserve power and lock in a hidden fix: timing a gentle deflector cushion inside the storm's natural upper-atmosphere ion flare so anyone below sees only a faint aurora! Nadia starts charging the capacitors and links control to The Bridge, warning she still needs Dr. Emil Sato's exact glider bio-telemetry lock from Sensor Bay before pulling blind.",
                     sourceKind: .person, sourceName: "Chief Engineer Nadia Koval", room: "Engineering Deck", gateKind: .collaborate,
                     trigger: "Help Nadia reroute power, check or work the deflector console, or ask how to disguise or steady the pull unseen",
-                    pull: "Nadia stays here keeping the aurora capacitors charged and piped to The Bridge—head next to Dr. Emil Sato in Sensor Bay (back via The Bridge, west door) to get the bio-scans and glider lock, with no need to hike back down to Engineering afterward.",
+                    pull: "Nadia stays here keeping the aurora capacitors charged and piped to The Bridge—head next to Dr. Emil Sato in Sensor Bay (back via The Bridge, port door) to get the bio-scans and glider lock, with no need to hike back down to Engineering afterward.",
                     objectKeywords: ["deflector", "console", "relay", "core", "power"],
                     nextPoles: ["pilot_motive"]
                 ),
@@ -124,17 +124,17 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Nadia's aurora-masked deflector cushion steadies the wooden glider's wings unseen inside the ion flare while the Captain talks the young mother and her feverish child safely down over Emil's open coastal weather channel as a distant weather tower, guiding them to a safe landing beside the island clinic lanterns as the Meridian slips silently back into high orbit unseen!",
-            signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (north lift) for Nadia, then Sensor Bay (west door) for Emil."
+            signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (forward lift) for Nadia, then Sensor Bay (port door) for Emil."
         )
     }
 
     static var quietOrbitDossier: WorldDossier {
         WorldDossier(
-            voiceAndVocabulary: "Calm, crisp 24th-century deep-space survey command. Use grounded orbital terms (non-interference charter, orbital decay, deflector harmonics, bio-telemetry, shortwave weather channel). Keep banter warm and professional, never cheesy technobabble.",
+            voiceAndVocabulary: "Calm, crisp 24th-century deep-space survey command. Use grounded orbital terms (non-interference charter, orbital decay, deflector harmonics, bio-telemetry, shortwave weather channel) and shipboard directions (forward/aft/port/starboard, never north/south/east/west). Keep banter warm and professional, never cheesy technobabble.",
             realismFacts: [
                 "It is the year 2342 aboard the deep-space survey vessel Meridian, holding silent orbit above the uncontacted ocean world Caldera IV.",
                 "The Meridian operates under a strict non-interference charter prohibiting exposure to pre-FTL civilizations.",
-                "The Bridge connects via the north lift to Engineering Deck (Chief Engineer Nadia Koval) and via the west door to Sensor Bay (Dr. Emil Sato)."
+                "The Bridge connects via the forward lift to Engineering Deck (Chief Engineer Nadia Koval) and via the port door to Sensor Bay (Dr. Emil Sato)."
             ],
             characters: [
                 .init(name: "Commander Tala Reyes", role: "First Officer", room: "The Bridge",
@@ -367,7 +367,7 @@ enum CuratedExperiences {
         e.vibe = "Thoughtful, hopeful, diplomatic sci-fi command, wholesome"
         e.who = "The Captain of the interstellar survey ship Meridian, calm under pressure and trusted by your small crew"
         e.traits = "Decisive, empathetic, and mindful of the non-interference charter"
-        e.place = "The sleek, softly lit Bridge of the survey ship Meridian, with a wide orbital viewscreen over storm-swirled Caldera IV, humming helm consoles, a north lift to Engineering Deck, and a west door to the Sensor Bay"
+        e.place = "The sleek, softly lit Bridge of the survey ship Meridian, with a wide orbital viewscreen over storm-swirled Caldera IV, humming helm consoles, a forward lift to Engineering Deck, and a port door to the Sensor Bay"
         e.goal = "Gather reports from the Bridge, Engineering Deck, and Sensor Bay, uncover why the primitive glider is up there, and command a safe rescue without exposing your ship"
         e.allies = "Commander Tala Reyes (First Officer, pragmatic and careful with non-interference protocol), Helmsman Oren Pike (warm and alert at the helm), Chief Engineer Nadia Koval (blunt, brilliant problem-solver down on Engineering Deck), Dr. Emil Sato (curious, compassionate science officer in the Sensor Bay)"
         e.play = "Multi-room guided adventure, dialogue and command decisions"

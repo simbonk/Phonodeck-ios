@@ -852,7 +852,8 @@ struct CaseBoard: Codable, Hashable {
         \(castLines)
 
         Output ONLY one JSON object matching this exact schema:
-        {"objective":"one clear sentence summarizing the story","poles":[{"id":"short_id","title":"spoiler-free short title","room":"exact place name","holder":"exact character name from CAST","scene":"what is on the surface before discovery","hidden":"the hidden truth or breakthrough discovered here","trigger":"what the player asks or checks to uncover it","next_step":"sends the player to ONLY the single next room/person in order (never two options)","next":["next_id"]}],"finale":"what happens once all discoveries are in and the player makes their final call"}
+        {"objective":"one clear sentence summarizing the story","countdown_minutes":0,"countdown_label":"","spatial_frame":"compass or shipboard","poles":[{"id":"short_id","title":"spoiler-free short title","room":"exact place name","holder":"exact character name from CAST","scene":"what is on the surface before discovery","hidden":"the hidden truth or breakthrough discovered here","trigger":"what the player asks or checks to uncover it","next_step":"sends the player to ONLY the single next room/person in order (never two options)","next":["next_id"]}],"finale":"what happens once all discoveries are in and the player makes their final call"}
+        Note: set countdown_minutes to the real time limit in minutes (e.g. 20) and countdown_label to what happens when time runs out ONLY if the premise has a real ticking clock; otherwise leave countdown_minutes 0 and countdown_label empty. Use "shipboard" for spatial_frame ONLY on a starship, vessel, or submarine; otherwise "compass".
         The form:
         """
     }
@@ -941,5 +942,27 @@ struct CaseBoard: Codable, Hashable {
             readyThreshold: clues.count,
             finalePrompt: finaleText
         )
+    }
+
+    /// Extracts optional world-ledger countdown and spatial frame from a custom blueprint response.
+    @MainActor
+    static func parseBlueprintExtras(_ raw: String, at clock: Int?) -> (countdown: WorldLedger.Countdown?, frame: SpatialFrame?) {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let mins: Int = {
+            if let n = m["countdown_minutes"] as? Int { return n }
+            if let d = m["countdown_minutes"] as? Double { return Int(d.rounded()) }
+            if let s = m["countdown_minutes"] as? String {
+                let digits = s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(while: \.isNumber)
+                return Int(digits) ?? 0
+            }
+            return 0
+        }()
+        let label = JSONExtract.text(m["countdown_label"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let countdown = WorldLedger.makeCountdown(label: label, minutes: mins, at: clock)
+        let frameRaw = JSONExtract.text(m["spatial_frame"]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let frame: SpatialFrame? = frameRaw == "shipboard" ? .shipboard : (frameRaw == "compass" ? .compass : nil)
+        return (countdown, frame)
     }
 }

@@ -2096,6 +2096,122 @@ enum ReadChecks {
                             )
                             check(!aboutCtx.contains("Bakersfield") && aboutCtx.contains("harbor"),
                                   "Fovea.sceneContext must filter speaker's unrelated 'person' bio when Inquiry answers about a third party (b8 t6)")
+                            check(bar26.ledger.isEmpty && bar26.ledger.countdownGroundingLine(at: bar26.clock) == nil && bar26.ledger.situationGroundingLine() == nil,
+                                  "Open-ended Speakeasy must start with N/A empty WorldLedger (zero prompt tokens)")
+                        }
+
+                        // v27: Director's Ledger (optional Game Clock + Live Situation), SpatialFrame.shipboard,
+                        // context-aware affirmative move routing, prebuilt opening rebuild skip, unnamed-player guard.
+                        if var orbit27 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            check(orbit27.spatialFrame == .shipboard, "Quiet Orbit must use SpatialFrame.shipboard")
+                            check(orbit27.ledger.hasActiveCountdown && orbit27.ledger.countdown?.remaining(at: orbit27.clock) == 18,
+                                  "Quiet Orbit must start with an 18-minute authoritative countdown")
+                            check(orbit27.ledger.situation.count == 3, "Quiet Orbit must start with 3 synced Live Situation gauges")
+
+                            let openLead = Fovea.lead(orbit27, input: "Begin.", arrived: false, events: [], kept: [], instruction: true)
+                            check(openLead.contains("18 minutes remaining") && openLead.contains("Live situation"),
+                                  "Opening prompt must include authoritative countdown and live situation: \(openLead)")
+
+                            let orbitGround = GridCheck.grounding(in: orbit27, focused: Fovea.facing(orbit27), detailed: false, showReach: false).joined(separator: "\n")
+                            check(orbitGround.contains("18 minutes remaining") && orbitGround.contains("Live situation"),
+                                  "GridCheck.grounding must include authoritative countdown and live situation: \(orbitGround)")
+                            check(!orbitGround.lowercased().contains("facing north") && !orbitGround.lowercased().contains("facing south"),
+                                  "Shipboard grounding must not emit compass facing words: \(orbitGround)")
+
+                            let orbitItems = Fovea.items(orbit27, input: "look around", asking: true).map(\.text).joined(separator: "\n")
+                            check(orbitItems.contains("forward") && orbitItems.contains("port") && !orbitItems.contains("north wall") && !orbitItems.contains("west wall"),
+                                  "Shipboard Fovea.items must label doors forward/port instead of north/west: \(orbitItems)")
+
+                            let timeAns = Looks.answer(L(kind: .time), in: orbit27).text
+                            check(timeAns.contains("18 minutes remaining"), "Looks .time must surface active countdown: \(timeAns)")
+                            let roomAns = Looks.answer(L(kind: .room), in: orbit27).text
+                            check(roomAns.contains("forward") && roomAns.contains("port"), "Looks .room must use shipboard door labels: \(roomAns)")
+
+                            // Clock tick + expiration on sleep/stall + CaseBoard sync/resolution back to N/A.
+                            if let baseClock = orbit27.clock {
+                                check(orbit27.ledger.tick(at: baseClock + 2) == nil && orbit27.ledger.countdown?.remaining(at: baseClock + 2) == 16,
+                                      "Advancing clock by +2 min must leave 16 minutes remaining")
+                                let expNote = orbit27.ledger.tick(at: baseClock + 480)
+                                check(expNote != nil && orbit27.ledger.countdown?.expired == true,
+                                      "Sleeping +8 hours must expire the 18-minute countdown")
+                                let expGround = orbit27.ledger.countdownGroundingLine(at: baseClock + 480) ?? ""
+                                check(expGround.contains("DEADLINE EXPIRED"), "Expired countdown grounding must warn DEADLINE EXPIRED: \(expGround)")
+                            }
+                            if var b27 = orbit27.caseBoard {
+                                _ = b27.discover(id: "tractor_flare")
+                                orbit27.ledger.sync(with: b27)
+                                check(orbit27.ledger.situation.first(where: { $0.id == "deflector" })?.settled == true,
+                                      "Syncing after tractor_flare must mark Deflector Rig settled")
+                                b27.resolved = true
+                                orbit27.ledger.sync(with: b27)
+                                check(!orbit27.ledger.hasActiveCountdown && orbit27.ledger.countdownGroundingLine(at: orbit27.clock) == nil,
+                                      "Resolving the mission must clear countdown back to N/A")
+                            }
+
+                            // Dynamic deadline parser (zero regex).
+                            let dyn = WorldLedger.parseDynamicDeadline("20 min: last train leaves", at: 1320)
+                            check(dyn?.dueAt == 1340 && dyn?.label == "last train leaves",
+                                  "parseDynamicDeadline must parse '20 min: last train leaves' cleanly")
+                            check(WorldLedger.parseDynamicDeadline("N/A", at: 1320) == nil
+                                  && WorldLedger.parseDynamicDeadline("", at: 1320) == nil
+                                  && WorldLedger.parseDynamicDeadline("always empty", at: 1320) == nil,
+                                  "parseDynamicDeadline must reject N/A / empty values")
+
+                            // Turn 3 context-aware affirmative move-invitation routing.
+                            let inviteReply = "She gestures toward the forward lift. \"Are you ready to go down there with me?\""
+                            check(!TurnRouter.canFastStay(input: "Yes.", parts: (did: "", said: "Yes."), lastReply: inviteReply, in: orbit27),
+                                  "canFastStay must NOT blind-stay 'Yes.' when NPC just asked a move invitation")
+                            check(TurnRouter.canFastStay(input: "Engage.", parts: (did: "", said: "Engage."), lastReply: "Oren waits at the helm.", in: orbit27),
+                                  "canFastStay must still allow bare command 'Engage.' with no open question or heading")
+                            if let ti = orbit27.whereabouts.firstIndex(where: { $0.name.contains("Tala") }) {
+                                orbit27.whereabouts[ti].heading = "Engineering Deck"
+                            }
+                            check(!TurnRouter.canFastStay(input: "Ready.", parts: (did: "", said: "Ready."), lastReply: "Tala stands by the lift.", in: orbit27),
+                                  "canFastStay must NOT blind-stay when an engaged NPC has an active heading")
+                            let mvPrompt = TurnRouter.movePrompt(in: orbit27, input: "Yes.", parts: (did: "", said: "Yes."), lastReply: inviteReply)
+                            check(mvPrompt.contains("ACTIVE HEADING:") && mvPrompt.contains("Are you ready to go down there with me?"),
+                                  "TurnRouter.movePrompt must include ACTIVE HEADING and move-invitation context")
+                            let cp27 = StoryEngine.companionPrompt(
+                                currentLocation: "The Bridge",
+                                destination: "Engineering Deck",
+                                input: "Yes.",
+                                presentCards: orbit27.cast.filter { $0.name.contains("Tala") },
+                                engagedNames: ["Commander Tala Reyes"],
+                                destinationPeople: ["Chief Engineer Nadia Koval"],
+                                lastReply: inviteReply
+                            )
+                            let vp27 = StoryEngine.verifyCompanionsPrompt(
+                                currentLocation: "The Bridge",
+                                destination: "Engineering Deck",
+                                input: "Yes.",
+                                proposedCompanions: ["Commander Tala Reyes"],
+                                destinationPeople: ["Chief Engineer Nadia Koval"],
+                                lastReply: inviteReply
+                            )
+                            check(cp27.contains("PREVIOUS NPC LINE:") && vp27.contains("PREVIOUS NPC LINE:"),
+                                  "Companion prompts must carry PREVIOUS NPC LINE so 'Yes.' brings inviting Tala along")
+
+                            // Prebuilt Turn-0 opening rebuild skip & unnamed-player dictation guard.
+                            check(StoryEngine.shouldSkipPrebuiltOpeningRebuild(playerSaid: "", room: orbit27.room, location: orbit27.location),
+                                  "Prebuilt Turn-0 opening with built room must skip redundant legacy rebuild")
+                            check(!StoryEngine.shouldSkipPrebuiltOpeningRebuild(playerSaid: "Status report.", room: orbit27.room, location: orbit27.location),
+                                  "Normal player turn must NOT skip rebuild")
+                            let sysUnnamed = Fovea.system(orbit27, nameless: false, playerNamed: false, age: 0)
+                            check(sysUnnamed.contains("NEVER adopt a misheard proper name") && sysUnnamed.contains("forward, aft, starboard, port"),
+                                  "Fovea.system must guard unnamed players against dictation mishears and enforce shipboard directions")
+                            let sysNamed = Fovea.system(orbit27, nameless: false, playerNamed: true, age: 0)
+                            check(!sysNamed.contains("NEVER adopt a misheard proper name"),
+                                  "Fovea.system must omit unnamed-player guard once player name is set")
+
+                            // Custom blueprint extras parsing.
+                            let extrasJSON = "{\"countdown_minutes\":25,\"countdown_label\":\"hull seal fails\",\"spatial_frame\":\"shipboard\"}"
+                            let parsedExtras = CaseBoard.parseBlueprintExtras(extrasJSON, at: 1200)
+                            check(parsedExtras.countdown?.dueAt == 1225 && parsedExtras.countdown?.label == "hull seal fails" && parsedExtras.frame == .shipboard,
+                                  "CaseBoard.parseBlueprintExtras must parse countdown and shipboard spatial_frame")
+                        }
+                        if let dli27 = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            check(dli27.spatialFrame == .compass && dli27.ledger.hasActiveCountdown,
+                                  "Warlencourt must keep SpatialFrame.compass and start with its active barrage countdown")
                         }
                     }
                 }
