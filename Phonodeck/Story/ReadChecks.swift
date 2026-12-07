@@ -2000,7 +2000,7 @@ enum ReadChecks {
                                 eng26.whereabouts[i].engaged = isNadia
                                 if eng26.whereabouts[i].name.contains("Tala") || eng26.whereabouts[i].name.contains("Oren") {
                                     eng26.whereabouts[i].leftAt = "The Bridge"
-                                    eng26.whereabouts[i].place = .room("The Bridge")
+                                    eng26.whereabouts[i].place = .inRoom("The Bridge")
                                 }
                             }
                             if let engIdx = eng26.rooms.firstIndex(where: { $0.name == "Engineering Deck" }),
