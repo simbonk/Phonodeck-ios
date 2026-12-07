@@ -48,6 +48,17 @@ struct WorldDossier: Codable, Hashable, Sendable {
             self.backstory = backstory
             self.ties = ties
         }
+        enum CodingKeys: String, CodingKey {
+            case id, name, role, room, looks, wears, voice, habit, wants, backstory, ties
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
+            id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+            name = s(.name); role = s(.role); room = s(.room); looks = s(.looks); wears = s(.wears)
+            voice = s(.voice); habit = s(.habit); wants = s(.wants); backstory = s(.backstory); ties = s(.ties)
+        }
     }
 
     /// Short, concrete period/technical speech and texture rules injected into `Fovea.system`
@@ -61,6 +72,30 @@ struct WorldDossier: Codable, Hashable, Sendable {
     /// Optional author/director notes on tone, authenticity, and pacing.
     var directorNotes: String = ""
 
+    enum CodingKeys: String, CodingKey {
+        case voiceAndVocabulary, realismFacts, characters, directorNotes
+    }
+
+    init(
+        voiceAndVocabulary: String = "",
+        realismFacts: [String] = [],
+        characters: [CharacterSheet] = [],
+        directorNotes: String = ""
+    ) {
+        self.voiceAndVocabulary = voiceAndVocabulary
+        self.realismFacts = realismFacts
+        self.characters = characters
+        self.directorNotes = directorNotes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        voiceAndVocabulary = (try? c.decodeIfPresent(String.self, forKey: .voiceAndVocabulary)) ?? ""
+        realismFacts = (try? c.decodeIfPresent([String].self, forKey: .realismFacts)) ?? []
+        characters = (try? c.decodeIfPresent([CharacterSheet].self, forKey: .characters)) ?? []
+        directorNotes = (try? c.decodeIfPresent(String.self, forKey: .directorNotes)) ?? ""
+    }
+
     var isEmpty: Bool {
         voiceAndVocabulary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && realismFacts.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -72,7 +107,7 @@ struct WorldDossier: Codable, Hashable, Sendable {
 /// The set-up for an experience: everything the player chooses before the world is built.
 /// This is also the shareable file format: export it, send it to a friend, and they import it.
 struct Experience: Codable, Identifiable, Hashable {
-    var format = 3
+    var format = 4
     var id = UUID()
     var title = ""
     var author = ""
@@ -101,12 +136,15 @@ struct Experience: Codable, Identifiable, Hashable {
     var caseBoard: CaseBoard? = nil
     /// Optional author-painted realism dossier (period voice, historical/technical facts, character sheets).
     var dossier: WorldDossier? = nil
+    /// Optional global simulation blueprint (calendar/clock, scheduled events, dynamic alliances,
+    /// epistemic knowledge facts, and reactive NPC triggers) carried inside `.phonodeck` files.
+    var blueprint: WorldBlueprint? = nil
     /// When a story writer saves a customized copy of a built-in prebuilt world, remembers the
     /// underlying prebuilt template ID so fast ~3s launch still works with all author edits applied.
     var basePrebuiltID: UUID? = nil
 
     enum CodingKeys: String, CodingKey {
-        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard, dossier, basePrebuiltID
+        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard, dossier, blueprint, basePrebuiltID
     }
 
     init() {}
@@ -123,6 +161,7 @@ struct Experience: Codable, Identifiable, Hashable {
         minutes = (try? c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 20
         caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
         dossier = try? c.decodeIfPresent(WorldDossier.self, forKey: .dossier)
+        blueprint = try? c.decodeIfPresent(WorldBlueprint.self, forKey: .blueprint)
         basePrebuiltID = try? c.decodeIfPresent(UUID.self, forKey: .basePrebuiltID)
     }
 

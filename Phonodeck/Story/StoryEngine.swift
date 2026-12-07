@@ -1069,8 +1069,6 @@ final class StoryEngine {
                 let fresh = importedBoard.resetForExport()
                 a.caseBoard = fresh
                 a.setup.caseBoard = fresh
-                adventure = a
-                library.save(a)
             } else if !e.simulator, source == nil, a.cast.contains(where: { !$0.isPlayer }) {
                 stage = "Mapping the story poles"
                 let bq = CaseBoard.blueprintPrompt(adventure: a)
@@ -1084,12 +1082,24 @@ final class StoryEngine {
                     let extras = CaseBoard.parseBlueprintExtras(braw, at: a.clock)
                     if let cd = extras.countdown { a.ledger.countdown = cd }
                     if let fr = extras.frame { a.spatialFrame = fr }
-                    a.ledger.sync(with: generated)
-                    adventure = a
-                    library.save(a)
                 }
                 stage = ""
             }
+            if let bp = e.blueprint {
+                let freshBP = bp.resetForExport()
+                if let cfg = freshBP.clock {
+                    a.clock = cfg.startMinute
+                    a.storyTime = Continuity.storyTime(clock: cfg.startMinute, old: cfg.startDate)
+                    a.spatialFrame = cfg.spatialFrame
+                }
+                a.ledger.load(blueprint: freshBP, baseClock: a.clock)
+                a.setup.blueprint = freshBP
+            }
+            if let b = a.caseBoard {
+                a.ledger.sync(with: b)
+            }
+            adventure = a
+            library.save(a)
             forge.reach(forge.stages.count - 1)
 
             var told = ending?.recap ?? ""
@@ -1777,6 +1787,30 @@ final class StoryEngine {
         library.save(a)
     }
 
+    /// Live Director control: pushes the global clock forward, ticks deadlines, and queues any
+    /// newly reached scheduled events for immediate reaction on the next turn.
+    func advanceWorldClock(by minutes: Int) {
+        guard minutes > 0, var a = adventure, let c = a.clock else { return }
+        let next = c + minutes
+        a.clock = next
+        a.storyTime = Continuity.storyTime(clock: next, old: a.storyTime)
+        _ = a.ledger.tick(at: next)
+        adventure = a
+        library.save(a)
+    }
+
+    /// Live Director control: arms/disarms a reactive NPC trigger during playtesting.
+    func toggleTrigger(id: String) {
+        guard var a = adventure,
+              let idx = a.ledger.triggers.firstIndex(where: { $0.id == id }) else { return }
+        a.ledger.triggers[idx].enabled.toggle()
+        if a.ledger.triggers[idx].enabled {
+            a.ledger.triggers[idx].fired = false
+        }
+        adventure = a
+        library.save(a)
+    }
+
     /// Kept free in every prompt, because token counts here are estimates.
     static let safetyTokens = 96
     /// A talk turn's word-for-word history: the last 8 messages (4 full exchanges), up to ~950 tokens.
@@ -1789,7 +1823,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v27"
+    static let build = "build 2026-12-07-ai-polish-v28"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -3426,7 +3460,15 @@ final class StoryEngine {
 
         // 2. Settle scene transitions & cast arrivals (gated directly by AI TurnRouter).
         let moment = ""
-        if let pickedNow { extra.append("THE PLAYER PICKS UP THE " + pickedNow.uppercased() + " and is holding it now: show them doing it in this reply.") }
+        if let pickedNow {
+            extra.append("THE PLAYER PICKS UP THE " + pickedNow.uppercased() + " and is holding it now: show them doing it in this reply.")
+            let hereNow = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+            let itemRes = a.ledger.evaluateTriggers(when: .takesItem, target: pickedNow, room: a.location, presentPeople: hereNow, carrying: a.carrying)
+            if !itemRes.directives.isEmpty {
+                extra += itemRes.directives
+                step("Rule fired → " + itemRes.firedTitles.joined(separator: ", "))
+            }
+        }
         for hand in handedOverThisTurn {
             let recCard = a.cast.first { $0.name.caseInsensitiveCompare(hand.recipient) == .orderedSame }
             let whoCall = recCard.map { (!a.nameless || $0.known || $0.byPlayer) ? $0.name : Continuity.roleLabel($0.role.isEmpty ? $0.name : $0.role) } ?? hand.recipient
@@ -3448,6 +3490,26 @@ final class StoryEngine {
                 stage = "Deciding the next scene"
                 transition = await decideSceneTransition(a, read: read, input: input)
                 guard !Task.isCancelled else { adventure = snapshot; return }
+                // Evaluate deterministic standing exit rules (e.g., a guard blocking a doorway without a pass)
+                // BEFORE moving the player out of the room.
+                if var tr = transition, tr.mode != .stay {
+                    let hereNow = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+                    let exitRes = a.ledger.evaluateTriggers(
+                        when: .approachesExit,
+                        target: tr.place + " " + input,
+                        room: a.location,
+                        presentPeople: hereNow,
+                        carrying: a.carrying
+                    )
+                    if !exitRes.directives.isEmpty {
+                        extra += exitRes.directives
+                        step("Rule fired → " + exitRes.firedTitles.joined(separator: ", "))
+                    }
+                    if exitRes.blockedExit {
+                        tr.mode = .stay
+                        transition = tr
+                    }
+                }
                 if let tr = transition {
                     switch tr.mode {
                     case .stay:
@@ -3574,6 +3636,19 @@ final class StoryEngine {
                 }
                 // Resolve any errand targeting the room the player just walked into.
                 _ = CastMap.advanceErrands(&a)
+                // Evaluate any standing rules triggered on entering this room.
+                let arrivedHereNames = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+                let enterRes = a.ledger.evaluateTriggers(
+                    when: .entersRoom,
+                    target: a.location,
+                    room: a.location,
+                    presentPeople: arrivedHereNames,
+                    carrying: a.carrying
+                )
+                if !enterRes.directives.isEmpty {
+                    extra += enterRes.directives
+                    step("Rule fired → " + enterRes.firedTitles.joined(separator: ", "))
+                }
             } else {
                 // Player stayed in the same room: expire stale unacted headings and advance offscreen errands (0 LLM calls).
                 CastMap.tickHeadings(&a)
@@ -4150,6 +4225,41 @@ final class StoryEngine {
                 let cons = cd.consequence.isEmpty ? "the window has closed" : cd.consequence
                 events.append("DEADLINE PASSED (\(cd.remainingText(at: a.clock) ?? "time up")): \(cd.label) is already past—\(cons). Show the honest aftermath/consequence instead of pretending minutes are still left.")
             }
+            // Scheduled world events & reactive NPC triggers (topic mentions, first meet).
+            _ = a.ledger.advanceEvents(at: a.clock)
+            let dueAlerts = a.ledger.drainEventAlerts()
+            if !dueAlerts.isEmpty {
+                events += dueAlerts
+                step("Scheduled event → " + dueAlerts.joined(separator: "; "))
+            }
+            let hereForTriggers = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+            if !hidden && !input.isEmpty {
+                let topicRes = a.ledger.evaluateTriggers(
+                    when: .mentionsTopic,
+                    target: input,
+                    room: a.location,
+                    presentPeople: hereForTriggers,
+                    carrying: a.carrying
+                )
+                if !topicRes.directives.isEmpty {
+                    events += topicRes.directives
+                    step("Rule fired → " + topicRes.firedTitles.joined(separator: ", "))
+                }
+            }
+            if !partnerNow.isEmpty {
+                let meetRes = a.ledger.evaluateTriggers(
+                    when: .onFirstMeet,
+                    target: partnerNow,
+                    room: a.location,
+                    presentPeople: hereForTriggers,
+                    carrying: a.carrying
+                )
+                if !meetRes.directives.isEmpty {
+                    events += meetRes.directives
+                    step("Rule fired → " + meetRes.firedTitles.joined(separator: ", "))
+                }
+            }
+            adventure?.ledger = a.ledger
             if arrivedNow, !executingFinaleThisTurn {
                 if returningToVisitedRoom {
                     if !partnerNow.isEmpty {
@@ -6336,6 +6446,17 @@ final class StoryEngine {
             now.facts = facts
         }
         guard var now = adventure, now.id == start.id else { return }
+        if !now.ledger.knowledge.isEmpty {
+            let hereNames = now.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: now)?.name ?? $0.name }
+            let spread = now.ledger.propagateKnowledge(
+                spokenText: playerSaid + " " + reply,
+                speaker: focus,
+                presentPeople: hereNames
+            )
+            if !spread.isEmpty {
+                filed += spread
+            }
+        }
         if !now.location.isEmpty {
             now.placeSeen[now.location.lowercased()] = now.playerTurns
             if let c = now.clock { now.placeClock[now.location.lowercased()] = c }

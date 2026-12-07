@@ -116,27 +116,27 @@ struct CaseClue: Codable, Hashable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        title = try c.decode(String.self, forKey: .title)
-        hook = try c.decodeIfPresent(String.self, forKey: .hook) ?? ""
-        detail = try c.decode(String.self, forKey: .detail)
-        hint = try c.decodeIfPresent(String.self, forKey: .hint) ?? ""
-        sourceKind = try c.decode(SourceKind.self, forKey: .sourceKind)
-        sourceName = try c.decode(String.self, forKey: .sourceName)
-        room = try c.decodeIfPresent(String.self, forKey: .room) ?? ""
-        gateKind = try c.decode(GateKind.self, forKey: .gateKind)
-        gateTarget = try c.decodeIfPresent(String.self, forKey: .gateTarget) ?? ""
-        trigger = try c.decodeIfPresent(String.self, forKey: .trigger) ?? ""
-        pull = try c.decodeIfPresent(String.self, forKey: .pull) ?? ""
-        objectKeywords = try c.decodeIfPresent([String].self, forKey: .objectKeywords) ?? []
-        nextPoles = try c.decodeIfPresent([String].self, forKey: .nextPoles) ?? []
-        if let decodedStage = try c.decodeIfPresent(Stage.self, forKey: .stage) {
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        hook = (try? c.decodeIfPresent(String.self, forKey: .hook)) ?? ""
+        detail = (try? c.decodeIfPresent(String.self, forKey: .detail)) ?? ""
+        hint = (try? c.decodeIfPresent(String.self, forKey: .hint)) ?? ""
+        sourceKind = (try? c.decodeIfPresent(SourceKind.self, forKey: .sourceKind)) ?? .person
+        sourceName = (try? c.decodeIfPresent(String.self, forKey: .sourceName)) ?? ""
+        room = (try? c.decodeIfPresent(String.self, forKey: .room)) ?? ""
+        gateKind = (try? c.decodeIfPresent(GateKind.self, forKey: .gateKind)) ?? .collaborate
+        gateTarget = (try? c.decodeIfPresent(String.self, forKey: .gateTarget)) ?? ""
+        trigger = (try? c.decodeIfPresent(String.self, forKey: .trigger)) ?? ""
+        pull = (try? c.decodeIfPresent(String.self, forKey: .pull)) ?? ""
+        objectKeywords = (try? c.decodeIfPresent([String].self, forKey: .objectKeywords)) ?? []
+        nextPoles = (try? c.decodeIfPresent([String].self, forKey: .nextPoles)) ?? []
+        if let decodedStage = try? c.decodeIfPresent(Stage.self, forKey: .stage) {
             stage = decodedStage
         } else {
-            let disc = try c.decodeIfPresent(Bool.self, forKey: .discovered) ?? false
+            let disc = (try? c.decodeIfPresent(Bool.self, forKey: .discovered)) ?? false
             stage = disc ? .resolved : .unseen
         }
-        needsRedelivery = try c.decodeIfPresent(Bool.self, forKey: .needsRedelivery) ?? false
+        needsRedelivery = (try? c.decodeIfPresent(Bool.self, forKey: .needsRedelivery)) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -234,14 +234,14 @@ struct CaseBoard: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        objective = try c.decode(String.self, forKey: .objective)
-        clues = try c.decode([CaseClue].self, forKey: .clues)
-        readyThreshold = try c.decode(Int.self, forKey: .readyThreshold)
-        finalePrompt = try c.decode(String.self, forKey: .finalePrompt)
-        signpost = try c.decodeIfPresent(String.self, forKey: .signpost) ?? ""
-        resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved) ?? false
-        warnedEarlyAction = try c.decodeIfPresent(Bool.self, forKey: .warnedEarlyAction) ?? false
-        finaleAttempts = try c.decodeIfPresent(Int.self, forKey: .finaleAttempts) ?? 0
+        objective = (try? c.decodeIfPresent(String.self, forKey: .objective)) ?? ""
+        clues = (try? c.decodeIfPresent([CaseClue].self, forKey: .clues)) ?? []
+        readyThreshold = (try? c.decodeIfPresent(Int.self, forKey: .readyThreshold)) ?? max(1, clues.count)
+        finalePrompt = (try? c.decodeIfPresent(String.self, forKey: .finalePrompt)) ?? ""
+        signpost = (try? c.decodeIfPresent(String.self, forKey: .signpost)) ?? ""
+        resolved = (try? c.decodeIfPresent(Bool.self, forKey: .resolved)) ?? false
+        warnedEarlyAction = (try? c.decodeIfPresent(Bool.self, forKey: .warnedEarlyAction)) ?? false
+        finaleAttempts = (try? c.decodeIfPresent(Int.self, forKey: .finaleAttempts)) ?? 0
     }
 
     var discoveredClues: [CaseClue] { clues.filter(\.discovered) }

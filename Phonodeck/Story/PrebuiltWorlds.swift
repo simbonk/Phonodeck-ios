@@ -251,6 +251,12 @@ enum PrebuiltWorlds {
         a.rooms = [room] + extraRooms
         a.roomID = room.id
         a.caseBoard = setup.caseBoard?.resetForExport() ?? caseBoard
+        if let bp = setup.blueprint {
+            a.ledger.load(blueprint: bp, baseClock: a.clock)
+            if let frame = bp.clock?.spatialFrame {
+                a.spatialFrame = frame
+            }
+        }
         if let b = a.caseBoard {
             a.ledger.sync(with: b)
         }

@@ -69,10 +69,14 @@ enum Fovea {
 
     static func whenWhere(_ a: Adventure) -> String {
         var parts: [String] = []
-        let y = year(a)
-        if !y.isEmpty { parts.append(y) }
-        if !a.storyTime.isEmpty { parts.append(a.storyTime) }
-        else if let c = a.clock { parts.append(Continuity.clockText(c)) }
+        if let cfg = a.ledger.clockConfig, !cfg.startDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append(cfg.formattedDateTime(clock: a.clock))
+        } else {
+            let y = year(a)
+            if !y.isEmpty { parts.append(y) }
+            if !a.storyTime.isEmpty { parts.append(a.storyTime) }
+            else if let c = a.clock { parts.append(Continuity.clockText(c)) }
+        }
         parts.append(a.location.isEmpty ? "On the move, somewhere new" : a.location)
         return parts.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }.joined(separator: ". ") + "."
     }

@@ -2,10 +2,14 @@ import Foundation
 import SwiftUI
 
 /// Central, optional "Director's Ledger" for world-level coherence alongside `CastMap` and `CaseBoard`:
-/// - **Countdown Clock** (`N/A` / `nil` by default in casual hangouts; pinned deterministically to `Adventure.clock` when active)
-/// - **Live Situation Gauges** (1–3 crisp ground-truth pills updated deterministically as story beats settle)
+/// - **Global Date & Clock** (`clockConfig`, with day rollover and optional manual advance)
+/// - **Countdown & Scheduled Events** (`N/A` / silent by default; pinned deterministically to `Adventure.clock`)
+/// - **Live Situation Gauges** (1–3 crisp ground-truth pills synced with `CaseBoard` progress)
+/// - **Dynamic Alliances & Relationships** (how characters feel about each other & the player)
+/// - **Epistemic Knowledge** (who knows which secrets and who does NOT know them yet)
+/// - **Reactive NPC Triggers** (deterministic standing orders like a guard blocking a doorway)
 ///
-/// When both are empty (`isEmpty == true`), the ledger emits zero prompt tokens and stays hidden in the UI.
+/// When all buckets are empty (`isEmpty == true`), the ledger emits zero prompt tokens and stays hidden in the UI.
 struct WorldLedger: Codable, Hashable, Sendable {
     struct Countdown: Codable, Hashable, Sendable {
         /// What happens at `dueAt` (e.g. "glider enters upper-atmosphere shear").
@@ -56,22 +60,162 @@ struct WorldLedger: Codable, Hashable, Sendable {
     var countdown: Countdown? = nil
     /// Optional 1–3 high-level world/mission state gauges. Empty = N/A (silent, zero prompt tokens).
     var situation: [SituationItem] = []
+    /// Optional global calendar & navigation config from `WorldBlueprint`.
+    var clockConfig: WorldClockConfig? = nil
+    /// Optional timed world events evaluated deterministically against `Adventure.clock`.
+    var events: [ScheduledEvent] = []
+    /// Optional living relationship / alliance graph between characters (and "You").
+    var relationships: [RelationshipEdge] = []
+    /// Optional epistemic ledger tracking who knows which facts/secrets.
+    var knowledge: [KnowledgeFact] = []
+    /// Optional reactive NPC standing rules / triggers (e.g. guard at the door).
+    var triggers: [WorldTrigger] = []
+    /// World state flags set by triggers, clue discoveries, or mission resolution.
+    var flags: [String] = []
+    /// Queued directives from scheduled events that crossed `triggerAt` between turns.
+    var pendingEventAlerts: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case countdown, situation, clockConfig, events, relationships, knowledge, triggers, flags, pendingEventAlerts
+    }
+
+    init(
+        countdown: Countdown? = nil,
+        situation: [SituationItem] = [],
+        clockConfig: WorldClockConfig? = nil,
+        events: [ScheduledEvent] = [],
+        relationships: [RelationshipEdge] = [],
+        knowledge: [KnowledgeFact] = [],
+        triggers: [WorldTrigger] = [],
+        flags: [String] = [],
+        pendingEventAlerts: [String] = []
+    ) {
+        self.countdown = countdown
+        self.situation = situation
+        self.clockConfig = clockConfig
+        self.events = events
+        self.relationships = relationships
+        self.knowledge = knowledge
+        self.triggers = triggers
+        self.flags = flags
+        self.pendingEventAlerts = pendingEventAlerts
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        countdown = try? c.decodeIfPresent(Countdown.self, forKey: .countdown)
+        situation = (try? c.decodeIfPresent([SituationItem].self, forKey: .situation)) ?? []
+        clockConfig = try? c.decodeIfPresent(WorldClockConfig.self, forKey: .clockConfig)
+        events = (try? c.decodeIfPresent([ScheduledEvent].self, forKey: .events)) ?? []
+        relationships = (try? c.decodeIfPresent([RelationshipEdge].self, forKey: .relationships)) ?? []
+        knowledge = (try? c.decodeIfPresent([KnowledgeFact].self, forKey: .knowledge)) ?? []
+        triggers = (try? c.decodeIfPresent([WorldTrigger].self, forKey: .triggers)) ?? []
+        flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? []
+        pendingEventAlerts = (try? c.decodeIfPresent([String].self, forKey: .pendingEventAlerts)) ?? []
+    }
 
     var hasActiveCountdown: Bool { countdown?.isActive == true }
-    var isEmpty: Bool { !hasActiveCountdown && situation.isEmpty }
+    var hasActiveEvents: Bool { events.contains { !$0.fired && !$0.cancelled } }
+    var isEmpty: Bool {
+        !hasActiveCountdown
+            && situation.isEmpty
+            && events.isEmpty
+            && relationships.isEmpty
+            && knowledge.isEmpty
+            && triggers.isEmpty
+    }
 
-    /// Advances deadline expiration deterministically whenever `Adventure.clock` ticks forward.
-    /// Returns a short trace note if the deadline just expired on this tick.
+    // MARK: - Blueprint Hydration & Flags
+
+    /// Hydrates runtime ledger state from a portable `WorldBlueprint`.
+    mutating func load(blueprint: WorldBlueprint, baseClock: Int?) {
+        if let cfg = blueprint.clock {
+            clockConfig = cfg
+        }
+        let origin = baseClock ?? blueprint.clock?.startMinute
+        events = blueprint.events.map { ev in
+            var copy = ev.resetForExport()
+            copy.triggerAt = copy.resolvedTriggerAt(baseClock: origin)
+            return copy
+        }
+        relationships = blueprint.relationships
+        knowledge = blueprint.knowledge
+        triggers = blueprint.triggers.map { $0.resetForExport() }
+        for f in blueprint.flags { setFlag(f) }
+        // Promote primary deadline event into the live countdown banner if none was manually set.
+        if countdown == nil,
+           let primary = events.first(where: { $0.isPrimaryDeadline && !$0.cancelled }),
+           let due = primary.resolvedTriggerAt(baseClock: origin) {
+            countdown = Countdown(
+                label: primary.title,
+                dueAt: due,
+                consequence: primary.whatHappens
+            )
+        }
+    }
+
+    func hasFlag(_ flag: String) -> Bool {
+        let clean = flag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return false }
+        return flags.contains { $0.caseInsensitiveCompare(clean) == .orderedSame }
+    }
+
+    mutating func setFlag(_ flag: String) {
+        let clean = flag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !hasFlag(clean) else { return }
+        flags.append(clean)
+    }
+
+    // MARK: - Clock, Countdown & Scheduled Events
+
+    /// Advances deadline expiration AND scheduled world events deterministically whenever `Adventure.clock` ticks.
+    /// Returns a short trace note if the primary deadline expired or any scheduled event fired.
     @discardableResult
     mutating func tick(at clock: Int?) -> String? {
-        guard var c = countdown, c.isActive, let clock else { return nil }
-        let rem = c.dueAt - clock
-        if rem <= 0 && !c.expired {
-            c.expired = true
-            countdown = c
-            return "Deadline reached: \(c.label) (\(c.remainingText(at: clock) ?? "time up"))"
+        var notes: [String] = []
+        if var c = countdown, c.isActive, let clock {
+            let rem = c.dueAt - clock
+            if rem <= 0 && !c.expired {
+                c.expired = true
+                countdown = c
+                notes.append("Deadline reached: \(c.label) (\(c.remainingText(at: clock) ?? "time up"))")
+            }
         }
-        return nil
+        let fired = advanceEvents(at: clock)
+        for ev in fired {
+            notes.append("Scheduled event fired: \(ev.title)")
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "; ")
+    }
+
+    /// Evaluates all scheduled events against `clock`, cancelling any gated by active flags and firing due events.
+    @discardableResult
+    mutating func advanceEvents(at clock: Int?) -> [ScheduledEvent] {
+        guard let clock else { return [] }
+        var newlyFired: [ScheduledEvent] = []
+        for idx in events.indices {
+            guard !events[idx].fired, !events[idx].cancelled else { continue }
+            if !events[idx].cancelIfFlag.isEmpty && hasFlag(events[idx].cancelIfFlag) {
+                events[idx].cancelled = true
+                continue
+            }
+            if let due = events[idx].triggerAt, clock >= due {
+                events[idx].fired = true
+                newlyFired.append(events[idx])
+                let desc = events[idx].whatHappens.trimmingCharacters(in: .whitespacesAndNewlines)
+                let alert = "SCHEDULED EVENT NOW (\(Continuity.clockText(clock))): \(events[idx].title) — \(desc.isEmpty ? "it happens right now." : desc)"
+                if !pendingEventAlerts.contains(alert) {
+                    pendingEventAlerts.append(alert)
+                }
+            }
+        }
+        return newlyFired
+    }
+
+    mutating func drainEventAlerts() -> [String] {
+        let out = pendingEventAlerts
+        pendingEventAlerts.removeAll()
+        return out
     }
 
     /// Clears any active countdown back to N/A (e.g. once a mission resolves).
@@ -103,6 +247,131 @@ struct WorldLedger: Codable, Hashable, Sendable {
         return makeCountdown(label: String(right.prefix(80)), minutes: mins, at: clock)
     }
 
+    // MARK: - Reactive NPC Triggers (Deterministic Evaluation)
+
+    struct TriggerResult: Sendable {
+        var directives: [String] = []
+        var blockedExit: Bool = false
+        var firedTitles: [String] = []
+    }
+
+    /// Deterministically checks all armed triggers for an event (door approach, room entry, topic, item, first meet).
+    /// Zero LLM calls, zero prompt tokens while dormant; fires only when all hard conditions match.
+    mutating func evaluateTriggers(
+        when: WorldTrigger.When,
+        target: String,
+        room: String,
+        presentPeople: [String],
+        carrying: [String]
+    ) -> TriggerResult {
+        var result = TriggerResult()
+        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let targetWords = Continuity.wordSet(cleanTarget)
+
+        for idx in triggers.indices {
+            let t = triggers[idx]
+            guard t.enabled, (!t.oneShot || !t.fired), t.when == when else { continue }
+            if !t.requiresFlag.isEmpty && !hasFlag(t.requiresFlag) { continue }
+            if !t.unlessFlag.isEmpty && hasFlag(t.unlessFlag) { continue }
+            if !t.requiresRoom.isEmpty && t.requiresRoom.caseInsensitiveCompare(room) != .orderedSame { continue }
+
+            // Actor check: if the rule belongs to a specific NPC, that NPC must be present here.
+            if !t.actor.isEmpty {
+                let actorFirst = Cards.first(t.actor).lowercased()
+                let present = presentPeople.contains { p in
+                    p.caseInsensitiveCompare(t.actor) == .orderedSame
+                        || Cards.first(p).lowercased() == actorFirst
+                }
+                if !present { continue }
+            }
+
+            // Item absence check (e.g. guard blocks only while player lacks "brass pass").
+            if !t.lacksItem.isEmpty {
+                let neededWords = Continuity.wordSet(t.lacksItem)
+                let hasItem = carrying.contains { item in
+                    item.localizedCaseInsensitiveContains(t.lacksItem)
+                        || Continuity.grounded(t.lacksItem, in: Continuity.wordSet(item), share: 0.6)
+                        || (!neededWords.isEmpty && neededWords.isSubset(of: Continuity.wordSet(item)))
+                }
+                if hasItem { continue }
+            }
+
+            // Target check.
+            let ruleTarget = t.target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !ruleTarget.isEmpty {
+                let matched: Bool = {
+                    if cleanTarget.contains(ruleTarget) || ruleTarget.contains(cleanTarget) && !cleanTarget.isEmpty {
+                        return true
+                    }
+                    let ruleWords = Continuity.wordSet(ruleTarget)
+                    return !ruleWords.isEmpty && Continuity.grounded(ruleTarget, in: targetWords, share: 0.6)
+                }()
+                if !matched { continue }
+            }
+
+            // Trigger fires!
+            triggers[idx].fired = true
+            if !t.setsFlag.isEmpty { setFlag(t.setsFlag) }
+            if t.blocksExit && when == .approachesExit { result.blockedExit = true }
+            let label = t.title.isEmpty ? "Rule" : t.title
+            result.firedTitles.append(label)
+            let dir = t.directive.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dir.isEmpty {
+                let prefix = t.blocksExit && when == .approachesExit
+                    ? "BLOCKED EXIT (\(label) — the player stays in \(room), do NOT let them pass): "
+                    : "ACTIVE RULE (\(label)): "
+                result.directives.append(prefix + dir)
+            }
+        }
+        return result
+    }
+
+    // MARK: - Dynamic Alliances & Epistemic Propagation
+
+    /// Shifts a relationship edge's trust (-2...+2) and stance, creating the edge if needed.
+    @discardableResult
+    mutating func shiftRelationship(from: String, to: String, delta: Int, reason: String = "") -> String? {
+        let f = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !f.isEmpty, !t.isEmpty, delta != 0 else { return nil }
+        if let idx = relationships.firstIndex(where: {
+            ($0.from.caseInsensitiveCompare(f) == .orderedSame || Cards.first($0.from).caseInsensitiveCompare(Cards.first(f)) == .orderedSame) &&
+            ($0.to.caseInsensitiveCompare(t) == .orderedSame || Cards.first($0.to).caseInsensitiveCompare(Cards.first(t)) == .orderedSame)
+        }) {
+            let before = relationships[idx].stance
+            relationships[idx].shift(delta: delta, reason: reason)
+            return "\(relationships[idx].from) → \(relationships[idx].to): \(before.label) → \(relationships[idx].stance.label)"
+        }
+        var edge = RelationshipEdge(from: f, to: t, stance: .neutral, trust: 0, note: reason)
+        edge.shift(delta: delta, reason: reason)
+        relationships.append(edge)
+        return "\(edge.from) → \(edge.to): \(edge.stance.label)"
+    }
+
+    /// Pure deterministic room-level information spread (0 ms, 0 LLM calls):
+    /// if a secret/fact known by the speaker or "You" is clearly shared aloud in this room,
+    /// add `"You"` and every present listener in the room to `knownBy`.
+    @discardableResult
+    mutating func propagateKnowledge(spokenText: String, speaker: String, presentPeople: [String]) -> [String] {
+        guard !knowledge.isEmpty, !spokenText.isEmpty else { return [] }
+        let words = Continuity.wordSet(spokenText)
+        guard words.count >= 4 else { return [] }
+        var notes: [String] = []
+        let audience = Array(Set(["You"] + presentPeople))
+        for idx in knowledge.indices {
+            let fact = knowledge[idx]
+            let senderKnows = fact.isKnown(by: "You") || (!speaker.isEmpty && fact.isKnown(by: speaker))
+            guard senderKnows, Continuity.grounded(fact.fact, in: words, share: 0.52) else { continue }
+            let added = knowledge[idx].share(with: audience)
+            if !added.isEmpty {
+                notes.append("Knowledge shared (\(added.joined(separator: ", "))): \(Fovea.clip(fact.fact, 70))")
+            }
+        }
+        return notes
+    }
+
+    // MARK: - Grounding Lines (Zero Tokens When Empty)
+
     /// Authoritative 1-line countdown grounding for `## RIGHT NOW` and the Opening prompt.
     /// Returns `nil` when no countdown is active (`N/A` -> 0 tokens).
     func countdownGroundingLine(at clock: Int?) -> String? {
@@ -117,6 +386,23 @@ struct WorldLedger: Codable, Hashable, Sendable {
         return "DEADLINE EXPIRED (\(pastText)): \(c.label) passed at \(dueText) — \(cons). React honestly to running out of time; never pretend minutes are still left."
     }
 
+    /// Compact 1-line summary of the next 1–2 upcoming non-primary scheduled events (0 tokens when none).
+    func upcomingEventsLine(at clock: Int?) -> String? {
+        guard let clock else { return nil }
+        let upcoming = events.filter { !$0.fired && !$0.cancelled && !$0.isPrimaryDeadline }
+            .compactMap { ev -> (Int, ScheduledEvent)? in
+                guard let due = ev.triggerAt, due > clock else { return nil }
+                return (due - clock, ev)
+            }
+            .sorted { $0.0 < $1.0 }
+            .prefix(2)
+        guard !upcoming.isEmpty else { return nil }
+        let parts = upcoming.map { rem, ev in
+            "in \(rem) min (\(Continuity.clockText(clock + rem))): \(ev.title)"
+        }
+        return "Upcoming scheduled beats: \(parts.joined(separator: "; "))."
+    }
+
     /// Authoritative 1-line live-situation summary for `## RIGHT NOW`.
     /// Returns `nil` when empty (`N/A` -> 0 tokens).
     func situationGroundingLine() -> String? {
@@ -127,7 +413,50 @@ struct WorldLedger: Codable, Hashable, Sendable {
         return "Live situation (ground truth — stay consistent and do NOT re-verify settled ✓ items): \(pills)."
     }
 
-    /// Deterministically syncs situation gauges and countdown state with `CaseBoard` progress (0 LLM calls).
+    /// Compact 1-line relationship summary scoped ONLY to characters present in this room or mentioned.
+    func relationshipGroundingLine(present: [String], mentioned: [String] = []) -> String? {
+        guard !relationships.isEmpty else { return nil }
+        let relevant = Set((present + mentioned + ["You"]).map { Cards.first($0).lowercased() }.filter { !$0.isEmpty })
+        let matching = relationships.filter { edge in
+            let f = Cards.first(edge.from).lowercased()
+            let t = Cards.first(edge.to).lowercased()
+            return relevant.contains(f) && relevant.contains(t)
+        }.prefix(4)
+        guard !matching.isEmpty else { return nil }
+        let parts = matching.map { e in
+            let noteStr = e.note.isEmpty ? "" : " — \(Fovea.clip(e.note, 55))"
+            return "\(Cards.first(e.from))→\(Cards.first(e.to)): \(e.stance.label)\(noteStr)"
+        }
+        return "Alliances here: \(parts.joined(separator: "; "))."
+    }
+
+    /// Compact epistemic guard lines for the active speaker so NPCs never telepathically know other rooms' secrets.
+    func knowledgeGroundingLines(forSpeaker speaker: String, present: [String]) -> [String] {
+        guard !knowledge.isEmpty else { return [] }
+        let target = !speaker.isEmpty ? speaker : (present.first ?? "")
+        guard !target.isEmpty else { return [] }
+        var known: [String] = []
+        var unknown: [String] = []
+        for item in knowledge {
+            let clean = item.fact.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            if item.isKnown(by: target) {
+                known.append(Fovea.clip(clean, 95))
+            } else if item.secret {
+                unknown.append(Fovea.clip(clean, 85))
+            }
+        }
+        var lines: [String] = []
+        if !known.isEmpty {
+            lines.append("\(Cards.first(target)) knows: \(known.prefix(3).joined(separator: "; ")).")
+        }
+        if !unknown.isEmpty {
+            lines.append("\(Cards.first(target)) DOES NOT KNOW YET (never pretend they know unless just told): \(unknown.prefix(3).joined(separator: "; ")).")
+        }
+        return lines
+    }
+
+    /// Deterministically syncs situation gauges, world flags, knowledge, and countdown state with `CaseBoard` progress (0 LLM calls).
     mutating func sync(with board: CaseBoard) {
         func set(_ id: String, label: String, status: String, settled: Bool) {
             if let idx = situation.firstIndex(where: { $0.id == id }) {
@@ -139,11 +468,31 @@ struct WorldLedger: Codable, Hashable, Sendable {
             }
         }
 
+        // Mirror discovered clue IDs into world flags so triggers & scheduled events can react deterministically.
+        for clue in board.clues where clue.discovered {
+            setFlag(clue.id)
+        }
+        if board.resolved {
+            setFlag("mission_resolved")
+        }
+        // Cancel any scheduled event whose `cancelIfFlag` is now set.
+        for idx in events.indices where !events[idx].cancelled && !events[idx].fired {
+            if !events[idx].cancelIfFlag.isEmpty && hasFlag(events[idx].cancelIfFlag) {
+                events[idx].cancelled = true
+            }
+        }
+
         let ids = Set(board.clues.map(\.id))
         let has: (String) -> Bool = { id in board.clue(id: id)?.discovered == true }
 
         if ids.contains("orbital_decay") && ids.contains("tractor_flare") && ids.contains("pilot_motive") {
             // The Quiet Orbit
+            if has("tractor_flare") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_aurora_rig" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
+            if has("pilot_motive") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_pilot_identity" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
             if board.resolved {
                 set("cover", label: "Cover", status: "Preserved unseen", settled: true)
                 set("deflector", label: "Deflector Rig", status: "Aurora cushion complete", settled: true)
@@ -161,6 +510,12 @@ struct WorldLedger: Codable, Hashable, Sendable {
             }
         } else if ids.contains("cryo_drop") && ids.contains("amp_margin") && ids.contains("crew_window") {
             // Flight Director: Tranquility Loop
+            if has("amp_margin") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_amp_bus" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
+            if has("crew_window") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_goldstone" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
             if board.resolved {
                 set("odyssey", label: "Odyssey-4", status: "Free-return burn locked", settled: true)
                 set("amp_bus", label: "12-Amp Bus", status: "Checklist active", settled: true)
@@ -178,6 +533,12 @@ struct WorldLedger: Codable, Hashable, Sendable {
             }
         } else if ids.contains("missing_patrol") && ids.contains("crater_signal") && ids.contains("barrage_shift") {
             // Butte de Warlencourt: The Durham Line
+            if has("crater_signal") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_crater" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
+            if has("barrage_shift") {
+                if let ki = knowledge.firstIndex(where: { $0.id == "k_barrage_short" }) { _ = knowledge[ki].share(with: ["You"]) }
+            }
             if board.resolved {
                 set("patrol", label: "Missing Patrol", status: "Safely back in Snag Trench", settled: true)
                 set("wire", label: "Fullerphone Wire", status: "Spliced & bearing shifted", settled: true)
@@ -211,21 +572,44 @@ struct WorldLedger: Codable, Hashable, Sendable {
     /// Markdown export lines for debug traces.
     func markdownLines(at clock: Int?) -> [String] {
         var lines: [String] = []
+        if let cfg = clockConfig {
+            lines.append("- World Clock: \(cfg.formattedDateTime(clock: clock))")
+        }
         if let c = countdown, c.isActive {
             let rem = c.remainingText(at: clock) ?? "active"
             lines.append("- Countdown: \(rem) until \(c.label) (due \(Continuity.clockText(c.dueAt)))")
         }
+        for ev in events {
+            let status = ev.cancelled ? "cancelled" : (ev.fired ? "fired" : (ev.triggerAt.map { "at \(Continuity.clockText($0))" } ?? "+\(ev.offsetMinutes)m"))
+            lines.append("- Event [\(status)]: \(ev.title)")
+        }
         for item in situation {
             lines.append("- \(item.label): \(item.status)\(item.settled ? " [✓]" : "")")
+        }
+        for edge in relationships {
+            lines.append("- Alliance: \(edge.from) → \(edge.to) (\(edge.stance.label), trust \(edge.trust))\(edge.note.isEmpty ? "" : " — \(edge.note)")")
+        }
+        for k in knowledge {
+            let who = k.knownBy.isEmpty ? "nobody yet" : k.knownBy.joined(separator: ", ")
+            lines.append("- Knowledge [\(who)]: \(k.fact)")
+        }
+        for t in triggers {
+            let st = !t.enabled ? "disabled" : (t.fired ? "fired" : "armed")
+            lines.append("- Trigger [\(st)]: \(t.title) (\(t.when.rawValue) \(t.target))")
         }
         return lines
     }
 }
 
 /// Compact central organizer card displayed in `WorldView` whenever there is an active countdown,
-/// live situation gauges, active commitments, or held key props. Automatically hidden when all are N/A.
+/// scheduled events, live situation gauges, alliances, knowledge, triggers, commitments, or props.
+/// Supports optional live Director Controls (push global clock forward, toggle triggers) during playtesting.
 struct WorldLedgerView: View {
     let adventure: Adventure
+    var onAdvanceClock: ((Int) -> Void)? = nil
+    var onToggleTrigger: ((String) -> Void)? = nil
+
+    @State private var showDetails = false
 
     private var activeCommitments: [String] {
         var out = adventure.activeThreads
@@ -255,8 +639,25 @@ struct WorldLedgerView: View {
         return rows
     }
 
+    private var clockLabel: String? {
+        if let cfg = adventure.ledger.clockConfig {
+            return cfg.formattedDateTime(clock: adventure.clock)
+        }
+        if let clock = adventure.clock {
+            return Continuity.clockText(clock)
+        }
+        return nil
+    }
+
+    private var hasExpandableWorldState: Bool {
+        !adventure.ledger.events.isEmpty
+            || !adventure.ledger.relationships.isEmpty
+            || !adventure.ledger.knowledge.isEmpty
+            || !adventure.ledger.triggers.isEmpty
+    }
+
     var shouldShow: Bool {
-        !adventure.ledger.isEmpty || !activeCommitments.isEmpty || !propCustody.isEmpty
+        !adventure.ledger.isEmpty || !activeCommitments.isEmpty || !propCustody.isEmpty || onAdvanceClock != nil
     }
 
     var body: some View {
@@ -267,10 +668,11 @@ struct WorldLedgerView: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(Theme.accent)
                     Spacer()
-                    if let clock = adventure.clock {
-                        Text(Continuity.clockText(clock))
+                    if let clockLabel {
+                        Text(clockLabel)
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
                     }
                 }
 
@@ -315,6 +717,157 @@ struct WorldLedgerView: View {
                     }
                 }
 
+                if let onAdvanceClock, adventure.clock != nil {
+                    HStack(spacing: 6) {
+                        Text("Push clock:")
+                            .font(.caption2.bold())
+                            .foregroundStyle(Theme.dim)
+                        ForEach([(5, "+5m"), (15, "+15m"), (60, "+1h"), (480, "+8h")], id: \.0) { mins, label in
+                            Button(label) {
+                                onAdvanceClock(mins)
+                            }
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Theme.bg, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.line))
+                            .foregroundStyle(Theme.fg)
+                            .buttonStyle(.plain)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                if hasExpandableWorldState {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) { showDetails.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.accent)
+                            let summaryParts = [
+                                adventure.ledger.events.isEmpty ? nil : "\(adventure.ledger.events.count) events",
+                                adventure.ledger.relationships.isEmpty ? nil : "\(adventure.ledger.relationships.count) alliances",
+                                adventure.ledger.knowledge.isEmpty ? nil : "\(adventure.ledger.knowledge.count) secrets",
+                                adventure.ledger.triggers.isEmpty ? nil : "\(adventure.ledger.triggers.count) rules"
+                            ].compactMap { $0 }.joined(separator: " · ")
+                            Text(summaryParts)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.fg)
+                            Spacer()
+                            Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    if showDetails {
+                        Divider()
+                        if !adventure.ledger.events.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Scheduled Events")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(Theme.dim)
+                                ForEach(adventure.ledger.events) { ev in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Image(systemName: ev.cancelled ? "xmark.circle" : (ev.fired ? "bolt.circle.fill" : "clock"))
+                                            .font(.caption2)
+                                            .foregroundStyle(ev.cancelled ? Theme.dim : (ev.fired ? .orange : Theme.accent))
+                                        Text(ev.title)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(ev.cancelled ? Theme.dim : Theme.fg)
+                                        Spacer()
+                                        if let due = ev.triggerAt {
+                                            Text(Continuity.clockText(due))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(Theme.dim)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !adventure.ledger.relationships.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Alliances")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(Theme.dim)
+                                ForEach(adventure.ledger.relationships) { edge in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("\(Cards.first(edge.from)) → \(Cards.first(edge.to))")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Theme.fg)
+                                        Text(edge.stance.label)
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(stanceColor(edge.stance).opacity(0.16), in: Capsule())
+                                            .foregroundStyle(stanceColor(edge.stance))
+                                        if !edge.note.isEmpty {
+                                            Text(edge.note)
+                                                .font(.caption2)
+                                                .foregroundStyle(Theme.dim)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !adventure.ledger.knowledge.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Who Knows What")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(Theme.dim)
+                                ForEach(adventure.ledger.knowledge) { k in
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(k.fact)
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.fg)
+                                        Text("Known by: \(k.knownBy.isEmpty ? "nobody yet" : k.knownBy.map { $0 == "You" ? "You" : Cards.first($0) }.joined(separator: ", "))")
+                                            .font(.caption2)
+                                            .foregroundStyle(Theme.dim)
+                                    }
+                                }
+                            }
+                        }
+                        if !adventure.ledger.triggers.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Standing Rules & Triggers")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(Theme.dim)
+                                ForEach(adventure.ledger.triggers) { trig in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Image(systemName: !trig.enabled ? "pause.circle" : (trig.fired ? "checkmark.seal.fill" : (trig.blocksExit ? "hand.raised.fill" : "bolt.fill")))
+                                            .font(.caption2)
+                                            .foregroundStyle(!trig.enabled ? Theme.dim : (trig.fired ? .green : (trig.blocksExit ? .orange : Theme.accent)))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(trig.title.isEmpty ? trig.target : trig.title)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(trig.enabled ? Theme.fg : Theme.dim)
+                                            Text("\(trig.when.label): \(trig.target)\(trig.blocksExit ? " · blocks exit" : "")")
+                                                .font(.caption2)
+                                                .foregroundStyle(Theme.dim)
+                                        }
+                                        Spacer()
+                                        if let onToggleTrigger {
+                                            Button(trig.enabled ? "Armed" : "Off") {
+                                                onToggleTrigger(trig.id)
+                                            }
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Theme.bg, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(Theme.line))
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if !activeCommitments.isEmpty {
                     Divider()
                     VStack(alignment: .leading, spacing: 3) {
@@ -345,6 +898,16 @@ struct WorldLedgerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        }
+    }
+
+    private func stanceColor(_ stance: RelationshipEdge.Stance) -> Color {
+        switch stance {
+        case .allied: return .green
+        case .warm: return Theme.accent
+        case .neutral: return Theme.dim
+        case .wary: return .orange
+        case .rival: return .red
         }
     }
 }

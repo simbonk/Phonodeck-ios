@@ -9,9 +9,10 @@ struct StoryStudioView: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case basics = "Basics"
-        case realism = "Realism"
         case cast = "Cast"
+        case world = "World"
         case plot = "Plot"
+        case realism = "Realism"
         var id: String { rawValue }
     }
 
@@ -21,6 +22,7 @@ struct StoryStudioView: View {
     @State private var statusBanner = ""
     @State private var expandedCharIDs: Set<UUID> = []
     @State private var expandedPoleIDs: Set<String> = []
+    @State private var showingWizard = false
 
     /// True when editing a user-owned saved draft (updates in place on Save); false when opening a
     /// built-in curated preset ("Save Copy" forks a new UUID while keeping `basePrebuiltID`).
@@ -32,6 +34,9 @@ struct StoryStudioView: View {
         var copy = experience
         if copy.dossier == nil {
             copy.dossier = WorldDossier()
+        }
+        if copy.blueprint == nil {
+            copy.blueprint = WorldBlueprint()
         }
         _draft = State(initialValue: copy)
         self.isUserDraft = isUserDraft
@@ -75,9 +80,10 @@ struct StoryStudioView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         switch tab {
                         case .basics: basicsTab
-                        case .realism: realismTab
                         case .cast: castTab
+                        case .world: StoryWorldTabView(draft: $draft)
                         case .plot: plotTab
+                        case .realism: realismTab
                         }
                     }
                     .padding(16)
@@ -93,11 +99,28 @@ struct StoryStudioView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        showingWizard = true
+                    } label: {
+                        Label("AI Wizard", systemImage: "wand.and.stars")
+                    }
                     if let url = app.library.exportFile(cleanedForExport()) {
                         ShareLink(item: url) {
                             Label("Share", systemImage: "square.and.arrow.up")
                         }
+                    }
+                }
+            }
+            .sheet(isPresented: $showingWizard) {
+                StoryWizardSheet(currentDraft: cleanedForExport()) { loaded, summary in
+                    var next = loaded
+                    if next.dossier == nil { next.dossier = WorldDossier() }
+                    if next.blueprint == nil { next.blueprint = WorldBlueprint() }
+                    draft = next
+                    tab = .world
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        statusBanner = summary
                     }
                 }
             }
@@ -582,6 +605,9 @@ struct StoryStudioView: View {
         if let b = e.caseBoard {
             e.caseBoard = b.resetForExport()
         }
+        if let bp = e.blueprint {
+            e.blueprint = bp.isEmpty ? nil : bp.resetForExport()
+        }
         return e
     }
 
@@ -589,7 +615,7 @@ struct StoryStudioView: View {
         var e = cleanedForUse()
         // Clear built-in prebuilt ID on exported copies only if custom; keeping basePrebuiltID lets
         // recipients with the same app version also enjoy instant 3s launch with all edits intact!
-        e.format = 3
+        e.format = 4
         return e
     }
 

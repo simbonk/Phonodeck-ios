@@ -2096,8 +2096,10 @@ enum ReadChecks {
                             )
                             check(!aboutCtx.contains("Bakersfield") && aboutCtx.contains("harbor"),
                                   "Fovea.sceneContext must filter speaker's unrelated 'person' bio when Inquiry answers about a third party (b8 t6)")
-                            check(bar26.ledger.isEmpty && bar26.ledger.countdownGroundingLine(at: bar26.clock) == nil && bar26.ledger.situationGroundingLine() == nil,
-                                  "Open-ended Speakeasy must start with N/A empty WorldLedger (zero prompt tokens)")
+                            check(!bar26.ledger.hasActiveCountdown && bar26.ledger.events.isEmpty && bar26.ledger.countdownGroundingLine(at: bar26.clock) == nil && bar26.ledger.situationGroundingLine() == nil,
+                                  "Open-ended Speakeasy must have NO active countdown or scheduled events (zero countdown tokens)")
+                            check(!bar26.ledger.relationships.isEmpty && !bar26.ledger.knowledge.isEmpty,
+                                  "Speakeasy blueprint should expose cozy Walter/Dolores alliance and secrets for Story Studio inspection")
                         }
 
                         // v27: Director's Ledger (optional Game Clock + Live Situation), SpatialFrame.shipboard,
@@ -2124,11 +2126,40 @@ enum ReadChecks {
 
                             let timeAns = Looks.answer(L(kind: .time), in: orbit27).text
                             check(timeAns.contains("18 minutes remaining"), "Looks .time must surface active countdown: \(timeAns)")
-                            let roomAns = Looks.answer(L(kind: .room), in: orbit27).text
-                            check(roomAns.contains("forward") && roomAns.contains("port"), "Looks .room must use shipboard door labels: \(roomAns)")
+                            let roomAns = Looks.answer(L(kind: .waysOut), in: orbit27).text
+                            check(roomAns.contains("forward") && roomAns.contains("port"), "Looks .waysOut must use shipboard door labels: \(roomAns)")
 
-                            // Clock tick + expiration on sleep/stall + CaseBoard sync/resolution back to N/A.
+                            // v28: Global calendar rollover, scheduled events firing & cancellation, alliances,
+                            // epistemic knowledge guards & room propagation, and reactive triggers.
+                            check(orbit27.ledger.events.count == 2 && orbit27.ledger.relationships.count >= 3 && orbit27.ledger.knowledge.count == 3,
+                                  "Quiet Orbit must hydrate full WorldBlueprint (events, alliances, knowledge)")
                             if let baseClock = orbit27.clock {
+                                let dayRoll = orbit27.ledger.clockConfig?.formattedDateTime(clock: baseClock + 1440) ?? ""
+                                check(dayRoll.contains("Day 2"), "Global calendar must roll across midnight to Day 2: \(dayRoll)")
+                                // At +8m, storm lightning surge fires while primary 18m deadline stays active.
+                                let firedAt8 = orbit27.ledger.advanceEvents(at: baseClock + 8)
+                                check(firedAt8.count == 1 && firedAt8[0].id == "evt_orbit_lightning",
+                                      "Advancing clock +8m must fire Storm lightning surge scheduled event")
+                                let alerts = orbit27.ledger.drainEventAlerts()
+                                check(alerts.count == 1 && alerts[0].contains("SCHEDULED EVENT NOW"),
+                                      "Fired scheduled event must queue SCHEDULED EVENT NOW director alert")
+                                // Epistemic knowledge: Tala on Bridge must NOT know Nadia's aurora rig or Emil's pilot identity yet!
+                                let talaKnow = orbit27.ledger.knowledgeGroundingLines(forSpeaker: "Commander Tala Reyes", present: ["Commander Tala Reyes", "Helmsman Oren Pike"]).joined(separator: "\n")
+                                check(talaKnow.contains("DOES NOT KNOW YET") && talaKnow.contains("aurora") && talaKnow.contains("feverish child"),
+                                      "Tala epistemic guard must block telepathic knowledge of Nadia/Emil secrets: \(talaKnow)")
+                                // Room-level propagation: when Nadia shares the aurora rig aloud with You & Tala, Tala learns it!
+                                let spread = orbit27.ledger.propagateKnowledge(
+                                    spokenText: "Timing a gentle deflector cushion inside the storm's ion flare masks the rescue as a natural aurora.",
+                                    speaker: "Chief Engineer Nadia Koval",
+                                    presentPeople: ["Chief Engineer Nadia Koval", "Commander Tala Reyes"]
+                                )
+                                check(!spread.isEmpty && orbit27.ledger.knowledge.first(where: { $0.id == "k_aurora_rig" })?.isKnown(by: "Commander Tala Reyes") == true,
+                                      "Speaking a known secret aloud in a room must propagate it to present listeners")
+                                // Dynamic alliance shift.
+                                let shifted = orbit27.ledger.shiftRelationship(from: "Commander Tala Reyes", to: "Chief Engineer Nadia Koval", delta: 1, reason: "Backed her aurora plan")
+                                check(shifted != nil && orbit27.ledger.relationships.first(where: { $0.id == "rel_tala_nadia" })?.stance == .allied,
+                                      "Shifting Tala→Nadia +1 must promote stance from Warm to Allied")
+                                // Clock tick + expiration on sleep/stall + CaseBoard sync/resolution back to N/A.
                                 check(orbit27.ledger.tick(at: baseClock + 2) == nil && orbit27.ledger.countdown?.remaining(at: baseClock + 2) == 16,
                                       "Advancing clock by +2 min must leave 16 minutes remaining")
                                 let expNote = orbit27.ledger.tick(at: baseClock + 480)
@@ -2209,9 +2240,79 @@ enum ReadChecks {
                             check(parsedExtras.countdown?.dueAt == 1225 && parsedExtras.countdown?.label == "hull seal fails" && parsedExtras.frame == .shipboard,
                                   "CaseBoard.parseBlueprintExtras must parse countdown and shipboard spatial_frame")
                         }
-                        if let dli27 = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        if var dli27 = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
                             check(dli27.spatialFrame == .compass && dli27.ledger.hasActiveCountdown,
                                   "Warlencourt must keep SpatialFrame.compass and start with its active barrage countdown")
+                            // v28: Blocking guard trigger at Snag Trench Fire-Bay parapet!
+                            let blocked = dli27.ledger.evaluateTriggers(
+                                when: .approachesExit,
+                                target: "no-man's-land",
+                                room: "Snag Trench Fire-Bay",
+                                presentPeople: ["Corporal Alfie Briggs"],
+                                carrying: []
+                            )
+                            check(blocked.blockedExit && !blocked.directives.isEmpty && blocked.directives[0].contains("BLOCKED EXIT"),
+                                  "Alfie standing guard rule must deterministically block climbing into no-man's-land before barrage_shifted")
+                            dli27.ledger.setFlag("barrage_shifted")
+                            let unblocked = dli27.ledger.evaluateTriggers(
+                                when: .approachesExit,
+                                target: "no-man's-land",
+                                room: "Snag Trench Fire-Bay",
+                                presentPeople: ["Corporal Alfie Briggs"],
+                                carrying: []
+                            )
+                            check(!unblocked.blockedExit,
+                                  "Once barrage_shifted flag is set, Alfie's guard rule must allow passing")
+                        }
+
+                        // v28: Tolerant AI JSON skeleton importer (handles ```json fences, omitted UUIDs & defaults, and guard item gating).
+                        let aiSkeleton = """
+                        ```json
+                        {
+                          "format": 4,
+                          "title": "The Midnight Express",
+                          "author": "Test Author",
+                          "describe": "Vienna 1928. A stolen telegram on Platform 4.",
+                          "dossier": {
+                            "characters": [
+                              {"name": "Conductor Miller", "role": "Conductor", "room": "Vestibule"}
+                            ]
+                          },
+                          "blueprint": {
+                            "clock": {"startDate": "October 14, 1928", "startMinute": "23:35", "spatialFrame": "compass"},
+                            "events": [{"title": "Train departs", "offsetMinutes": 25, "whatHappens": "The express pulls out.", "isPrimaryDeadline": true}],
+                            "triggers": [
+                              {
+                                "title": "Miller blocks Baggage Car",
+                                "when": "approaches_exit",
+                                "target": "Baggage Car",
+                                "actor": "Conductor Miller",
+                                "lacksItem": "brass luggage pass",
+                                "blocksExit": true,
+                                "directive": "Miller blocks the vestibule doorway.",
+                                "oneShot": false
+                              }
+                            ]
+                          }
+                        }
+                        ```
+                        """
+                        switch WorldBlueprint.decodeExperienceJSON(aiSkeleton) {
+                        case .success(let imported):
+                            check(imported.title == "The Midnight Express"
+                                  && imported.blueprint?.clock?.startMinute == 23 * 60 + 35
+                                  && imported.blueprint?.triggers.count == 1,
+                                  "decodeExperienceJSON must decode fenced LLM skeleton with string clock and omitted optional fields")
+                            var testLedger = WorldLedger()
+                            if let bp = imported.blueprint {
+                                testLedger.load(blueprint: bp, baseClock: bp.clock?.startMinute)
+                            }
+                            let withoutPass = testLedger.evaluateTriggers(when: .approachesExit, target: "Baggage Car", room: "Vestibule", presentPeople: ["Conductor Miller"], carrying: [])
+                            let withPass = testLedger.evaluateTriggers(when: .approachesExit, target: "Baggage Car", room: "Vestibule", presentPeople: ["Conductor Miller"], carrying: ["brass luggage pass"])
+                            check(withoutPass.blockedExit && !withPass.blockedExit,
+                                  "Guard trigger with lacksItem must block without 'brass luggage pass' and let player pass with it")
+                        case .failure(let err):
+                            check(false, "decodeExperienceJSON failed on valid fenced AI skeleton: \(err.localizedDescription)")
                         }
                     }
                 }

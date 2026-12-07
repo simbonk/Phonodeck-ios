@@ -218,9 +218,18 @@ enum GridCheck {
         if let countLine = a.ledger.countdownGroundingLine(at: a.clock) {
             lines.append(countLine)
         }
+        if let upLine = a.ledger.upcomingEventsLine(at: a.clock) {
+            lines.append(upLine)
+        }
         if let sitLine = a.ledger.situationGroundingLine() {
             lines.append(sitLine)
         }
+        let hereNames = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+        if let relLine = a.ledger.relationshipGroundingLine(present: hereNames) {
+            lines.append(relLine)
+        }
+        let speakerName = focused.first.map { Cards.card(for: $0, in: a)?.name ?? $0.name } ?? ""
+        lines += a.ledger.knowledgeGroundingLines(forSpeaker: speakerName, present: hereNames)
 
         if let r = a.room, let me = r.player {
             if detailed {

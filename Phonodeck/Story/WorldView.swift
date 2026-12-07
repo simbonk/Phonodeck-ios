@@ -96,7 +96,11 @@ struct WorldView: View {
 
     @ViewBuilder
     private func world(_ a: Adventure) -> some View {
-        WorldLedgerView(adventure: a)
+        WorldLedgerView(
+            adventure: a,
+            onAdvanceClock: { mins in app.engine.advanceWorldClock(by: mins) },
+            onToggleTrigger: { id in app.engine.toggleTrigger(id: id) }
+        )
         if let board = a.caseBoard {
             caseBoardPanel(board, in: a)
         }

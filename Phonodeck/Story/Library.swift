@@ -108,13 +108,17 @@ final class Library {
         return url
     }
 
-    /// Exports an adventure's shareable `.phonodeck` experience with its full Story Poles Blueprint
-    /// (reset to fresh `.unseen` state so the recipient plays from scratch with zero spoilers).
+    /// Exports an adventure's shareable `.phonodeck` experience with its full Story Poles & World
+    /// Blueprint (reset to fresh unseen/armed state so recipients play from scratch with zero spoilers).
     func exportFile(_ a: Adventure) -> URL? {
         var e = a.setup
+        e.format = max(4, e.format)
         if e.title.isEmpty { e.title = a.title }
         if let board = a.caseBoard ?? a.setup.caseBoard {
             e.caseBoard = board.resetForExport()
+        }
+        if let bp = e.blueprint {
+            e.blueprint = bp.resetForExport()
         }
         return exportFile(e)
     }
@@ -130,18 +134,19 @@ final class Library {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
-        guard var e = try? JSONDecoder().decode(Experience.self, from: data), !e.title.isEmpty || !e.describe.isEmpty else {
+        guard let text = String(data: data, encoding: .utf8) else { throw ImportError.unreadable }
+        return try importExperience(fromJSON: text)
+    }
+
+    /// Imports a `.phonodeck` experience from raw JSON (or an LLM-generated skeleton wrapped in code fences).
+    @discardableResult
+    func importExperience(fromJSON raw: String) throws -> Experience {
+        switch WorldBlueprint.decodeExperienceJSON(raw) {
+        case .success(let e):
+            return saveExperience(e)
+        case .failure:
             throw ImportError.unreadable
         }
-        if e.title.isEmpty { e.title = "Shared experience" }
-        e.minutes = max(5, min(120, e.minutes))
-        if let d = try? Self.encoder.encode(e) {
-            store(d, to: experiencesFolder.appending(path: e.id.uuidString + ".json"))
-        }
-        imported.removeAll { $0.id == e.id }
-        imported.append(e)
-        imported.sort { $0.title < $1.title }
-        return e
     }
 
     /// Saves a custom or edited `.phonodeck` experience draft into the user's library so story

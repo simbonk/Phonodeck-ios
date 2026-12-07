@@ -25,6 +25,21 @@ enum CuratedExperiences {
         e.goal = "Sit at the bar, wait out the storm, and hear the bartender and the regular talk about their hopes and dreams for the future"
         e.allies = "Walter Pruitt, the bartender: serious, precise and quietly kind, saving every nickel for a dream he rarely mentions; Dolores Vega, a regular who sews costumes for the movie studios and is sure her big break is just around the corner"
         e.play = "Lots of dialogue, forgiving"
+        e.blueprint = WorldBlueprint(
+            clock: WorldClockConfig(startDate: "October 18, 1925 · Stormy Night", startMinute: 22 * 60 + 30, spatialFrame: .compass),
+            events: [],
+            relationships: [
+                RelationshipEdge(id: "rel_walter_dolores", from: "Walter Pruitt", to: "Dolores Vega", stance: .warm, trust: 1,
+                                 note: "Pours her the same gin every Thursday and quietly looks out for her"),
+                RelationshipEdge(id: "rel_dolores_walter", from: "Dolores Vega", to: "Walter Pruitt", stance: .warm, trust: 1,
+                                 note: "Teases him for being too serious, trusts him completely")
+            ],
+            knowledge: [
+                KnowledgeFact(id: "k_walter_bakery", fact: "Walter is quietly saving his tips to open a neighborhood bakery once Prohibition ends.", knownBy: ["Walter Pruitt"], secret: true),
+                KnowledgeFact(id: "k_dolores_studio", fact: "Dolores is secretly worried the studio won't renew her costume contract next month.", knownBy: ["Dolores Vega"], secret: true)
+            ],
+            triggers: []
+        )
         return e
     }
 
@@ -373,6 +388,55 @@ enum CuratedExperiences {
         e.play = "Multi-room guided adventure, dialogue and command decisions"
         e.caseBoard = quietOrbitBoard
         e.dossier = quietOrbitDossier
+        e.blueprint = WorldBlueprint(
+            clock: WorldClockConfig(startDate: "2342 · Ship's Night Watch", startMinute: 21 * 60 + 15, spatialFrame: .shipboard),
+            events: [
+                ScheduledEvent(
+                    id: "evt_orbit_lightning",
+                    title: "Storm lightning surge",
+                    offsetMinutes: 8,
+                    whatHappens: "A massive upper-atmosphere lightning surge flares across Caldera IV's cloud deck, making the shortwave static crackle sharply across ship consoles.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: false
+                ),
+                ScheduledEvent(
+                    id: "evt_orbit_shear",
+                    title: "glider enters upper-atmosphere shear",
+                    offsetMinutes: 18,
+                    whatHappens: "Upper-atmosphere shear tears the wooden glider's wings apart before it can be stabilized.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: true
+                )
+            ],
+            relationships: [
+                RelationshipEdge(id: "rel_tala_oren", from: "Commander Tala Reyes", to: "Helmsman Oren Pike", stance: .allied, trust: 2,
+                                 note: "Trusts his hands at the helm completely"),
+                RelationshipEdge(id: "rel_tala_nadia", from: "Commander Tala Reyes", to: "Chief Engineer Nadia Koval", stance: .warm, trust: 1,
+                                 note: "Respects her engineering brilliance even when Nadia grumbles about charter rules"),
+                RelationshipEdge(id: "rel_nadia_emil", from: "Chief Engineer Nadia Koval", to: "Dr. Emil Sato", stance: .allied, trust: 2,
+                                 note: "Loves borrowing his sensor feeds to fine-tune her deflector harmonics"),
+                RelationshipEdge(id: "rel_emil_tala", from: "Dr. Emil Sato", to: "Commander Tala Reyes", stance: .warm, trust: 1,
+                                 note: "Often plays the heart to her strict protocol on tough calls")
+            ],
+            knowledge: [
+                KnowledgeFact(id: "k_charter_past", fact: "Tala once saw an earlier survey crew expose themselves to a young world and still carries the guilt of disrupting them.", knownBy: ["Commander Tala Reyes"], secret: true),
+                KnowledgeFact(id: "k_aurora_rig", fact: "Timing a gentle deflector cushion inside the storm's ion flare masks the rescue as a natural aurora.", knownBy: ["Chief Engineer Nadia Koval"], secret: true),
+                KnowledgeFact(id: "k_pilot_identity", fact: "A young mother and her feverish child are aboard the glider, listening on an open coastal weather shortwave channel.", knownBy: ["Dr. Emil Sato"], secret: true)
+            ],
+            triggers: [
+                WorldTrigger(
+                    id: "trig_orbit_tractor",
+                    title: "Tala warns against raw tractor beam",
+                    when: .mentionsTopic,
+                    target: "tractor beam",
+                    actor: "Commander Tala Reyes",
+                    unlessFlag: "tractor_flare",
+                    blocksExit: false,
+                    directive: "Commander Tala Reyes speaks up firmly: a raw tractor beam will light up Caldera IV's night sky like a second sun and violate the non-interference charter—urge checking Engineering Deck with Nadia for a hidden way first.",
+                    oneShot: true
+                )
+            ]
+        )
         return e
     }
 
@@ -394,6 +458,52 @@ enum CuratedExperiences {
         e.play = "Multi-room guided adventure, headset comms and decisive technical calls"
         e.caseBoard = tranquilityLoopBoard
         e.dossier = tranquilityLoopDossier
+        e.blueprint = WorldBlueprint(
+            clock: WorldClockConfig(startDate: "November 14, 1971 · MOCR-2 Graveyard Shift", startMinute: 2 * 60 + 18, spatialFrame: .compass),
+            events: [
+                ScheduledEvent(
+                    id: "evt_nasa_sag",
+                    title: "Fuel Cell 1 voltage sag",
+                    offsetMinutes: 10,
+                    whatHappens: "Main Bus B flickers amber on the Trench consoles as Fuel Cell 1's oxygen pressure sags another twelve percent.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: false
+                ),
+                ScheduledEvent(
+                    id: "evt_nasa_los",
+                    title: "Odyssey-4 hits lunar Loss of Signal (LOS)",
+                    offsetMinutes: 22,
+                    whatHappens: "Odyssey-4 slips behind the Moon without a verified power-down checklist or burn pad.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: true
+                )
+            ],
+            relationships: [
+                RelationshipEdge(id: "rel_walt_diane", from: "CAPCOM Walt Callahan", to: "FIDO Diane Mercer", stance: .allied, trust: 2,
+                                 note: "Trusts her orbital math with the astronauts' lives"),
+                RelationshipEdge(id: "rel_ray_hannah", from: "EECOM Ray Kowalski", to: "Dr. Hannah Cho", stance: .warm, trust: 1,
+                                 note: "Trades burnt coffee and blunt margins across graveyard shifts"),
+                RelationshipEdge(id: "rel_diane_ray", from: "FIDO Diane Mercer", to: "EECOM Ray Kowalski", stance: .allied, trust: 2,
+                                 note: "Keeps her burn tables tightly synced with Ray's amp-draw numbers")
+            ],
+            knowledge: [
+                KnowledgeFact(id: "k_amp_bus", fact: "A 12-amp emergency power-down sequence verified on live hardware buys 14 hours of oxygen margin without freezing the thruster quads.", knownBy: ["EECOM Ray Kowalski"], secret: true),
+                KnowledgeFact(id: "k_goldstone", fact: "Crew CO2 is within safe limits for an 18-second SPS free-return burn, and the Goldstone 210-foot dish is locked onto the track.", knownBy: ["Dr. Hannah Cho"], secret: true)
+            ],
+            triggers: [
+                WorldTrigger(
+                    id: "trig_nasa_blind_burn",
+                    title: "Walt checks unverified burn call",
+                    when: .mentionsTopic,
+                    target: "fire the engine",
+                    actor: "CAPCOM Walt Callahan",
+                    unlessFlag: "amp_margin",
+                    blocksExit: false,
+                    directive: "CAPCOM Walt Callahan holds his key off the air-to-ground switch and warns Flight calmly: lighting the SPS before EECOM verifies the 12-amp bus could brown out the guidance computer.",
+                    oneShot: true
+                )
+            ]
+        )
         return e
     }
 
@@ -415,6 +525,53 @@ enum CuratedExperiences {
         e.play = "Multi-room guided adventure, trench runners, field signals, and grounded leadership"
         e.caseBoard = warlencourtBoard
         e.dossier = warlencourtDossier
+        e.blueprint = WorldBlueprint(
+            clock: WorldClockConfig(startDate: "5 November 1916 · Snag Trench", startMinute: 4 * 60 + 45, spatialFrame: .compass),
+            events: [
+                ScheduledEvent(
+                    id: "evt_dli_starshell",
+                    title: "German star-shells light the Butte",
+                    offsetMinutes: 20,
+                    whatHappens: "Two pale white German star-shells hiss up from the Butte de Warlencourt, bathing the chalk craters in stark magnesium glare for twenty seconds.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: false
+                ),
+                ScheduledEvent(
+                    id: "evt_dli_barrage",
+                    title: "05:30 creeping barrage opens",
+                    offsetMinutes: 45,
+                    whatHappens: "B Battery's 18-pounders shell Corporal Harrison's patrol in the chalk crater.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: true
+                )
+            ],
+            relationships: [
+                RelationshipEdge(id: "rel_alfie_jack", from: "Corporal Alfie Briggs", to: "Signaller Jack Mercer", stance: .allied, trust: 2,
+                                 note: "Shares weak tea off Jack's Tommy cooker on the midnight watch"),
+                RelationshipEdge(id: "rel_halstead_tommy", from: "Captain Arthur Halstead", to: "Private Tommy Fenwick", stance: .warm, trust: 1,
+                                 note: "Watches over the young Bishop Auckland runner like a younger brother"),
+                RelationshipEdge(id: "rel_alfie_tommy", from: "Corporal Alfie Briggs", to: "Private Tommy Fenwick", stance: .warm, trust: 1,
+                                 note: "Ribs the lad for ducking low in the sap, quietly keeps him safe")
+            ],
+            knowledge: [
+                KnowledgeFact(id: "k_crater", fact: "Corporal Harrison and his two lads are alive in a deep chalk crater 60 yards short of the German wire, signalling with a shuttered torch.", knownBy: ["Corporal Alfie Briggs"], secret: true),
+                KnowledgeFact(id: "k_barrage_short", fact: "B Battery still has last night's Snag Support zero-line—200 yards short—which will drop shells squarely onto Harrison's crater unless shifted.", knownBy: ["Signaller Jack Mercer"], secret: true)
+            ],
+            triggers: [
+                WorldTrigger(
+                    id: "trig_dli_parapet_guard",
+                    title: "Alfie blocks climbing over the parapet",
+                    when: .approachesExit,
+                    target: "no-man's-land",
+                    actor: "Corporal Alfie Briggs",
+                    requiresRoom: "Snag Trench Fire-Bay",
+                    unlessFlag: "barrage_shifted",
+                    blocksExit: true,
+                    directive: "Corporal Alfie Briggs catches your greatcoat sleeve before you can climb over the sandbag parapet into machine-gun fire: tell the Sergeant straight that going over before B Battery's barrage is shifted is suicide—get Jack on the Fullerphone first.",
+                    oneShot: false
+                )
+            ]
+        )
         return e
     }
 }
