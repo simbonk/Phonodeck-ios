@@ -201,6 +201,8 @@ final class StoryEngine {
     private(set) var lastGridReport: GridCheck.Report? = nil
     /// Away cast member explicitly hailed by the player over comms/radio on this turn.
     private var commsToThisTurn = ""
+    /// True when this turn summoned an away officer over radio/comms to walk to the player's room.
+    private var commsSummonedThisTurn = false
     /// Everyday item name parsed by the gated plausibility check (e.g. "bottle of water") to attach
     /// to an NPC's errand when they leave to fetch it.
     private var pendingFetchItemThisTurn = ""
@@ -1739,7 +1741,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-06-ai-polish-v24"
+    static let build = "build 2026-12-06-ai-polish-v25"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2025,9 +2027,11 @@ final class StoryEngine {
         PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
-        - ONE NAMED PERSON OR ROLE: If the player names or refers to ONE specific person or role (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "bring Alfie along", "she takes my arm and we go"), return ONLY that ONE person and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
-        - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside").
+        QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now? (Default is [] — solo!)
+        - MERELY TALKING / PARTING REMARK: Turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT an invitation—they stay in \(currentLocation) ([]).
+        - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
+        - ONE NAMED PERSON OR ROLE: Return ONE person ONLY if the player explicitly invites, brings, or narrates them going to \(destination) WITH the player (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go") and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
+        - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
         - SOLO WALK WITH TEAM TALK: If the player walks out alone ("I turn and walk to Sensor Bay", "I head down to engineering") and merely says casual team/mission words like "Let's get that data" or "We need this fixed" without inviting anyone in \(currentLocation) to leave their station and walk with them, return [].
         - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
         - Pick ONLY from PEOPLE CURRENTLY HERE (exact full names without parentheses)—never name someone already waiting at \(destination).
@@ -2056,6 +2060,56 @@ final class StoryEngine {
         let companions = resolveCompanionEntries(rawList: rawList, presentPeople: presentPeople, cast: cast)
         let togetherFlag = JSONExtract.flag(m["together"]) ?? JSONExtract.text(m["together"]).lowercased().hasPrefix("y")
         return (companions, !companions.isEmpty && (togetherFlag || !companions.isEmpty))
+    }
+
+    /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
+    /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
+    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String]) -> String {
+        return """
+        CURRENT ROOM: \(currentLocation)
+        PLAYER'S DESTINATION: \(destination)
+        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))
+        THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
+
+        DOUBLE-CHECK: Did the player EXPLICITLY invite, bring, or narrate the proposed person(s) traveling TOGETHER WITH the player to \(destination) right now?
+        - Answer "yes" ONLY for genuine co-travel to \(destination): e.g. "<name/role> and I ... together", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", or "let's go to \(destination)". Put ONLY the invited people in "keep".
+        - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
+        {"why":"one short sentence","invited":"yes or no","keep":["exact names from PROPOSED or empty"]}
+        The form:
+        """
+    }
+
+    static func parseCompanionVerify(_ raw: String, proposed: [String], cast: [LoreEntry] = []) -> (companions: [String], together: Bool) {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        guard let obj = JSONExtract.object(plain) ?? {
+            let s = Self.salvageJSON(plain)
+            return s.isEmpty ? nil : s
+        }() else { return (proposed, !proposed.isEmpty) }
+        let m = JSONExtract.plainKeys(obj)
+        let invitedFlag = JSONExtract.flag(m["invited"]) ?? JSONExtract.text(m["invited"]).lowercased().hasPrefix("y")
+        if !invitedFlag {
+            return ([], false)
+        }
+        let trim = CharacterSet(charactersIn: " .,\"'\n")
+        let rawKeep: [String]
+        if let arr = m["keep"] as? [Any] {
+            rawKeep = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: trim) }
+        } else {
+            let single = JSONExtract.text(m["keep"])
+            rawKeep = single.isEmpty ? [] : single.components(separatedBy: CharacterSet(charactersIn: ",;")).map { $0.trimmingCharacters(in: trim) }
+        }
+        let resolvedKeep = resolveCompanionEntries(rawList: rawKeep, presentPeople: proposed, cast: cast)
+        let final = resolvedKeep.isEmpty ? proposed : resolvedKeep
+        return (final, !final.isEmpty)
+    }
+
+    /// True when spoken radio/comms dialogue summons an away teammate to walk to the player's room
+    /// (tolerating voice dictation pluralization like "Reports to the bridge commander").
+    static func hasCommsSummonCue(_ spoken: String) -> Bool {
+        let summonCue = #"(?i)\b(reports?\s+(to|down|up|in\s+person)|come\s+(down|up|over|here|to)|get\s+(down|up|over|here|to)|join\s+(me|us)|head\s+(down|up|over|here|to)|meet\s+(me|us))\b"#
+        return !spoken.isEmpty && spoken.range(of: summonCue, options: .regularExpression) != nil
     }
 
     /// Preserves the full reply when within `max` characters; if longer, keeps a brief lead plus
@@ -2564,8 +2618,33 @@ final class StoryEngine {
             noteQ("turn", "Who leaves with you?", craw, since: cq0)
             guard !Task.isCancelled else { return nil }
             let parsed = Self.parseCompanions(craw, presentPeople: presentNames, cast: a.cast)
-            tr.companions = parsed.companions
-            tr.together = parsed.together
+            if !parsed.companions.isEmpty {
+                let vp = Self.verifyCompanionsPrompt(
+                    currentLocation: a.location,
+                    destination: tr.place.isEmpty ? "the next room" : tr.place,
+                    input: input,
+                    proposedCompanions: parsed.companions
+                )
+                let vq0 = Date()
+                let vraw = (try? await llm.complete(
+                    system: nil,
+                    prompt: vp,
+                    options: .init(
+                        maxTokens: 110,
+                        temperature: 0.05,
+                        repetitionPenalty: 1.0,
+                        grammar: JSONGrammar.verifyCompanions(people: parsed.companions)
+                    )
+                )) ?? ""
+                noteQ("turn", "Did you invite them to come with you?", vraw, since: vq0)
+                guard !Task.isCancelled else { return nil }
+                let verified = Self.parseCompanionVerify(vraw, proposed: parsed.companions, cast: a.cast)
+                tr.companions = verified.companions
+                tr.together = verified.together
+            } else {
+                tr.companions = []
+                tr.together = false
+            }
         }
         return tr
     }
@@ -2941,6 +3020,7 @@ final class StoryEngine {
         returnersThisTurn = []
         commsSpeakersThisTurn = []
         commsToThisTurn = ""
+        commsSummonedThisTurn = false
         pendingFetchItemThisTurn = ""
         roomAskedThisTurn = false
         gotBackThisTurn = ""
@@ -3436,12 +3516,11 @@ final class StoryEngine {
                         }
                         return "another room"
                     }()
-                    let summonCue = #"(?i)\b(report\s+(to|down|up|in\s+person)|come\s+(down|up|over|here|to)|get\s+(down|up|over|here)|join\s+me|head\s+(down|up|over|here|to)|meet\s+me)\b"#
                     let spokenWords = TurnRouter.splitTurn(input: input, parts: partsThisTurn).said
-                    if !spokenWords.isEmpty,
-                       spokenWords.range(of: summonCue, options: .regularExpression) != nil,
+                    if Self.hasCommsSummonCue(spokenWords),
                        !a.location.isEmpty,
                        CastMap.summonOverComms(&a, name: commsToThisTurn, to: a.location, task: "reporting to \(a.location)") {
+                        commsSummonedThisTurn = true
                         extra.append("OUTGOING COMMS (\(commsToThisTurn) is in \(awayRoom)): You hail \(commsToThisTurn) over ship/radio comms. \(commsToThisTurn) answers clearly over the speaker (VOICE ONLY—\(commsToThisTurn) is NOT physically in \(a.location) yet; never describe them standing beside you here), acknowledges your order, and says they are heading to \(a.location) right now.")
                         step("Comms summon → \(commsToThisTurn) heading to \(a.location)")
                     } else {
@@ -3880,7 +3959,7 @@ final class StoryEngine {
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 if newlyHooked.isEmpty,
-                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, input: input) {
+                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, isCommsSummon: commsSummonedThisTurn, input: input) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
@@ -3897,7 +3976,12 @@ final class StoryEngine {
                             pendingFinaleResolutionThisTurn = true
                             redelivered = []
                             for idx in board.clues.indices { board.clues[idx].needsRedelivery = false }
-                            board.finaleAttempts += 1
+                            // Only count genuine in-place commands toward the 2nd-attempt anti-loop fallback;
+                            // combined arrival+command turns still resolve on attempt 1 via `verifyResolutionPrompt`,
+                            // while accidental triggers on travel or radio turns can never force-resolve the mission.
+                            if !arrivedNow && commsToThisTurn.isEmpty {
+                                board.finaleAttempts += 1
+                            }
                             maxOut = max(maxOut, 650)
                             events.removeAll {
                                 $0.hasPrefix("THE PLAYER ASKED A QUESTION:")
@@ -7870,7 +7954,9 @@ final class StoryEngine {
             )
         )) ?? ""
         noteQ("voice", "Who says each quote?", raw, since: q0)
-        let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? Self.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
         var resolved: [String] = []
         for i in 0..<quotesWithCtx.count {
             let key = String(i + 1)

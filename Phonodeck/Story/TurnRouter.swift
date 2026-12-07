@@ -434,7 +434,7 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         RULES:
-        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule)
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying to that person. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule) If the player is broadcasting over an open radio/weather channel or speaking directly to an external outsider, craft, flyer, pilot, or voice NOT listed in PEOPLE HERE or ELSEWHERE (including continuing an external broadcast from JUST SAID BEFORE THIS, e.g. "Attention flyer...", "take your craft down now..."), ALWAYS set "to": "nobody" — NEVER redirect an external broadcast onto someone in PEOPLE HERE!
         - "about": exact name from PEOPLE HERE or ELSEWHERE ONLY if the player stays talking to "to" and asks them ABOUT a different named cast member (e.g. "what is that lady over there wearing?"). NEVER put the same person as "to" into "about", and NEVER map an unnamed outsider, stranger, pilot, or object onto a cast member—use "none" instead.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":
@@ -586,16 +586,18 @@ enum TurnRouter {
             if ordered.count >= 2 { alsoTo = ordered[1] }
         } else if let resolved = resolvePerson(toRaw, in: a, includeElsewhere: false) {
             to = resolved
+        } else if toLow.isEmpty {
+            let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
+            if engaged.count == 1 { to = engaged[0].name }
         } else if !["nobody", "none", "no one"].contains(toLow) {
             if !isPhysicalWalkWithoutComms,
                let awayResolved = resolvePerson(toRaw, in: a, includeElsewhere: true),
                let awayW = a.whereabouts.first(where: { $0.here == false && $0.name.caseInsensitiveCompare(awayResolved) == .orderedSame }),
                CastMap.canRadio(awayW, in: a) {
                 commsTo = awayResolved
-            } else {
-                let engaged = a.whereabouts.filter { $0.here != false && $0.engaged == true }
-                if engaged.count == 1 { to = engaged[0].name }
             }
+            // Note: If `toRaw` named an external outsider/craft/pilot not in cast (e.g. "glider pilot",
+            // "the flyer"), intentionally leave `to = ""` instead of hijacking onto a local NPC!
         }
 
         // If the player explicitly hailed an away teammate over comms ("Bridge to Nadia", "I radio Nadia"),

@@ -651,9 +651,10 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Deterministic gate for running the commit/finale check.
-    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, input: String) -> Bool {
+    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, isCommsSummon: Bool = false, input: String) -> Bool {
         guard !board.resolved else { return false }
         guard newlyUnlockedCount == 0 else { return false }
+        guard !isCommsSummon else { return false }
         if arrivedNow && !board.isReadyForFinale { return false }
         if arrivedNow && !spokeOnArrival { return false }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -750,7 +751,7 @@ struct CaseBoard: Codable, Hashable {
         PLAYER NOW: \(Fovea.clip(input, 240))
 
         \(status) Decide ONLY whether the player is now ordering, authorizing, or executing the FINAL action to carry out the plan and finish the story (e.g. "engage", "green light", "make it so", "masked pull green light", "send the ping/message", "begin the sequence", "let's wrap this up", "go in blind", "yes" right after being asked to initiate the rescue, or administering the cure).
-        ALWAYS answer "no" if the player is walking to another room, checking a console/object, asking an open question ("do we need to...?", "where do I go?"), or chatting.
+        ALWAYS answer "no" if the player is walking/moving to another room, assigning crew/people to different rooms or stations ("you go to engineering, I'll head to the bridge", "stay down here"), summoning someone over radio ("report to the bridge", "come up here"), checking a console/object, asking an open question ("do we need to...?", "where do I go?"), or chatting.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "execute":
         {"why":"one short sentence","execute":"yes or no"}

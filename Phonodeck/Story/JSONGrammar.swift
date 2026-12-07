@@ -647,6 +647,25 @@ enum JSONGrammar {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
+    /// Gated 2nd-pass double-check (runs ONLY when `leavingCompanions` returned non-empty people):
+    /// confirms the player explicitly invited/brought those people to the SAME destination,
+    /// rather than merely talking to them before leaving alone or sending them elsewhere.
+    static func verifyCompanions(people: [String]) -> String {
+        let who = safe(people, max: 50)
+        return [
+            "root ::= \"{\" ws " + [
+                key("why") + " s110",
+                key("invited") + " yn",
+                key("keep") + " kp",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            who.isEmpty ? #"kp ::= "[" ws "]""# : #"kp ::= "[" ws ( nm ( "," ws nm ){0,4} )? ws "]""#,
+            who.isEmpty ? "" : choice("nm", who),
+            choice("yn", ["yes", "no"]),
+            capped("s110", 110),
+            common,
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     /// Gated semantic check (runs ONLY when an away NPC's name + verb appears in narration):
     /// distinguishes genuine spatial intrusion from merely mentioning/remembering/hailing them elsewhere.
     static let awayPresenceCheck = [

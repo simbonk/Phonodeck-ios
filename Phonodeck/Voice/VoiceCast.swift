@@ -158,6 +158,12 @@ struct VoiceCast {
 
     private func subjectPatterns(for c: CharacterVoice) -> [String] {
         var pats = [#"\b"# + NSRegularExpression.escapedPattern(for: c.name.lowercased()) + #"\b"#]
+        if c.firstName.count >= 3 && !c.lastName.isEmpty {
+            let fullBare = c.firstName + " " + c.lastName
+            if fullBare != c.name.lowercased() {
+                pats.append(#"\b"# + NSRegularExpression.escapedPattern(for: fullBare) + #"\b"#)
+            }
+        }
         if c.firstName.count >= 3 {
             pats.append(#"\b"# + NSRegularExpression.escapedPattern(for: c.firstName) + #"\b"#)
         }
@@ -221,6 +227,25 @@ struct VoiceCast {
 
     private func matchSpeechVerb(in sentence: String, isPostQuoteTag: Bool) -> CharacterVoice? {
         let stripped = stripSubordinateClauses(in: sentence)
+        if isPostQuoteTag {
+            // A post-quote dialogue tag for the PRECEDING quote must sit at the VERY START
+            // of the narration immediately after the closing quote (`Tala calls out`, `says Oren`).
+            // Never scan past the opening tag into a later clause (`she says, and Oren laughs,`)
+            // or a subsequent speaker will steal this quote's voice!
+            for c in characters {
+                for sp in subjectPatterns(for: c) {
+                    let direct = #"^[,;—–\s]*"# + sp + #"(?:\s+[a-z'-]+ly)?\s+"# + Self.speechVerbs + #"\b"#
+                    if stripped.range(of: direct, options: .regularExpression) != nil {
+                        return c
+                    }
+                    let inverted = #"^[,;—–\s]*"# + Self.invertedSpeechVerbs + #"\s+"# + sp + #"\b"#
+                    if stripped.range(of: inverted, options: .regularExpression) != nil {
+                        return c
+                    }
+                }
+            }
+            return nil
+        }
         var best: (CharacterVoice, String.Index)? = nil
         for c in characters {
             for sp in subjectPatterns(for: c) {
@@ -230,18 +255,7 @@ struct VoiceCast {
                 }
             }
         }
-        if let found = best { return found.0 }
-        if isPostQuoteTag {
-            for c in characters {
-                for sp in subjectPatterns(for: c) {
-                    let pat = #"^[,;—–\s]*"# + Self.invertedSpeechVerbs + #"\s+"# + sp
-                    if stripped.range(of: pat, options: .regularExpression) != nil {
-                        return c
-                    }
-                }
-            }
-        }
-        return nil
+        return best?.0
     }
 
     private func findLastSubject(in skeleton: String) -> CharacterVoice? {
@@ -269,8 +283,16 @@ struct VoiceCast {
             .filter { !$0.isEmpty }
         guard !sentences.isEmpty else { return nil }
 
-        // For a post-quote attribution tag, only the first sentence belongs to the preceding quote.
-        let ordered = isPostQuoteTag ? [sentences[0]] : Array(sentences.reversed())
+        // For a post-quote attribution tag, only the opening clause of the first sentence belongs
+        // to the preceding quote—stop before coordinating breaks that introduce the next speaker.
+        let ordered: [String] = {
+            guard isPostQuoteTag else { return Array(sentences.reversed()) }
+            var first = sentences[0]
+            if let cut = first.range(of: #"(?:[;—–]|,\s*(?:and|but|then|while|before|as)\b)"#, options: .regularExpression) {
+                first = String(first[..<cut.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return first.isEmpty ? [] : [first]
+        }()
 
         for sent in ordered {
             // 1. Explicit speaking-verb attribution ("she tells the bartender", "says Dolores").

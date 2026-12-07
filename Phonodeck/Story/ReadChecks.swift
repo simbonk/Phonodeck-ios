@@ -1833,6 +1833,109 @@ enum ReadChecks {
                     }
                     check(RoomBuilder.template("corridor").pieces.count >= 2,
                           "RoomBuilder corridor template must have >= 2 pieces to satisfy indoor-furnished")
+
+                    // 15. v25: Companion invite double-check (parting remarks & room-splitting),
+                    // dictation-plural comms summons, radio-summon finale gate, anchored post-quote
+                    // voice tags, and external radio-broadcast non-hijack.
+                    if var orbit25 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                        let engCards = orbit25.cast.filter { $0.name.contains("Nadia") }
+                        let partingPrompt = StoryEngine.companionPrompt(
+                            currentLocation: "Engineering Deck",
+                            destination: "Sensor Bay",
+                            input: "I turn to Nadia. Then I say: \"How much time do you have left? I mean to make my way over to the sensor bay now\"",
+                            presentCards: engCards,
+                            engagedNames: ["Chief Engineer Nadia Koval"]
+                        )
+                        check(partingPrompt.contains("MERELY TALKING / PARTING REMARK") && partingPrompt.contains("SPLITTING UP / DIFFERENT DESTINATIONS"),
+                              "companionPrompt must explicitly exclude parting remarks and splitting up to different rooms")
+
+                        let verifyPrompt = StoryEngine.verifyCompanionsPrompt(
+                            currentLocation: "Sensor Bay",
+                            destination: "The Bridge",
+                            input: "I say: \"Chief, I think we're gonna need you to go to engineering and I'm gonna head to the bridge and Dr Sato will stay down here.\"",
+                            proposedCompanions: ["Chief Engineer Nadia Koval"]
+                        )
+                        check(verifyPrompt.contains("PROPOSED TO TAG ALONG") && verifyPrompt.contains("DIFFERENT room"),
+                              "verifyCompanionsPrompt must double-check whether proposed companions go to the SAME destination")
+
+                        let droppedSplit = StoryEngine.parseCompanionVerify(
+                            #"{"why":"Player sent Nadia to Engineering while heading to The Bridge.","invited":"no","keep":[]}"#,
+                            proposed: ["Chief Engineer Nadia Koval"],
+                            cast: orbit25.cast
+                        )
+                        check(droppedSplit.companions.isEmpty && !droppedSplit.together,
+                              "parseCompanionVerify(invited: no) must drop uninvited/splitting companions: \(droppedSplit)")
+
+                        let trimmed = StoryEngine.parseCompanionVerify(
+                            #"{"why":"Only Tala was invited to join the player.","invited":"yes","keep":["Commander Tala Reyes"]}"#,
+                            proposed: ["Commander Tala Reyes", "Helmsman Oren Pike"],
+                            cast: orbit25.cast
+                        )
+                        check(trimmed.companions == ["Commander Tala Reyes"] && trimmed.together,
+                              "parseCompanionVerify(invited: yes, keep: subset) must trim uninvited bystanders: \(trimmed)")
+
+                        let keptAll = StoryEngine.parseCompanionVerify(
+                            #"{"why":"Player ordered everyone to the galley together.","invited":"yes","keep":[]}"#,
+                            proposed: ["Commander Tala Reyes", "Helmsman Oren Pike"],
+                            cast: orbit25.cast
+                        )
+                        check(keptAll.companions == ["Commander Tala Reyes", "Helmsman Oren Pike"] && keptAll.together,
+                              "parseCompanionVerify(invited: yes, keep: []) must preserve proposed companions: \(keptAll)")
+
+                        check(StoryEngine.hasCommsSummonCue("Reports to the bridge commander")
+                              && StoryEngine.hasCommsSummonCue("Report to Engineering Deck right now.")
+                              && StoryEngine.hasCommsSummonCue("Come up here, Tala.")
+                              && !StoryEngine.hasCommsSummonCue("Can you hear me, Nadia?"),
+                              "hasCommsSummonCue must match dictation-plural 'Reports to the bridge' without false positives")
+
+                        if var readyBoard = orbit25.caseBoard {
+                            for i in readyBoard.clues.indices { readyBoard.clues[i].stage = .resolved }
+                            check(!CaseBoard.shouldCheckCommit(board: readyBoard, arrivedNow: false, spokeOnArrival: false, newlyUnlockedCount: 0, isCommsSummon: true, input: "I radio Tala. Then I say: \"Reports to the bridge commander\""),
+                                  "CaseBoard.shouldCheckCommit must skip outgoing radio summons even when ready for finale")
+                            check(CaseBoard.shouldCheckCommit(board: readyBoard, arrivedNow: false, spokeOnArrival: false, newlyUnlockedCount: 0, isCommsSummon: false, input: "I say: \"Engage\""),
+                                  "CaseBoard.shouldCheckCommit must still run on in-place 'Engage' finale command")
+                            let fp = CaseBoard.finaleCommandPrompt(objective: readyBoard.objective, input: "I say: \"Chief, go to engineering and I'll head to the bridge\"", lastReply: "", ready: true)
+                            check(fp.contains("assigning crew/people to different rooms") && fp.contains("summoning someone over radio"),
+                                  "finaleCommandPrompt must explicitly exclude station assignments and radio summons")
+                        }
+
+                        // VoiceCast: post-quote narration mentioning another character speaking later in the
+                        // same sentence (`she says, and Oren chuckles,`) must NEVER steal Nadia's quote voice.
+                        let orbitCast = VoiceCast.build(cast: orbit25.cast, facts: orbit25.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Chief Engineer Nadia Koval")
+                        let multiQuoteReply = """
+                        Nadia leans over the rail. "Power grid is steady," she says, glancing over at Oren, and Oren chuckles quietly. "You didn't even spill the coffee," Nadia adds as Oren laughs from the helm. "Ready whenever you are," she tells you.
+                        """
+                        let attr = orbitCast.segmentAttributed(
+                            multiQuoteReply,
+                            quoteSpeakers: ["Chief Engineer Nadia Koval", "Chief Engineer Nadia Koval", "Chief Engineer Nadia Koval"]
+                        ).filter(\.isDialogue)
+                        check(attr.count == 3 && attr.allSatisfy { $0.speaker?.name == "Chief Engineer Nadia Koval" },
+                              "VoiceCast.segmentAttributed must NOT let later-clause 'and Oren chuckles' override Nadia's LLM voice: \(attr.map { $0.speaker?.name ?? "nil" })")
+
+                        // External broadcast: `whoPrompt` + `parseWho` must keep external craft/pilot broadcasts
+                        // on `to == ""` instead of hijacking onto the local engaged officer.
+                        orbit25.location = "Sensor Bay"
+                        for i in orbit25.whereabouts.indices {
+                            let isEmil = orbit25.whereabouts[i].name.contains("Emil")
+                            orbit25.whereabouts[i].here = isEmil
+                            orbit25.whereabouts[i].engaged = isEmil
+                        }
+                        let extPrompt = TurnRouter.whoPrompt(
+                            in: orbit25,
+                            input: "I say: \"You should be able to take your craft down now and get out of the storm\"",
+                            parts: (did: "", said: "You should be able to take your craft down now and get out of the storm"),
+                            lastReply: "The flyer's voice crackles back over the open weather channel."
+                        )
+                        check(extPrompt.contains("external outsider, craft, flyer, pilot") && extPrompt.contains("NEVER redirect an external broadcast"),
+                              "TurnRouter.whoPrompt must explicitly route external radio/craft broadcasts to 'nobody'")
+                        let extParsed = TurnRouter.parseWho(
+                            #"{"why":"The captain is speaking to the glider pilot over the open channel.","to":"the glider pilot","about":"none"}"#,
+                            in: orbit25,
+                            input: "I say: \"You should be able to take your craft down now and get out of the storm\""
+                        )
+                        check(extParsed.to.isEmpty && extParsed.commsTo.isEmpty,
+                              "TurnRouter.parseWho must NOT hijack unmatched external addressee 'the glider pilot' onto local Dr. Emil Sato: \(extParsed)")
+                    }
                 }
             }
         }
