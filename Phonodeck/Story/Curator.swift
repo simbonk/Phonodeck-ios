@@ -143,11 +143,13 @@ struct CuratorView: View {
 
     private func selectedPanel(_ p: Experience) -> some View {
         let isSavedDraft = app.library.imported.contains { $0.id == p.id }
+        let roomsCount = p.blueprint?.rooms.count ?? 0
         let chars = p.dossier?.characters.count ?? 0
         let poles = p.caseBoard?.clues.count ?? 0
         let events = p.blueprint?.events.count ?? 0
         let rules = p.blueprint?.triggers.count ?? 0
         let summaryBits = [
+            roomsCount > 0 ? "\(roomsCount) rooms" : nil,
             chars > 0 ? "\(chars) cast" : nil,
             poles > 0 ? "\(poles) poles" : nil,
             events > 0 ? "\(events) events" : nil,

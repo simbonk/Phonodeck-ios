@@ -26,6 +26,7 @@ enum PrebuiltWorlds {
 
     static func hasPrebuilt(_ experience: Experience) -> Bool {
         supportedIDs.contains(experience.basePrebuiltID ?? experience.id)
+            || !(experience.blueprint?.rooms.isEmpty ?? true)
     }
 
     static func hasGuidedMission(_ id: UUID) -> Bool {
@@ -34,6 +35,7 @@ enum PrebuiltWorlds {
 
     static func hasGuidedMission(_ experience: Experience) -> Bool {
         guidedMissionIDs.contains(experience.basePrebuiltID ?? experience.id)
+            || experience.caseBoard != nil
     }
 
     static func summary(for id: UUID) -> String? {
@@ -58,10 +60,47 @@ enum PrebuiltWorlds {
     }
 
     static func summary(for experience: Experience) -> String? {
-        summary(for: experience.basePrebuiltID ?? experience.id)
+        if let builtIn = summary(for: experience.basePrebuiltID ?? experience.id),
+           (experience.blueprint?.rooms.isEmpty ?? true) {
+            return builtIn
+        }
+        if let rooms = experience.blueprint?.rooms, !rooms.isEmpty {
+            let names = rooms.prefix(3).map { $0.name.isEmpty ? "Room" : $0.name }.joined(separator: " · ")
+            let castCount = experience.dossier?.characters.count ?? 0
+            return "\(rooms.count) prebuilt room\(rooms.count == 1 ? "" : "s") (\(names))\(castCount > 0 ? " · \(castCount) cast" : "")"
+        }
+        return summary(for: experience.basePrebuiltID ?? experience.id)
+    }
+
+    /// Returns editable `RoomSpec`s for Story Studio's `Rooms` tab (either authored `blueprint.rooms`
+    /// or extracted live from a built-in curated prebuilt world).
+    static func roomSpecs(for experience: Experience) -> [RoomSpec] {
+        if let existing = experience.blueprint?.rooms, !existing.isEmpty {
+            return existing
+        }
+        guard let built = adventure(for: experience, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) else {
+            return []
+        }
+        return built.rooms.enumerated().map { idx, room in
+            let desc = built.lore.first(where: { $0.kind == .place && $0.name.caseInsensitiveCompare(room.name) == .orderedSame })?.desc ?? ""
+            return RoomSpec.from(
+                room: room,
+                isStartingRoom: idx == 0 || room.id == built.roomID,
+                description: desc,
+                spatialFrame: built.spatialFrame
+            )
+        }
     }
 
     static func adventure(for setup: Experience, player: PlayerDetails) -> Adventure? {
+        // Custom, imported, or Studio-edited worlds with authored `blueprint.rooms` compile
+        // deterministically for an instant ~3s dive-in launch!
+        if let bpRooms = setup.blueprint?.rooms, !bpRooms.isEmpty {
+            let isUnmodifiedBuiltIn = supportedIDs.contains(setup.id) && setup.basePrebuiltID == nil
+            if !isUnmodifiedBuiltIn {
+                return adventureFromBlueprint(setup: setup, player: player)
+            }
+        }
         let templateID = setup.basePrebuiltID ?? setup.id
         switch templateID {
         case CuratedExperiences.speakeasy.id:
@@ -79,8 +118,180 @@ enum PrebuiltWorlds {
         case CuratedExperiences.warlencourt.id:
             return warlencourt(setup: setup, player: player)
         default:
+            if let bpRooms = setup.blueprint?.rooms, !bpRooms.isEmpty {
+                return adventureFromBlueprint(setup: setup, player: player)
+            }
             return nil
         }
+    }
+
+    /// Deterministically compiles an authored / AI-generated `.phonodeck` experience with `blueprint.rooms`
+    /// into a complete, ready-to-play `Adventure` (0 LLM build calls — dives straight into Opening in ~3s!).
+    static func adventureFromBlueprint(setup: Experience, player: PlayerDetails) -> Adventure? {
+        guard let bp = setup.blueprint, !bp.rooms.isEmpty else { return nil }
+        let startIdx = bp.rooms.firstIndex(where: \.isStartingRoom) ?? 0
+        var orderedSpecs = bp.rooms
+        if startIdx > 0 {
+            let first = orderedSpecs.remove(at: startIdx)
+            orderedSpecs.insert(first, at: 0)
+        }
+        let castSheets = setup.dossier?.characters ?? []
+        let frame = bp.clock?.spatialFrame ?? .compass
+
+        // Compile every RoomSpec into a collision-free, `built = true` Room grid via Placer.
+        var compiledRooms: [Room] = []
+        for (idx, spec) in orderedSpecs.enumerated() {
+            let room = spec.compile(
+                playerName: player.name,
+                includePlayer: idx == 0,
+                castSheets: castSheets
+            )
+            compiledRooms.append(room)
+        }
+        guard let startRoom = compiledRooms.first else { return nil }
+        let startSpec = orderedSpecs[0]
+
+        // Build rich LoreEntry cast cards from WorldDossier.CharacterSheet + any unnamed people placed in rooms.
+        var castEntries: [LoreEntry] = []
+        var seenNames = Set<String>()
+        for sheet in castSheets where !sheet.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cleanName = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard seenNames.insert(cleanName.lowercased()).inserted else { continue }
+            let descParts = [sheet.role, sheet.looks, sheet.wears].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let depths = sheet.backstory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [sheet.backstory]
+            castEntries.append(personLore(
+                name: cleanName,
+                role: sheet.role.isEmpty ? "companion" : sheet.role,
+                desc: descParts.isEmpty ? cleanName : descParts.joined(separator: ". "),
+                wants: sheet.wants,
+                privateLife: sheet.backstory,
+                ties: sheet.ties,
+                looks: sheet.looks,
+                wears: sheet.wears,
+                voice: sheet.voice,
+                habit: sheet.habit,
+                depths: depths
+            ))
+        }
+        for room in compiledRooms {
+            for p in room.people where p.kind == .person {
+                if seenNames.insert(p.name.lowercased()).inserted {
+                    castEntries.append(personLore(
+                        name: p.name,
+                        role: "character",
+                        desc: p.name,
+                        wants: p.doing,
+                        privateLife: "",
+                        ties: "",
+                        looks: "",
+                        wears: p.wearing,
+                        voice: "",
+                        habit: "",
+                        depths: []
+                    ))
+                }
+            }
+        }
+
+        // Build exact Whereabout entries matching each compiled room.
+        var whereabouts: [Whereabout] = []
+        var placedW = Set<String>()
+        var engagedFirst = false
+        for (roomIdx, room) in compiledRooms.enumerated() {
+            let isHere = roomIdx == 0
+            for p in room.people where p.kind == .person {
+                guard placedW.insert(p.name.lowercased()).inserted else { continue }
+                let engaged = isHere && !engagedFirst
+                if engaged { engagedFirst = true }
+                let spotLabel = p.on.flatMap { room.thing($0) }.map { "on " + Fovea.bare($0.name) } ?? "in \(room.name)"
+                whereabouts.append(Whereabout(
+                    name: p.name,
+                    at: spotLabel,
+                    doing: p.doing,
+                    here: isHere,
+                    leftAt: isHere ? nil : room.name,
+                    engaged: engaged,
+                    place: .inRoom(room.name)
+                ))
+            }
+        }
+        // Any cast card not yet placed in a room defaults to the starting room.
+        for c in castEntries where placedW.insert(c.name.lowercased()).inserted {
+            let engaged = !engagedFirst
+            if engaged { engagedFirst = true }
+            whereabouts.append(Whereabout(
+                name: c.name,
+                at: "in \(startRoom.name)",
+                doing: c.wants,
+                here: true,
+                engaged: engaged,
+                place: .inRoom(startRoom.name)
+            ))
+        }
+
+        // Build extra places metadata, props, ambience, and core facts.
+        let extraRooms = Array(compiledRooms.dropFirst())
+        let extraPlaces: [(name: String, desc: String, things: [String], ambience: String)] = zip(orderedSpecs.dropFirst(), extraRooms).map { spec, rm in
+            let desc = spec.description.isEmpty ? (spec.inside.isEmpty ? rm.name : spec.inside) : spec.description
+            let props = rm.objects.prefix(5).map(\.name)
+            return (rm.name, desc, props, spec.ambience.isEmpty ? rm.sound : spec.ambience)
+        }
+
+        let startClock = bp.clock?.startMinute ?? (20 * 60)
+        let eraDate = (bp.clock?.startDate.isEmpty == false ? bp.clock!.startDate : setup.world)
+        let startPlaceDesc = startSpec.description.isEmpty ? (setup.place.isEmpty ? startRoom.inside : setup.place) : startSpec.description
+        let startThings = startRoom.objects.prefix(6).map(\.name)
+        let startAmbience = startSpec.ambience.isEmpty ? startRoom.sound : startSpec.ambience
+        let playerSpot = startRoom.player.map { Fovea.youAt(startRoom, $0, frame: frame) } ?? startSpec.playerZone
+
+        var facts: [String] = []
+        if let dossierFacts = setup.dossier?.realismFacts {
+            facts += dossierFacts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if facts.isEmpty && !setup.world.isEmpty {
+            facts.append(setup.world)
+        }
+        // Record room door connections in coreFacts so characters always know the real layout.
+        for rm in compiledRooms where !rm.doors.isEmpty {
+            let links = rm.doors.filter { !$0.leadsTo.isEmpty }.map {
+                "\($0.wall.label(in: frame)) to \($0.leadsTo)"
+            }
+            if !links.isEmpty {
+                let line = "\(rm.name) connects " + links.joined(separator: " and ") + "."
+                if !facts.contains(where: { $0.caseInsensitiveCompare(line) == .orderedSame }) {
+                    facts.append(line)
+                }
+            }
+        }
+
+        let bibleParts = [setup.world, setup.describe, setup.goal].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let bible = bibleParts.joined(separator: " ")
+
+        return finish(
+            setup: setup,
+            player: player,
+            location: startRoom.name,
+            placeDesc: startPlaceDesc,
+            bible: bible.isEmpty ? setup.title : bible,
+            clock: startClock,
+            eraDate: eraDate,
+            spot: playerSpot,
+            scene: startPlaceDesc,
+            things: startThings,
+            ambience: startAmbience,
+            body: setup.who.isEmpty ? "steady and alert" : setup.who,
+            feels: setup.feeling.isEmpty ? "curious and present" : setup.feeling,
+            cast: castEntries,
+            whereabouts: whereabouts,
+            facts: facts,
+            room: startRoom,
+            nameless: false,
+            extraRooms: extraRooms,
+            extraPlaces: extraPlaces,
+            caseBoard: setup.caseBoard?.resetForExport(),
+            ledger: WorldLedger(),
+            spatialFrame: frame
+        )
     }
 
     // MARK: - Helpers

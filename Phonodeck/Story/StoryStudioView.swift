@@ -29,24 +29,44 @@ struct StudioTarget: Identifiable {
         if let liveBoard = a.caseBoard {
             exp.caseBoard = liveBoard.resetForExport()
         }
+        if (exp.blueprint?.rooms.isEmpty ?? true), !a.rooms.isEmpty {
+            var bp = exp.blueprint ?? WorldBlueprint()
+            bp.rooms = a.rooms.enumerated().map { idx, rm in
+                let desc = a.lore.first(where: { $0.kind == .place && $0.name.caseInsensitiveCompare(rm.name) == .orderedSame })?.desc ?? ""
+                return RoomSpec.from(room: rm, isStartingRoom: idx == 0 || rm.id == a.roomID, description: desc, spatialFrame: a.spatialFrame)
+            }
+            exp.blueprint = bp
+        }
         return StudioTarget(experience: exp, isUserDraft: false, openWizard: false)
     }
 }
 
 /// Unified "Build Your World" Story Studio: inspect any curated world, draft a brand-new world
-/// with on-device AI or an external LLM JSON skeleton, edit every bucket (Basics, Cast, World
-/// Clock/Events/Alliances/Secrets/Guards, Plot Poles, Realism), save/share `.phonodeck`, or play immediately.
+/// with on-device AI or an external LLM JSON skeleton, edit every bucket (Basics, Rooms, Cast,
+/// World Clock/Events/Alliances/Secrets/Guards, Plot Poles, Realism), save/share `.phonodeck`, or play immediately.
 struct StoryStudioView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
     enum Tab: String, CaseIterable, Identifiable {
         case basics = "Basics"
+        case rooms = "Rooms"
         case cast = "Cast"
         case world = "World"
         case plot = "Plot"
         case realism = "Realism"
         var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .basics: return "doc.text"
+            case .rooms: return "square.split.2x2"
+            case .cast: return "person.2"
+            case .world: return "clock.badge.checkmark"
+            case .plot: return "flag"
+            case .realism: return "books.vertical"
+            }
+        }
     }
 
     private static let feelingChips = [
@@ -91,7 +111,12 @@ struct StoryStudioView: View {
     ) {
         var copy = experience
         if copy.dossier == nil { copy.dossier = WorldDossier() }
-        if copy.blueprint == nil { copy.blueprint = WorldBlueprint() }
+        var bp = copy.blueprint ?? WorldBlueprint()
+        if bp.rooms.isEmpty {
+            let hydrated = PrebuiltWorlds.roomSpecs(for: copy)
+            if !hydrated.isEmpty { bp.rooms = hydrated }
+        }
+        copy.blueprint = bp
         _draft = State(initialValue: copy)
         self.isUserDraft = isUserDraft
         self.openWizardInitially = openWizardInitially
@@ -109,14 +134,27 @@ struct StoryStudioView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Studio section", selection: $tab) {
-                    ForEach(Tab.allCases) { t in
-                        Text(t.rawValue).tag(t)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Tab.allCases) { t in
+                            let selected = tab == t
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) { tab = t }
+                            } label: {
+                                Label(t.rawValue, systemImage: t.icon)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(selected ? Theme.accent : Theme.panel, in: Capsule())
+                                    .overlay(Capsule().stroke(selected ? Theme.accent : Theme.line))
+                                    .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
 
                 if !statusBanner.isEmpty {
                     HStack(spacing: 6) {
@@ -136,6 +174,7 @@ struct StoryStudioView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         switch tab {
                         case .basics: basicsTab
+                        case .rooms: StoryRoomsTabView(draft: $draft)
                         case .cast: castTab
                         case .world: StoryWorldTabView(draft: $draft)
                         case .plot: plotTab
@@ -174,7 +213,7 @@ struct StoryStudioView: View {
                     if next.dossier == nil { next.dossier = WorldDossier() }
                     if next.blueprint == nil { next.blueprint = WorldBlueprint() }
                     draft = next
-                    tab = .world
+                    tab = !(next.blueprint?.rooms.isEmpty ?? true) ? .rooms : .world
                     withAnimation(.easeOut(duration: 0.2)) {
                         statusBanner = summary
                     }
@@ -509,6 +548,62 @@ struct StoryStudioView: View {
                 let holder = newChars.dropFirst().first?.name ?? newChars.first?.name ?? ""
                 bp.knowledge = [KnowledgeFact(fact: str("secret"), knownBy: holder.isEmpty ? [] : [holder], secret: true)]
             }
+            // Synthesize connected starter RoomSpecs so even on-device drafts launch instantly (~3s)
+            // and can be tweaked visually on the 2D floorplan in the Rooms tab!
+            if bp.rooms.isEmpty {
+                var roomNames: [String] = []
+                for ch in newChars {
+                    let rn = ch.room.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rn.isEmpty, !roomNames.contains(where: { $0.caseInsensitiveCompare(rn) == .orderedSame }) {
+                        roomNames.append(rn)
+                    }
+                }
+                if roomNames.isEmpty { roomNames = ["Main Room"] }
+                var specs: [RoomSpec] = []
+                for (rIdx, rName) in roomNames.enumerated() {
+                    let isStart = rIdx == 0
+                    var doors: [RoomSpec.DoorSpec] = []
+                    if isStart {
+                        let walls: [Wall] = [.north, .east, .west]
+                        for (j, other) in roomNames.dropFirst().enumerated() {
+                            doors.append(RoomSpec.DoorSpec(wall: walls[j % walls.count], leadsTo: other))
+                        }
+                    } else {
+                        doors.append(RoomSpec.DoorSpec(wall: .south, leadsTo: roomNames[0]))
+                    }
+                    let localPeople = newChars
+                        .filter { $0.room.caseInsensitiveCompare(rName) == .orderedSame || (isStart && $0.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                        .enumerated()
+                        .map { pIdx, ch in
+                            RoomSpec.PersonPlacement(
+                                name: ch.name,
+                                zone: pIdx == 0 ? "at the main table" : "near the window",
+                                facing: isStart ? "you" : "the door",
+                                doing: ch.wants
+                            )
+                        }
+                    specs.append(RoomSpec(
+                        name: rName,
+                        type: "room",
+                        width: 8,
+                        depth: 6,
+                        description: isStart ? draft.place : rName,
+                        inside: isStart ? draft.place : "",
+                        doors: doors,
+                        windows: [RoomSpec.WindowSpec(wall: .east, view: "")],
+                        objects: [
+                            RoomSpec.ObjectSpec(name: "main table", icon: "table", zone: "the centre"),
+                            RoomSpec.ObjectSpec(name: "wooden chair", icon: "chair", zone: "beside the main table"),
+                            RoomSpec.ObjectSpec(name: "corner lamp", icon: "lamp", zone: "a far corner")
+                        ],
+                        isStartingRoom: isStart,
+                        playerZone: "the corner by the door",
+                        playerFacing: localPeople.first?.name ?? "",
+                        people: localPeople
+                    ))
+                }
+                bp.rooms = specs
+            }
             draft.blueprint = bp
 
             if !draft.simulator {
@@ -540,7 +635,7 @@ struct StoryStudioView: View {
             }
 
             withAnimation(.easeOut(duration: 0.2)) {
-                statusBanner = "Drafted \"\(draft.title)\": \(newChars.count) cast · \(bp.events.count) events · \(draft.caseBoard?.clues.count ?? 0) poles — tap any tab to hone!"
+                statusBanner = "Drafted \"\(draft.title)\": \(bp.rooms.count) rooms · \(newChars.count) cast · \(bp.events.count) events — tap any tab to hone!"
             }
         } catch {
             aiDraftError = "Couldn't draft on-device: \(error.localizedDescription)"

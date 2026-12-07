@@ -2321,8 +2321,91 @@ enum ReadChecks {
                             legacyOrbit.setup.dossier = nil
                             let target = StudioTarget.fromAdventure(legacyOrbit)
                             check(target.experience.blueprint != nil && !(target.experience.blueprint?.events.isEmpty ?? true)
-                                  && !(target.experience.dossier?.characters.isEmpty ?? true),
-                                  "StudioTarget.fromAdventure must hydrate curated blueprint and dossier when opening older saved adventures")
+                                  && !(target.experience.dossier?.characters.isEmpty ?? true)
+                                  && (target.experience.blueprint?.rooms.count ?? 0) == 3,
+                                  "StudioTarget.fromAdventure must hydrate curated blueprint, dossier, and all 3 rooms")
+                        }
+
+                        // v30: Portable RoomSpec compilation, instant ~3s blueprint adventure launch, and shipboard wall aliases.
+                        let orbitSpecs = PrebuiltWorlds.roomSpecs(for: CuratedExperiences.quietOrbit)
+                        check(orbitSpecs.count == 3 && orbitSpecs[0].isStartingRoom && orbitSpecs[0].name == "The Bridge",
+                              "PrebuiltWorlds.roomSpecs(for: quietOrbit) must extract all 3 ship decks starting on The Bridge")
+                        check(RoomSpec.parseWall("forward") == .north && RoomSpec.parseWall("port") == .west
+                              && RoomSpec.parseWall("starboard") == .east && RoomSpec.parseWall("aft") == .south,
+                              "RoomSpec.parseWall must map shipboard forward/aft/starboard/port walls cleanly")
+
+                        let claudeRoomsJSON = """
+                        ```json
+                        {
+                          "format": 4,
+                          "title": "Station Nine",
+                          "describe": "Aboard orbital relay Station Nine, a solar flare hits in 20 minutes.",
+                          "dossier": {
+                            "characters": [
+                              {"name": "Chief Mara Vance", "role": "Station Chief", "room": "Command Deck", "wears": "navy flightsuit", "wants": "seal the airlock"},
+                              {"name": "Tech Owen Lin", "role": "Comms Tech", "room": "Relay Core", "wears": "amber coveralls", "wants": "align the dish"}
+                            ]
+                          },
+                          "blueprint": {
+                            "clock": {"startDate": "2289 · Watch 3", "startMinute": "21:00", "spatialFrame": "shipboard"},
+                            "rooms": [
+                              {
+                                "name": "Command Deck",
+                                "type": "bridge",
+                                "width": 8,
+                                "depth": 6,
+                                "isStartingRoom": true,
+                                "description": "Compact orbital command deck bathed in teal console glow.",
+                                "doors": [{"wall": "forward", "leadsTo": "Relay Core"}],
+                                "objects": [
+                                  {"name": "command console", "icon": "counter", "zone": "by the forward wall"},
+                                  {"name": "captain chair", "icon": "chair", "zone": "the centre"},
+                                  {"name": "status datapad", "icon": "small", "zone": "on the command console"}
+                                ],
+                                "playerZone": "on the captain chair",
+                                "playerFacing": "Chief Mara Vance",
+                                "people": [
+                                  {"name": "Chief Mara Vance", "zone": "at the command console", "facing": "you", "holding": ["brass keycard"]}
+                                ]
+                              },
+                              {
+                                "name": "Relay Core",
+                                "type": "engineering",
+                                "width": 7,
+                                "depth": 5,
+                                "description": "Humming relay racks behind blast doors.",
+                                "doors": [{"wall": "aft", "leadsTo": "Command Deck"}],
+                                "objects": [
+                                  {"name": "relay bench", "icon": "desk", "zone": "by the starboard wall"}
+                                ],
+                                "people": [
+                                  {"name": "Tech Owen Lin", "zone": "at the relay bench", "facing": "the door"}
+                                ]
+                              }
+                            ],
+                            "events": [{"title": "Solar flare hits", "offsetMinutes": 20, "whatHappens": "Radiation spikes across the hull.", "isPrimaryDeadline": true}]
+                          }
+                        }
+                        ```
+                        """
+                        switch WorldBlueprint.decodeExperienceJSON(claudeRoomsJSON) {
+                        case .success(let station):
+                            check(PrebuiltWorlds.hasPrebuilt(station), "Imported JSON with blueprint.rooms must enable instant PrebuiltWorlds fast start")
+                            if let adv = PrebuiltWorlds.adventure(for: station, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                                check(adv.rooms.count == 2 && adv.room?.built == true && adv.location == "Command Deck" && adv.spatialFrame == .shipboard,
+                                      "adventureFromBlueprint must compile both built rooms with shipboard frame on Command Deck")
+                                check(adv.room?.player != nil && adv.room?.named("Chief Mara Vance")?.holding == ["brass keycard"],
+                                      "Compiled starting room must place player and Chief Mara Vance holding brass keycard")
+                                check(adv.whereabouts.first(where: { $0.name == "Tech Owen Lin" })?.here == false
+                                      && adv.whereabouts.first(where: { $0.name == "Tech Owen Lin" })?.leftAt == "Relay Core",
+                                      "Offstage NPC in second compiled room must be tracked accurately in Relay Core")
+                                check(StoryEngine.shouldSkipPrebuiltOpeningRebuild(playerSaid: "", room: adv.room, location: adv.location),
+                                      "Blueprint-compiled starting room must skip slow Turn-0 opening rebuild for instant ~3s dive-in")
+                            } else {
+                                check(false, "PrebuiltWorlds.adventure(for:) returned nil for imported experience with blueprint.rooms")
+                            }
+                        case .failure(let err):
+                            check(false, "Failed decoding Claude JSON with blueprint.rooms: \(err.localizedDescription)")
                         }
                     }
                 }

@@ -71,6 +71,7 @@ struct StoryWorldTabView: View {
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], alignment: .leading, spacing: 6) {
+                statPill(icon: "square.split.2x2", text: "\(bp.rooms.count) room\(bp.rooms.count == 1 ? "" : "s")")
                 statPill(icon: "person.2.fill", text: "\(chars) cast")
                 statPill(icon: "flag.fill", text: "\(poles) poles")
                 statPill(icon: "clock.fill", text: "\(bp.events.count) timed beats")
@@ -805,7 +806,7 @@ struct StoryWizardSheet: View {
         switch WorldBlueprint.decodeExperienceJSON(raw) {
         case .success(let exp):
             let bp = exp.blueprint ?? WorldBlueprint()
-            let summary = "Loaded \"\(exp.title)\": \(exp.dossier?.characters.count ?? 0) cast, \(exp.caseBoard?.clues.count ?? 0) poles, \(bp.events.count) events, \(bp.triggers.count) rules"
+            let summary = "Loaded \"\(exp.title)\": \(bp.rooms.count) rooms, \(exp.dossier?.characters.count ?? 0) cast, \(exp.caseBoard?.clues.count ?? 0) poles, \(bp.events.count) events, \(bp.triggers.count) rules"
             onLoaded(exp, summary)
             dismiss()
         case .failure(let err):

@@ -12,17 +12,30 @@ This guide explains how Phonodeck `.phonodeck` stories work under the hood and t
 
 ---
 
-## The 5 World Simulation Buckets (`blueprint`)
+## The 6 World Simulation Buckets (`blueprint`)
 
 Every bucket is optional. Leave a bucket empty in a cozy open hangout and it costs **0 prompt tokens** and stays hidden.
 
-### 1. Global Clock & Directions (`blueprint.clock`)
+### 1. Prebuilt Rooms & Layouts (`blueprint.rooms` — Instant ~3s Dive-In!)
+- Including `blueprint.rooms` skips the slow on-device room-drawing Forge completely and dives straight into the opening scene (~3s), while letting authors preview and edit every room on a live 2D floorplan in Story Studio's **Rooms** tab!
+- Each room specifies:
+  - `name`, `type`, `width` (`5–14` m), `depth` (`4–12` m), `isStartingRoom` (`true` on the opening room)
+  - `description`, `inside`, `outside`, `ambience`
+  - `doors`: `[{"wall": "north", "leadsTo": "Baggage Car"}]` (accepts `north/south/east/west` OR `forward/aft/starboard/port` for shipboard worlds!)
+  - `windows`: `[{"wall": "west", "view": "Rain-streaked rails"}]`
+  - `objects`: `[{"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall"}]`
+    - Supported `icon`s: `bar, counter, table, chair, stool, sofa, bench, bed, desk, shelf, fireplace, piano, lamp, plant, rug, crate, pillar, stairs, small` (auto-inferred if omitted)
+    - Supported `zone`s: `"by the north/south/east/west wall"`, `"the centre"`, `"a far corner"`, `"near the window"`, `"the corner by the door"`, `"on the <surface>"`, `"beside the <object>"`, `"at the <surface>"`, `"behind the <counter/bar>"`
+  - `playerZone`, `playerFacing`, `playerDoing` (on the starting room)
+  - `people`: `[{"name": "Conductor Miller", "zone": "at the departure kiosk counter", "facing": "you", "doing": "checking manifests", "holding": ["brass pocket watch"]}]`
+
+### 2. Global Clock & Directions (`blueprint.clock`)
 - `startDate`: Starting date or era label (e.g. `"5 November 1916 · Snag Trench"`, `"2342 · Ship's Night Watch"`).
 - `startMinute`: Starting minute of day (`0...1439`, e.g. `1275` = `9:15 PM`, `285` = `4:45 AM`). Supports `"21:15"` or `"9:15 PM"` when authored by an LLM.
 - `spatialFrame`: `"compass"` (`north/south/east/west`) for land/buildings/trenches, or `"shipboard"` (`forward/aft/starboard/port`) for starships and vessels.
 - Automatically rolls cleanly across midnight and multi-day jumps (e.g. sleeping +8 hours).
 
-### 2. Scheduled Events (`blueprint.events`)
+### 3. Scheduled Events (`blueprint.events`)
 - Timed world beats pinned deterministically to the global clock:
   - `offsetMinutes`: Minutes after `startMinute` when the beat triggers (e.g. `+8`, `+18`, `+45`).
   - `title`: Short headline shown in timelines and traces.
@@ -30,16 +43,16 @@ Every bucket is optional. Leave a bucket empty in a cozy open hangout and it cos
   - `cancelIfFlag`: Optional flag (e.g. `"mission_resolved"`, `"barrage_shifted"`) that cancels this event if achieved in time.
   - `isPrimaryDeadline`: Set `true` on at most one urgent beat to display the ticking countdown banner in the Director's Ledger.
 
-### 3. Dynamic Alliances (`blueprint.relationships`)
+### 4. Dynamic Alliances (`blueprint.relationships`)
 - Directed edges between characters (`from`, `to`, `stance`: `"allied" | "warm" | "neutral" | "wary" | "rival"`, `trust`: `-2...2`, `note`).
 - Only edges involving characters currently in the room (or discussed) are shown to the storyteller—keeping prompts compact even for large casts.
 
-### 4. Who Knows What (`blueprint.knowledge`)
+### 5. Who Knows What (`blueprint.knowledge`)
 - Tracks asymmetric knowledge (`fact`, `knownBy: ["Character Name", "You"]`, `secret: true|false`).
 - Characters NOT in `knownBy` for a `secret: true` fact receive an explicit *"DOES NOT KNOW YET"* guard so they never telepathically know what happened in another room.
 - When a known fact is shared aloud in a room, listeners present in that room automatically learn it.
 
-### 5. Reactive NPC Rules & Guards (`blueprint.triggers`)
+### 6. Reactive NPC Rules & Guards (`blueprint.triggers`)
 - Deterministic Swift checks + organic LLM performance:
   - `when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`.
   - `target`: Room/exit name, topic phrase, or item name.
@@ -52,7 +65,7 @@ Every bucket is optional. Leave a bucket empty in a cozy open hangout and it cos
 
 ---
 
-## Minimal `.phonodeck` Example (`format: 4`)
+## Minimal `.phonodeck` Example (`format: 4` with Instant-Start Rooms)
 
 ```json
 {
@@ -69,12 +82,12 @@ Every bucket is optional. Leave a bucket empty in a cozy open hangout and it cos
   "goal": "Recover the coded telegram before the express departs",
   "dossier": {
     "voiceAndVocabulary": "Crisp 1920s European rail noir—polite, sharp, understated.",
-    "realismFacts": ["Platform 4 connects east into the Sleeper Vestibule and north into the Baggage Car."],
+    "realismFacts": ["Platform 4 connects north into the Baggage Car."],
     "characters": [
       {
         "name": "Conductor Miller",
         "role": "Sleeper Car Conductor",
-        "room": "Sleeper Vestibule",
+        "room": "Platform 4",
         "looks": "Broad-shouldered, silver moustache, watchful eyes",
         "wears": "Pressed navy railway uniform with brass buttons",
         "voice": "Dry, unhurried baritone",
@@ -90,6 +103,47 @@ Every bucket is optional. Leave a bucket empty in a cozy open hangout and it cos
       "startMinute": 1415,
       "spatialFrame": "compass"
     },
+    "rooms": [
+      {
+        "name": "Platform 4",
+        "type": "station",
+        "width": 9,
+        "depth": 6,
+        "isStartingRoom": true,
+        "description": "Steam-veiled stone platform beside the brass-trimmed mahogany sleeper cars.",
+        "doors": [{"wall": "north", "leadsTo": "Baggage Car"}],
+        "windows": [{"wall": "west", "view": "Rain-streaked rails"}],
+        "objects": [
+          {"name": "wooden station bench", "icon": "bench", "zone": "by the south wall"},
+          {"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall"},
+          {"name": "brass timetable lamp", "icon": "small", "zone": "on the departure kiosk counter"}
+        ],
+        "playerZone": "on the wooden station bench",
+        "playerFacing": "Conductor Miller",
+        "people": [
+          {
+            "name": "Conductor Miller",
+            "zone": "at the departure kiosk counter",
+            "facing": "you",
+            "doing": "checking manifests under the lamp",
+            "holding": ["brass pocket watch"]
+          }
+        ]
+      },
+      {
+        "name": "Baggage Car",
+        "type": "storage",
+        "width": 7,
+        "depth": 5,
+        "description": "Dim timber railcar stacked with strapped steamer trunks and an iron mail safe.",
+        "doors": [{"wall": "south", "leadsTo": "Platform 4"}],
+        "objects": [
+          {"name": "sorting desk", "icon": "desk", "zone": "by the east wall"},
+          {"name": "leather courier satchel", "icon": "small", "zone": "on the sorting desk"}
+        ],
+        "people": []
+      }
+    ],
     "events": [
       {
         "id": "evt_train_departs",

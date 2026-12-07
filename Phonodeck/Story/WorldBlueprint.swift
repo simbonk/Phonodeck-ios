@@ -419,10 +419,429 @@ struct WorldTrigger: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Portable, human- and LLM-friendly room layout specification carried inside `.phonodeck` files (`format: 4`).
+/// Compiles deterministically via `Placer` into a ready-to-play `Room` grid (`built = true`) so custom
+/// and AI-authored stories launch in ~3 seconds without waiting for on-device room generation.
+struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
+    struct DoorSpec: Codable, Hashable, Identifiable, Sendable {
+        var id: String = UUID().uuidString
+        var wall: Wall = .north
+        var leadsTo: String = ""
+
+        enum CodingKeys: String, CodingKey { case id, wall, leadsTo }
+
+        init(id: String = UUID().uuidString, wall: Wall = .north, leadsTo: String = "") {
+            self.id = id
+            self.wall = wall
+            self.leadsTo = leadsTo
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            wall = RoomSpec.parseWall((try? c.decodeIfPresent(String.self, forKey: .wall)) ?? "north")
+            leadsTo = (try? c.decodeIfPresent(String.self, forKey: .leadsTo)) ?? ""
+        }
+    }
+
+    struct WindowSpec: Codable, Hashable, Identifiable, Sendable {
+        var id: String = UUID().uuidString
+        var wall: Wall = .east
+        var view: String = ""
+
+        enum CodingKeys: String, CodingKey { case id, wall, view }
+
+        init(id: String = UUID().uuidString, wall: Wall = .east, view: String = "") {
+            self.id = id
+            self.wall = wall
+            self.view = view
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            wall = RoomSpec.parseWall((try? c.decodeIfPresent(String.self, forKey: .wall)) ?? "east")
+            view = (try? c.decodeIfPresent(String.self, forKey: .view)) ?? ""
+        }
+    }
+
+    struct ObjectSpec: Codable, Hashable, Identifiable, Sendable {
+        var id: String = UUID().uuidString
+        var name: String = ""
+        /// Matches `Rules` icon keys ("bar", "counter", "table", "chair", "stool", "sofa", "bench",
+        /// "bed", "desk", "shelf", "fireplace", "piano", "crate", "plant", "lamp", "rug", "pillar", "stairs", "small").
+        /// Inferred automatically from `name` if empty.
+        var icon: String = ""
+        /// Human zone string ("by the north wall", "the centre", "a far corner", "near the window", "on the desk", "beside the bar").
+        var zone: String = "the centre"
+
+        enum CodingKeys: String, CodingKey { case id, name, icon, zone }
+
+        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre") {
+            self.id = id
+            self.name = name
+            self.icon = icon
+            self.zone = zone
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+            icon = (try? c.decodeIfPresent(String.self, forKey: .icon)) ?? ""
+            zone = (try? c.decodeIfPresent(String.self, forKey: .zone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the centre"
+        }
+    }
+
+    struct PersonPlacement: Codable, Hashable, Identifiable, Sendable {
+        var id: String = UUID().uuidString
+        var name: String = ""
+        /// Human zone ("behind the bar", "on the armchair", "at the console", "near the window", "the centre").
+        var zone: String = "the centre"
+        /// Optional facing target ("you", "the door", an object/person name, or compass/shipboard direction).
+        var facing: String = ""
+        var doing: String = ""
+        var holding: [String] = []
+
+        enum CodingKeys: String, CodingKey { case id, name, zone, facing, doing, holding }
+
+        init(
+            id: String = UUID().uuidString,
+            name: String = "",
+            zone: String = "the centre",
+            facing: String = "",
+            doing: String = "",
+            holding: [String] = []
+        ) {
+            self.id = id
+            self.name = name
+            self.zone = zone
+            self.facing = facing
+            self.doing = doing
+            self.holding = holding
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+            zone = (try? c.decodeIfPresent(String.self, forKey: .zone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the centre"
+            facing = (try? c.decodeIfPresent(String.self, forKey: .facing)) ?? ""
+            doing = (try? c.decodeIfPresent(String.self, forKey: .doing)) ?? ""
+            holding = (try? c.decodeIfPresent([String].self, forKey: .holding)) ?? []
+        }
+    }
+
+    static let availableIcons: [String] = [
+        "table", "chair", "stool", "sofa", "bench", "desk", "bar", "counter",
+        "shelf", "bed", "fireplace", "piano", "lamp", "plant", "rug", "crate", "pillar", "stairs", "small"
+    ]
+
+    var id: String = UUID().uuidString
+    var name: String = ""
+    var type: String = "room"
+    var width: Int = 8
+    var depth: Int = 6
+    var description: String = ""
+    var inside: String = ""
+    var outside: String = ""
+    var ambience: String = ""
+    var doors: [DoorSpec] = []
+    var windows: [WindowSpec] = []
+    var objects: [ObjectSpec] = []
+    var isStartingRoom: Bool = false
+    var playerZone: String = "the corner by the door"
+    var playerFacing: String = ""
+    var playerDoing: String = ""
+    var people: [PersonPlacement] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, type, width, depth, description, inside, outside, ambience, doors, windows, objects, isStartingRoom, playerZone, playerFacing, playerDoing, people
+    }
+
+    init(
+        id: String = UUID().uuidString,
+        name: String = "",
+        type: String = "room",
+        width: Int = 8,
+        depth: Int = 6,
+        description: String = "",
+        inside: String = "",
+        outside: String = "",
+        ambience: String = "",
+        doors: [DoorSpec] = [],
+        windows: [WindowSpec] = [],
+        objects: [ObjectSpec] = [],
+        isStartingRoom: Bool = false,
+        playerZone: String = "the corner by the door",
+        playerFacing: String = "",
+        playerDoing: String = "",
+        people: [PersonPlacement] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.width = max(5, min(14, width))
+        self.depth = max(4, min(12, depth))
+        self.description = description
+        self.inside = inside
+        self.outside = outside
+        self.ambience = ambience
+        self.doors = doors
+        self.windows = windows
+        self.objects = objects
+        self.isStartingRoom = isStartingRoom
+        self.playerZone = playerZone
+        self.playerFacing = playerFacing
+        self.playerDoing = playerDoing
+        self.people = people
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        type = (try? c.decodeIfPresent(String.self, forKey: .type)).flatMap { $0.isEmpty ? nil : $0 } ?? "room"
+        width = max(5, min(14, (try? c.decodeIfPresent(Int.self, forKey: .width)) ?? 8))
+        depth = max(4, min(12, (try? c.decodeIfPresent(Int.self, forKey: .depth)) ?? 6))
+        description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
+        inside = (try? c.decodeIfPresent(String.self, forKey: .inside)) ?? ""
+        outside = (try? c.decodeIfPresent(String.self, forKey: .outside)) ?? ""
+        ambience = (try? c.decodeIfPresent(String.self, forKey: .ambience)) ?? ""
+        doors = (try? c.decodeIfPresent([DoorSpec].self, forKey: .doors)) ?? []
+        windows = (try? c.decodeIfPresent([WindowSpec].self, forKey: .windows)) ?? []
+        objects = (try? c.decodeIfPresent([ObjectSpec].self, forKey: .objects)) ?? []
+        isStartingRoom = (try? c.decodeIfPresent(Bool.self, forKey: .isStartingRoom)) ?? false
+        playerZone = (try? c.decodeIfPresent(String.self, forKey: .playerZone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the corner by the door"
+        playerFacing = (try? c.decodeIfPresent(String.self, forKey: .playerFacing)) ?? ""
+        playerDoing = (try? c.decodeIfPresent(String.self, forKey: .playerDoing)) ?? ""
+        people = (try? c.decodeIfPresent([PersonPlacement].self, forKey: .people)) ?? []
+    }
+
+    /// Parses both compass ("north/south/east/west") and shipboard ("forward/aft/starboard/port") wall labels.
+    static func parseWall(_ raw: String) -> Wall {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if s.contains("south") || s.contains("aft") { return .south }
+        if s.contains("east") || s.contains("starboard") { return .east }
+        if s.contains("west") || s.contains("port") { return .west }
+        return .north
+    }
+
+    /// Normalizes shipboard zone words into canonical `Zone` strings so `Zone.parse` handles both frames cleanly.
+    static func parseZone(_ raw: String) -> Zone {
+        let normalized = raw
+            .replacingOccurrences(of: "forward", with: "north", options: .caseInsensitive)
+            .replacingOccurrences(of: "aft", with: "south", options: .caseInsensitive)
+            .replacingOccurrences(of: "starboard", with: "east", options: .caseInsensitive)
+            .replacingOccurrences(of: "port", with: "west", options: .caseInsensitive)
+        return Zone.parse(normalized) ?? .centre
+    }
+
+    static func parseFacingWord(_ raw: String) -> Facing? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch s {
+        case "north", "n", "forward", "fwd": return .n
+        case "south", "s", "aft": return .s
+        case "east", "e", "starboard", "stbd": return .e
+        case "west", "w", "port": return .w
+        case "north-east", "northeast", "ne", "forward-starboard": return .ne
+        case "south-east", "southeast", "se", "aft-starboard": return .se
+        case "south-west", "southwest", "sw", "aft-port": return .sw
+        case "north-west", "northwest", "nw", "forward-port": return .nw
+        default: return nil
+        }
+    }
+
+    /// Compiles this portable `RoomSpec` deterministically into a collision-free, ready-to-play `Room` grid (`built = true`).
+    func compile(
+        playerName: String = "You",
+        includePlayer: Bool = false,
+        castSheets: [WorldDossier.CharacterSheet] = []
+    ) -> Room {
+        let w = max(5, min(14, width))
+        let d = max(4, min(12, depth))
+        var room = Room(
+            name: name.isEmpty ? "Room" : name,
+            type: type.isEmpty ? "other" : type,
+            width: w,
+            depth: d,
+            inside: inside.isEmpty ? description : inside,
+            outside: outside,
+            sound: ambience,
+            doors: [],
+            windows: [],
+            things: [],
+            log: ["compiled from blueprint"],
+            built: true
+        )
+
+        // 1. Place doors spaced cleanly along each wall.
+        var usedByWall: [Wall: Set<Int>] = [:]
+        func wallSpan(_ wall: Wall) -> Int {
+            (wall == .north || wall == .south) ? w : d
+        }
+        func pickWallSlot(_ wall: Wall, width spanWidth: Int) -> Int {
+            let maxSpan = wallSpan(wall)
+            let used = usedByWall[wall] ?? []
+            let preferred = max(1, (maxSpan - spanWidth) / 2)
+            var candidates: [Int] = [preferred]
+            for offset in 1..<maxSpan {
+                if preferred - offset >= 1 { candidates.append(preferred - offset) }
+                if preferred + offset <= max(1, maxSpan - spanWidth - 1) { candidates.append(preferred + offset) }
+            }
+            for c in candidates {
+                let range = c..<(c + spanWidth)
+                if range.allSatisfy({ !used.contains($0) && $0 >= 0 && $0 < maxSpan }) {
+                    for x in range { usedByWall[wall, default: []].insert(x) }
+                    return c
+                }
+            }
+            return min(preferred, max(0, maxSpan - spanWidth))
+        }
+
+        for ds in doors {
+            let at = pickWallSlot(ds.wall, width: 1)
+            room.doors.append(Opening(wall: ds.wall, at: at, width: 1, leadsTo: ds.leadsTo))
+        }
+        for ws in windows {
+            let winW = wallSpan(ws.wall) >= 6 ? 2 : 1
+            let at = pickWallSlot(ws.wall, width: winW)
+            room.windows.append(Opening(wall: ws.wall, at: at, width: winW, view: ws.view))
+        }
+
+        // 2. Place large furniture first, then small tabletop props so `"on <surface>"` finds its parent.
+        let resolvedObjs: [(spec: ObjectSpec, icon: String, rule: Rule)] = objects.compactMap { o in
+            let cleanName = o.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanName.isEmpty else { return nil }
+            let ic = o.icon.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let finalIcon = ic.isEmpty ? Rules.icon(for: cleanName) : ic
+            return (o, finalIcon, Rules.rule(finalIcon))
+        }
+        let largeObjs = resolvedObjs.filter { !$0.rule.small }
+        let smallObjs = resolvedObjs.filter { $0.rule.small }
+        for item in largeObjs + smallObjs {
+            let t = Thing(
+                kind: .object,
+                name: item.spec.name,
+                icon: item.icon,
+                w: item.rule.w,
+                d: item.rule.d,
+                blocks: item.rule.blocks
+            )
+            _ = Placer.place(&room, t, zone: Self.parseZone(item.spec.zone))
+        }
+
+        // 3. Place the player (if starting room).
+        var playerID: UUID? = nil
+        if includePlayer {
+            var me = Thing(kind: .player, name: playerName.isEmpty ? "You" : playerName, icon: "")
+            me.doing = playerDoing
+            _ = Placer.placePerson(&room, me, zone: Self.parseZone(playerZone), allowSit: true)
+            playerID = me.id
+        }
+
+        // 4. Place explicitly listed people + any CharacterSheet assigned to this room not already listed.
+        var placedPeople: [(id: UUID, facing: String)] = []
+        var placedLower = Set<String>()
+        func addNPC(name npcName: String, zone: String, facing: String, doing: String, holding: [String]) {
+            let clean = npcName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, placedLower.insert(clean.lowercased()).inserted else { return }
+            let sheet = castSheets.first {
+                $0.name.caseInsensitiveCompare(clean) == .orderedSame
+                    || Cards.first($0.name).caseInsensitiveCompare(Cards.first(clean)) == .orderedSame
+            }
+            var npc = Thing(kind: .person, name: sheet?.name.isEmpty == false ? sheet!.name : clean, icon: "")
+            npc.wearing = sheet?.wears ?? ""
+            npc.doing = doing.isEmpty ? (sheet?.wants ?? "") : doing
+            npc.holding = holding
+            _ = Placer.placePerson(&room, npc, zone: Self.parseZone(zone), allowSit: true)
+            placedPeople.append((npc.id, facing))
+        }
+
+        for p in people {
+            addNPC(name: p.name, zone: p.zone, facing: p.facing, doing: p.doing, holding: p.holding)
+        }
+        for sheet in castSheets where sheet.room.caseInsensitiveCompare(room.name) == .orderedSame {
+            addNPC(name: sheet.name, zone: "the centre", facing: includePlayer ? "you" : "the door", doing: sheet.wants, holding: [])
+        }
+
+        // 5. Apply facing directions cleanly after everyone is placed.
+        if let pid = playerID {
+            let target = !playerFacing.isEmpty ? playerFacing : (room.people.first(where: { $0.kind == .person })?.name ?? "")
+            if let dir = Self.parseFacingWord(target), let idx = room.index(pid) {
+                room.things[idx].facing = dir
+            } else if !target.isEmpty {
+                Placer.turn(&room, pid, toward: target)
+            }
+        }
+        for (nid, f) in placedPeople {
+            let target = !f.isEmpty ? f : (includePlayer ? "you" : "the door")
+            if let dir = Self.parseFacingWord(target), let idx = room.index(nid) {
+                room.things[idx].facing = dir
+            } else if !target.isEmpty {
+                Placer.turn(&room, nid, toward: target)
+            }
+        }
+        return room
+    }
+
+    /// Extracts an editable `RoomSpec` from an existing built `Room` (used so built-in curated worlds
+    /// and played adventures appear visually in Story Studio's `Rooms` tab!).
+    static func from(room: Room, isStartingRoom: Bool, description: String = "", spatialFrame: SpatialFrame = .compass) -> RoomSpec {
+        func zoneForThing(_ t: Thing) -> String {
+            if let onID = t.on, let parent = room.thing(onID) {
+                return "on " + Zone.the(Zone.short(parent.name))
+            }
+            if t.y <= 0 { return "by the \(Wall.north.label(in: spatialFrame)) wall" }
+            if t.y + t.d >= room.depth { return "by the \(Wall.south.label(in: spatialFrame)) wall" }
+            if t.x <= 0 { return "by the \(Wall.west.label(in: spatialFrame)) wall" }
+            if t.x + t.w >= room.width { return "by the \(Wall.east.label(in: spatialFrame)) wall" }
+            return "the centre"
+        }
+
+        let doors = room.doors.map { DoorSpec(wall: $0.wall, leadsTo: $0.leadsTo) }
+        let windows = room.windows.map { WindowSpec(wall: $0.wall, view: $0.view) }
+        let objects = room.objects.map { obj in
+            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj))
+        }
+        let me = room.player
+        let people = room.people.filter { $0.kind == .person }.map { p in
+            PersonPlacement(
+                name: p.name,
+                zone: zoneForThing(p),
+                facing: p.facing.word(in: spatialFrame),
+                doing: p.doing,
+                holding: p.holding
+            )
+        }
+        return RoomSpec(
+            name: room.name,
+            type: room.type,
+            width: room.width,
+            depth: room.depth,
+            description: description.isEmpty ? room.inside : description,
+            inside: room.inside,
+            outside: room.outside,
+            ambience: room.sound,
+            doors: doors,
+            windows: windows,
+            objects: objects,
+            isStartingRoom: isStartingRoom,
+            playerZone: me.map(zoneForThing) ?? "the corner by the door",
+            playerFacing: me?.facing.word(in: spatialFrame) ?? "",
+            playerDoing: me?.doing ?? "",
+            people: people
+        )
+    }
+}
+
 /// Complete portable simulation blueprint carried inside `.phonodeck` files (`format = 4`).
 /// Every bucket is optional—when empty, it emits zero prompt tokens and stays hidden in the UI.
 struct WorldBlueprint: Codable, Hashable, Sendable {
     var clock: WorldClockConfig? = nil
+    /// Portable prebuilt rooms (doors, windows, furniture/zones, and where You and each NPC start)
+    /// compiled deterministically via `Placer` so imported/custom worlds launch in ~3 seconds!
+    var rooms: [RoomSpec] = []
     var events: [ScheduledEvent] = []
     var relationships: [RelationshipEdge] = []
     var knowledge: [KnowledgeFact] = []
@@ -430,11 +849,12 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
     var flags: [String] = []
 
     enum CodingKeys: String, CodingKey {
-        case clock, events, relationships, knowledge, triggers, flags
+        case clock, rooms, events, relationships, knowledge, triggers, flags
     }
 
     init(
         clock: WorldClockConfig? = nil,
+        rooms: [RoomSpec] = [],
         events: [ScheduledEvent] = [],
         relationships: [RelationshipEdge] = [],
         knowledge: [KnowledgeFact] = [],
@@ -442,6 +862,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
         flags: [String] = []
     ) {
         self.clock = clock
+        self.rooms = rooms
         self.events = events
         self.relationships = relationships
         self.knowledge = knowledge
@@ -452,6 +873,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         clock = try? c.decodeIfPresent(WorldClockConfig.self, forKey: .clock)
+        rooms = (try? c.decodeIfPresent([RoomSpec].self, forKey: .rooms)) ?? []
         events = (try? c.decodeIfPresent([ScheduledEvent].self, forKey: .events)) ?? []
         relationships = (try? c.decodeIfPresent([RelationshipEdge].self, forKey: .relationships)) ?? []
         knowledge = (try? c.decodeIfPresent([KnowledgeFact].self, forKey: .knowledge)) ?? []
@@ -461,12 +883,13 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
 
     var isEmpty: Bool {
         let noClock = clock == nil || (clock?.startDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        return noClock && events.isEmpty && relationships.isEmpty && knowledge.isEmpty && triggers.isEmpty && flags.isEmpty
+        return noClock && rooms.isEmpty && events.isEmpty && relationships.isEmpty && knowledge.isEmpty && triggers.isEmpty && flags.isEmpty
     }
 
     func resetForExport() -> WorldBlueprint {
         WorldBlueprint(
             clock: clock,
+            rooms: rooms,
             events: events.map { $0.resetForExport() },
             relationships: relationships,
             knowledge: knowledge,
@@ -478,7 +901,8 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
     // MARK: - AI Story Skeleton Prompt & Tolerant JSON Import
 
     /// Generates a self-contained prompt that any LLM (Claude, Gemini, ChatGPT, or local model)
-    /// can follow to produce a ready-to-import `.phonodeck` JSON skeleton (`format: 4`).
+    /// can follow to produce a ready-to-import `.phonodeck` JSON skeleton (`format: 4`) WITH
+    /// complete connected rooms so the player dives straight in (~3s) with zero slow Forge loading!
     static func authoringPrompt(pitch: String, existing: Experience? = nil) -> String {
         let cleanPitch = pitch.trimmingCharacters(in: .whitespacesAndNewlines)
         let pitchBlock: String = {
@@ -488,7 +912,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
             if let existing, !existing.title.isEmpty || !existing.describe.isEmpty {
                 return "EXISTING DRAFT TO EXPAND / REFINE:\nTitle: \(existing.title)\nPremise: \(existing.describe)\nWorld: \(existing.world)\nGoal: \(existing.goal)"
             }
-            return "STORY PITCH FROM AUTHOR:\n[Replace this line with your 2–3 sentence story idea, setting, characters, any guards/rules, and any timed events.]"
+            return "STORY PITCH FROM AUTHOR:\n[Replace this line with your 2–3 sentence story idea, setting, characters, rooms, any guards/rules, and any timed events.]"
         }()
 
         return """
@@ -497,16 +921,21 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
 
         \(pitchBlock)
 
-        AUTHORING GUIDELINES (what makes a Phonodeck story feel alive):
-        1. Choose mode: `simulator: false` for a Guided Adventure with a clear mission, 2–4 rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []` so there is no artificial countdown).
-        2. Grounded Cast (`dossier.characters`): 2–4 distinct characters with concrete looks, clothes, voice quality, one physical habit, private backstory, and clear starting `room`.
-        3. Global Clock & Scheduled Events (`blueprint.clock` & `blueprint.events`):
-           - Set `startDate`, `startMinute` (e.g. `1275` for 9:15 PM), and `spatialFrame` (`"compass"` for land/buildings, `"shipboard"` for starships/vessels).
-           - Add 0–3 `events` at realistic `offsetMinutes` (e.g. `+8`, `+18`). Mark at most one urgent deadline `isPrimaryDeadline: true` with `cancelIfFlag: "mission_resolved"`.
-        4. Dynamic Alliances (`blueprint.relationships`): 2–5 edges showing how characters feel about each other (`stance`: `"allied"`, `"warm"`, `"neutral"`, `"wary"`, `"rival"`, `trust`: `-2` to `+2`).
-        5. Who Knows What (`blueprint.knowledge`): 2–4 concrete facts with exact `knownBy` character names (and `secret: true` for anything characters in other rooms must NOT telepathically know yet).
-        6. Standing Rules / Triggers (`blueprint.triggers`): 0–4 deterministic triggers (`when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`). Use `blocksExit: true` + `lacksItem` / `unlessFlag` for guards who physically block a doorway until satisfied!
-        7. Story Poles (`caseBoard`, Guided Adventures only): 2–4 `clues` arranged as A→B→C→D beats (`hook` = dilemma on arrival, `trigger` = what unlocks it, `detail` = concrete breakthrough, `pull` = where to go next) plus a vivid `finalePrompt`.
+        AUTHORING GUIDELINES (what makes a Phonodeck story dive right in & feel alive):
+        1. Mode: `simulator: false` for a Guided Adventure with a clear mission, 2–4 connected rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []`).
+        2. Grounded Cast (`dossier.characters`): 2–4 distinct characters with concrete looks, clothes, voice quality, one physical habit, private backstory, and exact starting `room`.
+        3. PREBUILT ROOMS (`blueprint.rooms` — REQUIRED for instant ~3s launch!):
+           - Include EVERY room in the story (mark the first room `isStartingRoom: true`) with exact `name` matching `dossier.characters[].room` and `caseBoard.clues[].room`.
+           - Connect rooms bidirectionally with `doors` (`wall`: `"north"`, `"south"`, `"east"`, `"west"` — or `"forward"`, `"aft"`, `"starboard"`, `"port"` for shipboard worlds; `leadsTo`: exact target room name).
+           - Place 4–7 concrete `objects` per room using `icon` from: `bar, counter, table, chair, stool, sofa, bench, bed, desk, shelf, fireplace, piano, lamp, plant, rug, crate, pillar, stairs, small`, and human `zone` strings (`"by the north wall"`, `"by the east wall"`, `"the centre"`, `"a far corner"`, `"near the window"`, `"on the <surface>"`, `"beside the <object>"`).
+           - Place the player (`playerZone`, `playerFacing`) on the starting room and every NPC in `people` with exact `name`, `zone` (`"on the armchair"`, `"behind the bar"`, `"at the desk"`, `"beside the window"`), `facing`, `doing`, and `holding` props.
+        4. Global Clock & Scheduled Events (`blueprint.clock` & `blueprint.events`):
+           - Set `startDate`, `startMinute` (e.g. `1275` for 9:15 PM), and `spatialFrame` (`"compass"` or `"shipboard"`).
+           - Add 0–3 `events` at realistic `offsetMinutes`. Mark at most one urgent deadline `isPrimaryDeadline: true` with `cancelIfFlag: "mission_resolved"`.
+        5. Dynamic Alliances (`blueprint.relationships`): 2–5 edges (`stance`: `"allied"`, `"warm"`, `"neutral"`, `"wary"`, `"rival"`, `trust`: `-2` to `+2`).
+        6. Who Knows What (`blueprint.knowledge`): 2–4 concrete facts with exact `knownBy` character names (`secret: true` stops NPCs in other rooms from telepathically knowing).
+        7. Standing Rules / Triggers (`blueprint.triggers`): 0–4 deterministic triggers (`when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`). Use `blocksExit: true` + `lacksItem` / `unlessFlag` for guards who physically block a doorway!
+        8. Story Poles (`caseBoard`, Guided Adventures only): 2–4 `clues` arranged as A→B→C→D beats (`hook`, `trigger`, `detail`, `pull`) plus `finalePrompt`.
 
         EXACT JSON SCHEMA (`format: 4`):
         ```json
@@ -517,7 +946,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           "simulator": false,
           "minutes": 25,
           "feeling": "3-5 mood words",
-          "describe": "2-3 sentence premise in first person or second person.",
+          "describe": "2-3 sentence premise.",
           "world": "City/Ship, Year, Era",
           "vibe": "Atmospheric, grounded, human",
           "who": "Who the player is",
@@ -528,20 +957,20 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           "play": "Clear stakes, distinct voices, collaborative discovery",
           "dossier": {
             "voiceAndVocabulary": "Period speech & vocabulary rules (1-2 sentences).",
-            "realismFacts": ["Concrete world truth 1.", "Room connections: Main Room connects north to Vault."],
+            "realismFacts": ["Concrete world truth 1.", "Room connections: Platform 4 connects east to Sleeper Vestibule and north to Baggage Car."],
             "directorNotes": "Tone and pacing note.",
             "characters": [
               {
-                "name": "Full Name",
-                "role": "Role",
-                "room": "Exact Starting Room Name",
-                "looks": "Physical impression",
-                "wears": "Clothing",
-                "voice": "Voice tone & cadence",
-                "habit": "One small physical habit",
-                "wants": "Immediate motivation",
-                "backstory": "Private depth revealed only if earned",
-                "ties": "How they know the other characters"
+                "name": "Conductor Miller",
+                "role": "Sleeper Car Conductor",
+                "room": "Platform 4",
+                "looks": "Broad-shouldered, silver moustache, watchful eyes",
+                "wears": "Pressed navy railway uniform with brass buttons",
+                "voice": "Dry, unhurried baritone",
+                "habit": "Clicks his brass pocket watch shut when skeptical",
+                "wants": "Keep unauthorized passengers out of the baggage car",
+                "backstory": "Was fined a month's wages after a theft last winter.",
+                "ties": "Elena: suspects she knows more than she admits."
               }
             ]
           },
@@ -553,10 +982,10 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
             "clues": [
               {
                 "id": "pole_1",
-                "title": "Room: Beat Headline",
-                "room": "Exact Room Name",
+                "title": "Platform 4: The Missing Telegram",
+                "room": "Platform 4",
                 "sourceKind": "person",
-                "sourceName": "Exact Character Name",
+                "sourceName": "Conductor Miller",
                 "gateKind": "collaborate",
                 "hook": "Visible dilemma when arriving",
                 "trigger": "What the player asks or does to solve this beat",
@@ -568,41 +997,101 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           },
           "blueprint": {
             "clock": {
-              "startDate": "October 14, 1928",
-              "startMinute": 1290,
+              "startDate": "October 14, 1928 · Vienna Westbahnhof",
+              "startMinute": 1415,
               "spatialFrame": "compass"
             },
+            "rooms": [
+              {
+                "name": "Platform 4",
+                "type": "station",
+                "width": 9,
+                "depth": 6,
+                "isStartingRoom": true,
+                "description": "Steam-veiled stone platform beside the brass-trimmed mahogany sleeper cars of the midnight express.",
+                "inside": "Warm gaslamp pools, drifting coal smoke, damp flagstone air",
+                "outside": "October drizzle tapping the iron train shed roof",
+                "ambience": "Hissing locomotive steam, clinking luggage carts, distant station bells",
+                "doors": [
+                  {"wall": "north", "leadsTo": "Baggage Car"},
+                  {"wall": "east", "leadsTo": "Sleeper Lounge"}
+                ],
+                "windows": [
+                  {"wall": "west", "view": "Rain-streaked iron rails and glowing signal lamps"}
+                ],
+                "objects": [
+                  {"name": "wooden station bench", "icon": "bench", "zone": "by the south wall"},
+                  {"name": "brass luggage cart", "icon": "crate", "zone": "by the west wall"},
+                  {"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall"},
+                  {"name": "brass timetable lamp", "icon": "small", "zone": "on the departure kiosk counter"},
+                  {"name": "cast-iron gaslamp", "icon": "lamp", "zone": "a far corner"}
+                ],
+                "playerZone": "on the wooden station bench",
+                "playerFacing": "Conductor Miller",
+                "playerDoing": "checking your watch beneath the gaslamp",
+                "people": [
+                  {
+                    "name": "Conductor Miller",
+                    "zone": "at the departure kiosk counter",
+                    "facing": "you",
+                    "doing": "checking passenger manifests under the lamp",
+                    "holding": ["brass pocket watch"]
+                  }
+                ]
+              },
+              {
+                "name": "Baggage Car",
+                "type": "storage",
+                "width": 7,
+                "depth": 5,
+                "description": "Dim timber-panelled railcar stacked with strapped steamer trunks and a bolted iron mail safe.",
+                "inside": "Smell of cedar, leather, and lamp oil",
+                "outside": "Rain streaking past narrow high vents",
+                "ambience": "Creaking timber floorboards and muted locomotive rumble",
+                "doors": [
+                  {"wall": "south", "leadsTo": "Platform 4"}
+                ],
+                "windows": [],
+                "objects": [
+                  {"name": "iron mail safe", "icon": "crate", "zone": "by the north wall"},
+                  {"name": "sorting desk", "icon": "desk", "zone": "by the east wall"},
+                  {"name": "leather courier satchel", "icon": "small", "zone": "on the sorting desk"},
+                  {"name": "stacked steamer trunks", "icon": "crate", "zone": "a far corner"}
+                ],
+                "people": []
+              }
+            ],
             "events": [
               {
                 "id": "evt_deadline",
-                "title": "Express train departs",
+                "title": "Midnight express departs",
                 "offsetMinutes": 25,
-                "whatHappens": "The final whistle blows and the midnight express pulls out of the station.",
+                "whatHappens": "The final whistle blows and the midnight express pulls out of Platform 4.",
                 "cancelIfFlag": "mission_resolved",
                 "isPrimaryDeadline": true
               }
             ],
             "relationships": [
               {
-                "from": "Character A",
-                "to": "Character B",
+                "from": "Conductor Miller",
+                "to": "You",
                 "stance": "wary",
                 "trust": -1,
-                "note": "Suspects them of hiding the manifest"
+                "note": "Suspicious of anyone eyeing the baggage car"
               }
             ],
             "knowledge": [
               {
                 "id": "k_manifest",
-                "fact": "The forged manifest is locked inside the baggage car safe.",
-                "knownBy": ["Character B"],
+                "fact": "The coded telegram is tucked inside the leather courier satchel in the Baggage Car.",
+                "knownBy": ["Conductor Miller"],
                 "secret": true
               }
             ],
             "triggers": [
               {
                 "id": "trig_guard",
-                "title": "Conductor blocks baggage car",
+                "title": "Conductor blocks Baggage Car",
                 "when": "approaches_exit",
                 "target": "Baggage Car",
                 "actor": "Conductor Miller",
