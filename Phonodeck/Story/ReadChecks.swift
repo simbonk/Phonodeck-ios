@@ -764,8 +764,8 @@ enum ReadChecks {
                 }
                 // Person-targeted room travel from Engineering Deck -> Dr. Emil Sato (in Sensor Bay).
                 let engMovePrompt = TurnRouter.movePrompt(in: orbit, input: "I head over to see Sato.", parts: (did: "I head over to see Sato.", said: ""))
-                check(engMovePrompt.contains("ELSEWHERE") && engMovePrompt.contains("Dr. Emil Sato (in Sensor Bay)") && engMovePrompt.contains("looking at a screen/readout/object"),
-                      "TurnRouter.movePrompt in Engineering Deck must list Dr. Emil Sato (in Sensor Bay) under ELSEWHERE and treat reading screens as stay")
+                check(engMovePrompt.contains("ELSEWHERE") && engMovePrompt.contains("Dr. Emil Sato (in Sensor Bay)") && engMovePrompt.contains("operating controls right here"),
+                      "TurnRouter.movePrompt in Engineering Deck must list Dr. Emil Sato (in Sensor Bay) under ELSEWHERE and treat operating controls as stay")
                 check(TurnRouter.elsewherePerson(in: #"{"to":"Dr. Emil Sato","about":"none"}"#, adventure: orbit) == "Dr. Emil Sato"
                       && TurnRouter.elsewherePerson(in: #"{"to":"Chief Engineer Nadia Koval","about":"none"}"#, adventure: orbit) == nil,
                       "TurnRouter.elsewherePerson must detect elsewhere target Emil and ignore present partner Nadia")
@@ -914,7 +914,7 @@ enum ReadChecks {
                   && (salvagedMixed["between"] as? String)?.contains("Captain's work") == true,
                   "StoryEngine.salvageJSON must recover mixed/single-quoted fields without breaking on apostrophes: \(salvagedMixed)")
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
-            check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor voice typos"),
+            check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor typos"),
                   "TurnRouter.movePrompt must use think-first why + stay-first schema and cover spoken voice-mode room travel")
             check(TurnRouter.isTrivialStaySpeech(input: "I say: \"Yes\"", parts: (did: "", said: "Yes"))
                   && TurnRouter.isTrivialStaySpeech(input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
@@ -1935,6 +1935,168 @@ enum ReadChecks {
                         )
                         check(extParsed.to.isEmpty && extParsed.commsTo.isEmpty,
                               "TurnRouter.parseWho must NOT hijack unmatched external addressee 'the glider pilot' onto local Dr. Emil Sato: \(extParsed)")
+
+                        // v26: room-scale no-metres scoping, VoiceCast pronoun-subject precedence & cross-para
+                        // comms attribution, destination-aware companion prompts, arrival addressee & fast-fovea
+                        // companion `to`, partial-teaser delivery rejection, returning-room beat, third-party
+                        // inquiry bio filter, away-cast grounding anchor, CJK tidy, and tactical-pull flags.
+                        check(TestRunner.hasRoomMetres("The glider is below 50 kilometers; it's losing eighty meters per second.") == nil
+                              && TestRunner.hasRoomMetres("A poet must walk where he is not counted by the meter.") == nil
+                              && TestRunner.hasRoomMetres("The bar is 3 metres away across the room.") != nil
+                              && TestRunner.hasRoomMetres("She stands four meters to your left.") != nil
+                              && TestRunner.hasRoomMetres("A ledge sits 2.5m ahead and 50 cm high.") != nil
+                              && TestRunner.hasRoomMetres("He steps a meter away from the door.") != nil,
+                              "TestRunner.hasRoomMetres must catch room-grid metric leaks without false positives on kilometers, velocity, or poetic meter")
+
+                        if var nasa26 = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            // b23 t12: Hannah + Diane both in Mission Control Trench; Hannah's "She glances toward the FIDO console where Diane Mercer is seated..."
+                            // must stay on Hannah and NEVER attribute "Diane's got the lunar orbital track" to Diane!
+                            if let hIdx = nasa26.whereabouts.firstIndex(where: { $0.name.contains("Hannah") }) {
+                                nasa26.whereabouts[hIdx].here = true
+                                nasa26.whereabouts[hIdx].engaged = true
+                            }
+                            if let idx = nasa26.rooms.firstIndex(where: { $0.name == nasa26.location }) {
+                                var hThing = Thing(kind: .person, name: "Dr. Hannah Cho", icon: "", x: 3, y: 3, w: 1, d: 1, facing: .s)
+                                hThing.holding = ["fountain pen"]
+                                nasa26.rooms[idx].things.append(hThing)
+                            }
+                            let hannahReply = """
+                            As you pass by, Dr. Hannah Cho falls into step beside you. "I've got it," she says, her voice low and steady.
+
+                            She glances toward the FIDO console where Diane Mercer is seated, her finger tracing a trajectory line with precision. "Diane's got the lunar orbital track visualized; the rest of us are just holding the line."
+                            """
+                            check(TestRunner.hasSelfThirdPerson(reply: hannahReply, adventure: nasa26, focus: "Dr. Hannah Cho") == nil,
+                                  "hasSelfThirdPerson must NOT let subordinate 'where Diane Mercer is seated' steal 'She' from Hannah (b23 t12)")
+                            // Engaged companion arriving in Trench with no local named must still populate `to` so fast fovea fires.
+                            let trenchArr = StoryEngine.resolveArrivalAddressee(
+                                to: "",
+                                alsoTo: "",
+                                whereabouts: nasa26.whereabouts,
+                                preferredSpecialist: "",
+                                input: "I follow Dr. Cho down to Mission Control Trench. \"You've got this, Flight.\"",
+                                parts: (did: "I follow Dr. Cho down to Mission Control Trench.", said: "You've got this, Flight."),
+                                cast: nasa26.cast
+                            )
+                            check(trenchArr.to == "Dr. Hannah Cho" && !trenchArr.explicitLocalOverride,
+                                  "resolveArrivalAddressee must populate `to` with engaged companion Hannah so fast fovea fires: \(trenchArr)")
+                        }
+
+                        if let bridge26 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            // b4 t2: narration-only comms lead-in ("Nadia's voice cuts through...") must carry into next paragraph's quote.
+                            let commsSelfSlip = """
+                            Finally, sharp and clear against the dim glow of the viewscreen, Nadia's voice cuts through the comms speaker. It is brisk and steady.
+
+                            "Copy, Captain," she says. "You need to come down to Engineering Deck. Nadia is busy keeping the fusion core humming."
+                            """
+                            check(TestRunner.hasSelfThirdPerson(reply: commsSelfSlip, adventure: bridge26, focus: "Commander Tala Reyes", commsSpeakers: ["Chief Engineer Nadia Koval"]) != nil,
+                                  "hasSelfThirdPerson must carry narration-only comms speaker lead-in across paragraphs to catch Nadia's 3rd-person slip (b4 t2)")
+
+                            // b3 t3: GridCheck.grounding must anchor stationary away cast so storyteller never places Emil by the door.
+                            var eng26 = bridge26
+                            eng26.location = "Engineering Deck"
+                            for i in eng26.whereabouts.indices {
+                                let isNadia = eng26.whereabouts[i].name.contains("Nadia")
+                                eng26.whereabouts[i].here = isNadia
+                                eng26.whereabouts[i].engaged = isNadia
+                                if eng26.whereabouts[i].name.contains("Tala") || eng26.whereabouts[i].name.contains("Oren") {
+                                    eng26.whereabouts[i].leftAt = "The Bridge"
+                                    eng26.whereabouts[i].place = .room("The Bridge")
+                                }
+                            }
+                            if let engIdx = eng26.rooms.firstIndex(where: { $0.name == "Engineering Deck" }),
+                               eng26.rooms[engIdx].player == nil {
+                                eng26.rooms[engIdx].things.append(Thing(kind: .player, name: "You", icon: "", x: 4, y: 4, facing: .e))
+                            }
+                            let engGround = GridCheck.grounding(in: eng26, focused: Fovea.facing(eng26), detailed: false, showReach: false).joined(separator: "\n")
+                            check(engGround.contains("Elsewhere (NOT in Engineering Deck") && engGround.contains("Dr. Emil Sato (in Sensor Bay)"),
+                                  "GridCheck.grounding must include stationary away-cast anchor for Dr. Emil Sato in Sensor Bay: \(engGround)")
+
+                            // b3 t3 flags + b3 t1 CJK tidy + b1 t5 verifyDeliveryPrompt + b16 t12 ALREADY UNCOVERED.
+                            let maskFlags = TurnRouter.flagsPrompt(in: eng26, input: "I say: \"Masked pull green light\"", parts: (did: "", said: "Masked pull green light"))
+                            check(maskFlags.contains("masked pull"),
+                                  "TurnRouter.flagsPrompt must explicitly exclude tactical commands like 'masked pull' from item tag")
+                            check(StoryEngine.tidy("We could catch it with the gravity井 tentacles.") == "We could catch it with the gravity tentacles.",
+                                  "StoryEngine.tidy must strip stray CJK ideograph token leaks")
+                            if var b26 = eng26.caseBoard {
+                                _ = b26.discover(id: "orbital_decay")
+                                let alreadyLines = b26.briefingLines(in: eng26, partner: "Chief Engineer Nadia Koval", room: "Engineering Deck", newlyUnlocked: []).joined(separator: "\n")
+                                check(alreadyLines.contains("do NOT ask the player to re-verify"),
+                                      "CaseBoard ALREADY UNCOVERED must prevent re-verifying solved steps: \(alreadyLines)")
+                                if let sensorClue = b26.clue(id: "pilot_motive") {
+                                    let dp = CaseBoard.verifyDeliveryPrompt(clue: sensorClue, reply: "There's a woman in there. It's not decoded yet; I'll get you the audio feed in thirty seconds.")
+                                    check(dp.contains("not decoded yet") && dp.contains("vague partial hint"),
+                                          "verifyDeliveryPrompt must reject partial-teaser stalls promising future decoding")
+                                }
+                            }
+                        }
+
+                        // b6 t3: companion prompts know who waits at destination, and arrival speech naming Jack overrides Alfie.
+                        if var dli26 = PrebuiltWorlds.adventure(for: CuratedExperiences.warlencourt, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            let alfieCards = dli26.cast.filter { $0.name.contains("Alfie") }
+                            let dliCP = StoryEngine.companionPrompt(
+                                currentLocation: "Snag Trench Fire-Bay",
+                                destination: "Signals & Aid Sap",
+                                input: "I head east into the Signals & Aid Sap. \"Jack, let's splice the Fullerphone leads.\"",
+                                presentCards: alfieCards,
+                                engagedNames: ["Corporal Alfie Briggs"],
+                                destinationPeople: ["Signaller Jack Mercer"]
+                            )
+                            let dliVP = StoryEngine.verifyCompanionsPrompt(
+                                currentLocation: "Snag Trench Fire-Bay",
+                                destination: "Signals & Aid Sap",
+                                input: "I head east into the Signals & Aid Sap. \"Jack, let's splice the Fullerphone leads.\"",
+                                proposedCompanions: ["Corporal Alfie Briggs"],
+                                destinationPeople: ["Signaller Jack Mercer"]
+                            )
+                            check(dliCP.contains("PEOPLE ALREADY WAITING AT Signals & Aid Sap: Signaller Jack Mercer")
+                                  && dliVP.contains("PEOPLE ALREADY WAITING AT Signals & Aid Sap")
+                                  && dliVP.contains("Jack, let's splice"),
+                                  "Companion prompts must list destination cast and exclude destination-addressed 'let's' turns")
+                            dli26.location = "Signals & Aid Sap"
+                            for i in dli26.whereabouts.indices {
+                                let isAlfie = dli26.whereabouts[i].name.contains("Alfie")
+                                let isJack = dli26.whereabouts[i].name.contains("Jack")
+                                dli26.whereabouts[i].here = isAlfie || isJack
+                                dli26.whereabouts[i].engaged = isAlfie
+                            }
+                            let sapArr = StoryEngine.resolveArrivalAddressee(
+                                to: "",
+                                alsoTo: "",
+                                whereabouts: dli26.whereabouts,
+                                preferredSpecialist: "Signaller Jack Mercer",
+                                input: "I head east into the Signals & Aid Sap. \"Jack, let's splice the Fullerphone leads.\"",
+                                parts: (did: "I head east into the Signals & Aid Sap.", said: "Jack, let's splice the Fullerphone leads."),
+                                cast: dli26.cast
+                            )
+                            check(sapArr.to == "Signaller Jack Mercer" && sapArr.explicitLocalOverride && sapArr.autoEngageIndex != nil,
+                                  "resolveArrivalAddressee must override Alfie with explicitly addressed Jack on arrival (b6 t3): \(sapArr)")
+                        }
+
+                        // b36 t8 colloquial intro + b14 t6 returning-room beat + b8 t6 third-party person-bio filter.
+                        if let bar26 = PrebuiltWorlds.adventure(for: CuratedExperiences.speakeasy, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            check(TestRunner.hasSelfThirdPerson(reply: "\"Walter's the name,\" he replies evenly.", adventure: bar26, focus: "Walter Pruitt") == nil,
+                                  "hasSelfThirdPerson must allow idiomatic self-introduction 'Walter's the name' (b36 t8)")
+                            let retCtx = Fovea.sceneContext(bar26, arrived: true, roomAsked: false, talk: false, events: [], kept: [], returning: true)
+                            check(retCtx.contains("RETURNING TO ") && retCtx.contains("without re-describing the room or re-introducing anyone's appearance"),
+                                  "Fovea.sceneContext(arrived: true, returning: true) must emit concise re-entry guidance: \(retCtx)")
+                            let bioKept = [
+                                Fovea.Item(kind: "person", text: "Walter Pruitt learned baking from his mother in Bakersfield."),
+                                Fovea.Item(kind: "person", text: "Dolores Vega grew up near the harbor.")
+                            ]
+                            let aboutCtx = Fovea.sceneContext(
+                                bar26,
+                                arrived: false,
+                                roomAsked: false,
+                                talk: true,
+                                events: [],
+                                kept: bioKept,
+                                talkTo: "Walter Pruitt",
+                                inquirySections: ["Backstory for Dolores Vega:\n  - Grew up near the harbor."],
+                                aboutOther: "Dolores Vega"
+                            )
+                            check(!aboutCtx.contains("Bakersfield") && aboutCtx.contains("harbor"),
+                                  "Fovea.sceneContext must filter speaker's unrelated 'person' bio when Inquiry answers about a third party (b8 t6)")
+                        }
                     }
                 }
             }

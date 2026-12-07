@@ -825,9 +825,8 @@ final class TestRunner {
         // Latency is recorded as telemetry on `replied` and summarized in the report (avg / p95),
         // never treated as a failure that aborts or retires a playthrough.
 
-        let metres = #"(?i)\b\d+(\.\d+)?\s*(m|metres?|meters?|cm|km)\b|\b(metres?|meters?|centimetres?|centimeters?|kilometres?|kilometers?)\b"#
-        if let r = reply.range(of: metres, options: .regularExpression) {
-            out.append(("no-metres", "The reply", "no measurements in the prose", "said \"" + String(reply[r]) + "\"", false))
+        if let hit = Self.hasRoomMetres(reply) {
+            out.append(("no-metres", "The reply", "no measurements in the prose", "said \"" + hit + "\"", false))
         } else { out.append(("no-metres", "The reply", "no measurements in the prose", "none", true)) }
 
         let last = reply.trimmingCharacters(in: .whitespacesAndNewlines).last.map(String.init) ?? ""
@@ -931,9 +930,19 @@ final class TestRunner {
         return out
     }
 
+    /// Detects room-scale metric prose leaks (e.g. "3 metres away", "2.5m", "four meters", "50 cm",
+    /// "a meter away") while allowing macro-scale orbital distances ("50 kilometers"), velocity
+    /// ("eighty meters per second"), and non-distance nouns ("counted by the meter", "gas meter").
+    static func hasRoomMetres(_ reply: String) -> String? {
+        let pat = #"(?i)\b\d+(?:\.\d+)?\s*(?:m|cm|mm|metres?|meters?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:metres?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\bmeters\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:a|one|two|three|four|five|six|seven|eight|nine|ten|half\s+a|couple\s+of|few|several)\s+meter\b(?!\s*(?:per\s+second|a\s+second|/s)\b)"#
+        guard let r = reply.range(of: pat, options: .regularExpression) else { return nil }
+        return String(reply[r])
+    }
+
     /// Detects when a speaking character refers to themselves in third person inside their own
     /// quoted dialogue (e.g. Nadia saying `"Nadia's already capped the stabilizers"`), while
-    /// allowing another speaker to talk about them (`"Nadia is monitoring the ion-flare"`).
+    /// allowing another speaker to talk about them (`"Nadia is monitoring the ion-flare"`)
+    /// and idiomatic self-introductions (`"Walter's the name"`).
     static func hasSelfThirdPerson(reply: String, adventure a: Adventure, focus: String, commsSpeakers: [String] = []) -> String? {
         let commsSet = Set(commsSpeakers.map { $0.lowercased() })
         let hereNames = Set((a.room?.people ?? []).filter { $0.kind == .person }.map { $0.name.lowercased() }).union(commsSet)
@@ -948,16 +957,22 @@ final class TestRunner {
         let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: effectiveFocus)
         var inQuote = false
         var currentSpeaker: String? = nil
+        var lastParaHadDialogue = false
         for para in reply.components(separatedBy: "\n\n") {
             let trimmed = para.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
-            for seg in cast.segment(trimmed, inQuote: &inQuote, currentSpeaker: &currentSpeaker) where seg.isDialogue {
+            let startsWithContinuationPronoun = trimmed.range(of: #"^(?i)(?:he|she|his|her)\b"#, options: .regularExpression) != nil
+            if !inQuote && !cast.defaultSpeakerName.isEmpty && lastParaHadDialogue && !startsWithContinuationPronoun {
+                currentSpeaker = nil
+            }
+            let segs = cast.segment(trimmed, inQuote: &inQuote, currentSpeaker: &currentSpeaker)
+            lastParaHadDialogue = segs.contains(where: \.isDialogue)
+            for seg in segs where seg.isDialogue {
                 guard let sp = seg.speaker else { continue }
                 let first = Cards.first(sp.name)
                 guard first.count >= 3 else { continue }
                 let esc = NSRegularExpression.escapedPattern(for: first)
-                let pat = #"(?i)\b"# + esc + #"(?:'s|’s|\s+(?:is|was|has|had|already|can|will|would|thinks?|knows?|says?|wants?|needs?))\b"#
+                let pat = #"(?i)\b"# + esc + #"(?:(?:'s|’s)(?!\s+(?:the|my)\s+name\b)|\s+(?:is|was|has|had|already|can|will|would|thinks?|knows?|says?|wants?|needs?)\b)"#
                 if let r = seg.text.range(of: pat, options: .regularExpression) {
                     return "\(sp.name) spoke of themselves in 3rd person: \"\(String(seg.text[r]))\""
                 }
@@ -976,14 +991,20 @@ final class TestRunner {
         let cast = VoiceCast.build(cast: effectiveCast, facts: a.facts, narratorKokoro: narratorVoice, narratorAppleID: nil, defaultSpeaker: effectiveFocus)
         var inQuote = false
         var currentSpeaker: String? = nil
+        var lastParaHadDialogue = false
         var dialogueCount = 0
         var unassigned = 0
         var speakers = Set<String>()
         for para in reply.components(separatedBy: "\n\n") {
             let trimmed = para.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
-            for seg in cast.segment(trimmed, inQuote: &inQuote, currentSpeaker: &currentSpeaker) where seg.isDialogue {
+            let startsWithContinuationPronoun = trimmed.range(of: #"^(?i)(?:he|she|his|her)\b"#, options: .regularExpression) != nil
+            if !inQuote && !cast.defaultSpeakerName.isEmpty && lastParaHadDialogue && !startsWithContinuationPronoun {
+                currentSpeaker = nil
+            }
+            let segs = cast.segment(trimmed, inQuote: &inQuote, currentSpeaker: &currentSpeaker)
+            lastParaHadDialogue = segs.contains(where: \.isDialogue)
+            for seg in segs where seg.isDialogue {
                 let letters = seg.text.filter(\.isLetter)
                 guard letters.count >= 2 else { continue }
                 dialogueCount += 1

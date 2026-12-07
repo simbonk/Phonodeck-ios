@@ -1311,25 +1311,65 @@ final class StoryEngine {
     }
 
     /// Resolves who the player is talking to right after arriving in a different room.
-    /// Drops any stale addressee left behind in the previous room (since `TurnRouter` ran before
-    /// the room transition) and engages a stationed local NPC when entering alone (preferring
-    /// `preferredSpecialist` when multiple characters occupy the room).
+    /// 1) If the player's spoken words explicitly address a single person present in this room
+    ///    (e.g. `"Jack, let's splice the Fullerphone leads"`), prioritize and engage THAT local NPC.
+    /// 2) Drops any stale addressee left behind in the previous room (since `TurnRouter` ran before
+    ///    the room transition).
+    /// 3) If a companion arrived already engaged and nobody else was explicitly addressed, populate
+    ///    `to` with that engaged companion so fast fovea fires instead of the slow yes/no card gate.
+    /// 4) Otherwise engages a stationed local NPC (preferring `preferredSpecialist`).
     static func resolveArrivalAddressee(
         to: String,
         alsoTo: String,
         whereabouts: [Whereabout],
-        preferredSpecialist: String = ""
-    ) -> (to: String, alsoTo: String, autoEngageIndex: Int?) {
-        let present = Set(whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+        preferredSpecialist: String = "",
+        input: String = "",
+        parts: (did: String, said: String)? = nil,
+        cast: [LoreEntry] = []
+    ) -> (to: String, alsoTo: String, autoEngageIndex: Int?, explicitLocalOverride: Bool) {
+        let presentList = whereabouts.enumerated().filter { $0.element.here != false }
+        let present = Set(presentList.map { $0.element.name.lowercased() })
         var nextTo = present.contains(to.lowercased()) ? to : ""
         var nextAlso = present.contains(alsoTo.lowercased()) ? alsoTo : ""
         if nextTo.isEmpty, !nextAlso.isEmpty {
             nextTo = nextAlso
             nextAlso = ""
         }
-        let alreadyEngaged = whereabouts.contains { $0.here != false && $0.engaged == true }
+
+        // Check if the player's arrival speech explicitly addresses a single present person by name
+        // (e.g. `"Jack, let's splice..."` while entering Signals & Aid Sap).
+        let spoken = TurnRouter.splitTurn(input: input, parts: parts).said
+        if !spoken.isEmpty {
+            let surnameCounts: [String: Int] = presentList.reduce(into: [:]) { acc, entry in
+                let last = entry.element.name.split(separator: " ").last.map { $0.lowercased() } ?? ""
+                if last.count >= 3 { acc[last, default: 0] += 1 }
+            }
+            let spokenHits = presentList.filter { _, w in
+                let full = w.name
+                let first = Cards.first(full)
+                let last = full.split(separator: " ").last.map(String.init) ?? ""
+                let matchWord: (String) -> Bool = { word in
+                    guard word.count >= 3 else { return false }
+                    let pat = "(?i)\\b" + NSRegularExpression.escapedPattern(for: word) + "\\b"
+                    return spoken.range(of: pat, options: .regularExpression) != nil
+                }
+                if matchWord(full) || matchWord(first) { return true }
+                if last.count >= 3, surnameCounts[last.lowercased()] == 1, matchWord(last) { return true }
+                return false
+            }
+            if spokenHits.count == 1 {
+                let hit = spokenHits[0]
+                return (hit.element.name, "", hit.offset, true)
+            }
+        }
+
+        let engagedHere = presentList.first { $0.element.engaged == true }
         var autoEngageIndex: Int? = nil
-        if !alreadyEngaged {
+        if let engagedHere {
+            if nextTo.isEmpty {
+                nextTo = engagedHere.element.name
+            }
+        } else {
             if !nextTo.isEmpty, let idx = whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(nextTo) == .orderedSame }) {
                 autoEngageIndex = idx
             } else if !preferredSpecialist.isEmpty,
@@ -1341,7 +1381,7 @@ final class StoryEngine {
                 nextTo = whereabouts[firstLocal].name
             }
         }
-        return (nextTo, nextAlso, autoEngageIndex)
+        return (nextTo, nextAlso, autoEngageIndex, false)
     }
 
     /// "walter pruitt" from a model that wrote names in lower case: "Walter Pruitt". A role used
@@ -1741,7 +1781,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-06-ai-polish-v25"
+    static let build = "build 2026-12-07-ai-polish-v26"
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -2015,16 +2055,17 @@ final class StoryEngine {
 
     /// Dedicated tiny AI-first companion prompt (runs ONLY when leaving a room that has NPCs present):
     /// resolves who leaves WITH the player from any natural phrasing (name, role, pronoun, or group).
-    static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String]) -> String {
+    static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String], destinationPeople: [String] = []) -> String {
         let roster = presentCards.map { c -> String in
             let role = c.role.isEmpty ? "" : " (\(Continuity.roleLabel(c.role)))"
             let engaged = engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) ? " [talking with you]" : ""
             return "\(c.name)\(role)\(engaged)"
         }.joined(separator: "; ")
+        let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination): \(destinationPeople.joined(separator: "; "))"
         return """
         CURRENT ROOM: \(currentLocation)
         DESTINATION: \(destination)
-        PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)
+        PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)\(destLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now? (Default is [] — solo!)
@@ -2032,7 +2073,7 @@ final class StoryEngine {
         - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
         - ONE NAMED PERSON OR ROLE: Return ONE person ONLY if the player explicitly invites, brings, or narrates them going to \(destination) WITH the player (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go") and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
         - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
-        - SOLO WALK WITH TEAM TALK: If the player walks out alone ("I turn and walk to Sensor Bay", "I head down to engineering") and merely says casual team/mission words like "Let's get that data" or "We need this fixed" without inviting anyone in \(currentLocation) to leave their station and walk with them, return [].
+        - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT anyone in \(currentLocation); return []!
         - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
         - Pick ONLY from PEOPLE CURRENTLY HERE (exact full names without parentheses)—never name someone already waiting at \(destination).
 
@@ -2064,16 +2105,17 @@ final class StoryEngine {
 
     /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
     /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
-    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String]) -> String {
+    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = []) -> String {
+        let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination) (NOT leaving \(currentLocation)): \(destinationPeople.joined(separator: "; "))"
         return """
         CURRENT ROOM: \(currentLocation)
         PLAYER'S DESTINATION: \(destination)
-        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))
+        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))\(destLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         DOUBLE-CHECK: Did the player EXPLICITLY invite, bring, or narrate the proposed person(s) traveling TOGETHER WITH the player to \(destination) right now?
         - Answer "yes" ONLY for genuine co-travel to \(destination): e.g. "<name/role> and I ... together", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", or "let's go to \(destination)". Put ONLY the invited people in "keep".
-        - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
+        - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
         {"why":"one short sentence","invited":"yes or no","keep":["exact names from PROPOSED or empty"]}
@@ -2597,12 +2639,16 @@ final class StoryEngine {
         // Dedicated tiny AI-first companion question (runs ONLY when leaving a room with NPCs present,
         // ~5% of turns): cleanly resolves "<name or role> and I", "we", "together", "everyone", or solo moves.
         if tr.mode != .stay, !presentCards.isEmpty {
+            let destPeople: [String] = tr.place.isEmpty ? [] : a.whereabouts.filter {
+                $0.here == false && (($0.place?.roomName ?? $0.leftAt ?? "").caseInsensitiveCompare(tr.place) == .orderedSame)
+            }.map(\.name)
             let cp = Self.companionPrompt(
                 currentLocation: a.location,
                 destination: tr.place.isEmpty ? "the next room" : tr.place,
                 input: input,
                 presentCards: presentCards,
-                engagedNames: engagedNames
+                engagedNames: engagedNames,
+                destinationPeople: destPeople
             )
             let cq0 = Date()
             let craw = (try? await llm.complete(
@@ -2623,7 +2669,8 @@ final class StoryEngine {
                     currentLocation: a.location,
                     destination: tr.place.isEmpty ? "the next room" : tr.place,
                     input: input,
-                    proposedCompanions: parsed.companions
+                    proposedCompanions: parsed.companions,
+                    destinationPeople: destPeople
                 )
                 let vq0 = Date()
                 let vraw = (try? await llm.complete(
@@ -3423,6 +3470,7 @@ final class StoryEngine {
                 }
             }
             let prevHereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
+            let visitedPlacesBeforeTurn = Set(a.places.map { $0.lowercased() })
             settle(&a, read: read ?? PlayerRead(), input: input, transition: transition)
             if read == nil { lastRead = "no usable reading; " + lastRead }
             if !a.location.isEmpty, a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame {
@@ -3431,6 +3479,7 @@ final class StoryEngine {
             let companionsNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
             let movedNow = a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
             let arrived = !a.location.isEmpty && movedNow
+            let returningToVisitedRoom = arrived && visitedPlacesBeforeTurn.contains(a.location.lowercased())
             arrivedThisTurn = arrived
             let arrivedCompanionKeys = arrived
                 ? Set(a.whereabouts.filter { $0.here != false && prevHereNames.contains($0.name.lowercased()) }.map { $0.name.lowercased() })
@@ -3447,8 +3496,8 @@ final class StoryEngine {
                     }
                 }
                 // Clear any stale addressee left behind in the previous room (TurnRouter ran before
-                // the transition), then auto-engage a stationed local NPC (preferring this room's
-                // active Story Pole specialist when multiple officers are here).
+                // the transition), honor any explicitly addressed local NPC in arrival speech,
+                // keep an engaged companion as `to` (enabling fast fovea), or engage a stationed local NPC.
                 let poleSpecialist: String = {
                     guard let next = a.caseBoard?.nextClue,
                           next.sourceKind == .person,
@@ -3459,10 +3508,19 @@ final class StoryEngine {
                     to: read?.to ?? "",
                     alsoTo: read?.alsoTo ?? "",
                     whereabouts: a.whereabouts,
-                    preferredSpecialist: poleSpecialist
+                    preferredSpecialist: poleSpecialist,
+                    input: input,
+                    parts: partsThisTurn,
+                    cast: a.cast
                 )
                 if let idx = resolved.autoEngageIndex {
-                    a.whereabouts[idx].engaged = true
+                    if resolved.explicitLocalOverride {
+                        for j in a.whereabouts.indices where a.whereabouts[j].here != false {
+                            a.whereabouts[j].engaged = (j == idx)
+                        }
+                    } else {
+                        a.whereabouts[idx].engaged = true
+                    }
                 }
                 if var r = read {
                     r.to = resolved.to
@@ -3475,7 +3533,11 @@ final class StoryEngine {
                     focusThisTurn = ""
                 }
                 lastRead = "to " + (resolved.to.isEmpty ? "nobody" : resolved.to) + "; going: " + a.location
-                if arrivedTogetherThisTurn, !companionsNow.isEmpty {
+                let travelers = a.whereabouts.filter { $0.here != false && arrivedCompanionKeys.contains($0.name.lowercased()) }.map(\.name)
+                if !travelers.isEmpty {
+                    let fromNote = placeBeforeTurn.isEmpty ? "" : " from \(placeBeforeTurn)"
+                    extra.append("COMPANION TRANSIT: You and " + travelers.joined(separator: " and ") + " walk into \(a.location) together\(fromNote)—briefly show them stepping in beside you rather than popping in from nowhere.")
+                } else if arrivedTogetherThisTurn, !companionsNow.isEmpty {
                     extra.append("You and " + companionsNow.joined(separator: " and ") + " arrive right beside each other, staying close together.")
                 }
                 // Resolve any errand targeting the room the player just walked into.
@@ -4051,7 +4113,13 @@ final class StoryEngine {
                 events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
             }
             if arrivedNow, !executingFinaleThisTurn {
-                if !partnerNow.isEmpty {
+                if returningToVisitedRoom {
+                    if !partnerNow.isEmpty {
+                        events.append("ARRIVAL PACING: Keep stepping back into \(a.location) to 1 crisp sentence without re-describing the room or \(Cards.first(partnerNow))'s appearance, and move straight into their reaction and spoken words.")
+                    } else {
+                        events.append("ARRIVAL PACING: Keep stepping back into \(a.location) to 1 crisp sentence without re-describing the room from scratch.")
+                    }
+                } else if !partnerNow.isEmpty {
                     events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s reaction and spoken words land clearly and completely in this reply.")
                 } else {
                     events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp and vivid (2–4 sentences) so the scene lands cleanly and completely.")
@@ -4115,7 +4183,7 @@ final class StoryEngine {
                 events.append("The player is addressing both " + Cards.first(read?.to ?? "") + " and " + Cards.first(alsoTo) + "; both can respond naturally in turn.")
             }
             if !partnerNow.isEmpty, !missionGuidanceThisTurn, let sum = a.talkSummary[partnerNow.lowercased()], !sum.isEmpty {
-                events.insert("Earlier in your conversation with " + partnerNow + " (they remember this and build on it): " + sum, at: 0)
+                events.insert("Earlier in your conversation with " + partnerNow + " (you have already been talking—build on this naturally without re-introducing themselves or repeating earlier fidgets/deadlines): " + sum, at: 0)
             }
             if talk {
                 let y = Fovea.year(a)
@@ -4152,7 +4220,8 @@ final class StoryEngine {
                                               inquirySections: inquiryResult.sections,
                                               executingFinale: executingFinaleThisTurn,
                                               aboutOther: routedThisTurn?.about ?? "",
-                                              commsSpeakers: commsSpeakersThisTurn)
+                                              commsSpeakers: commsSpeakersThisTurn,
+                                              returning: returningToVisitedRoom)
             system = Fovea.system(a, nameless: a.nameless, playerNamed: !a.nameless || nameTold(a), age: PlayerDetails.saved.age, talk: talk, executingFinale: executingFinaleThisTurn)
                 + "\n\n" + sceneCtx
             lead = Fovea.playerTurn(
@@ -6003,7 +6072,7 @@ final class StoryEngine {
         // Did anyone say their own name? Ask only while unnamed cast members appear in the reply.
         let unknownHere = start.cast.filter { !$0.isPlayer && !$0.known && Cards.mentions($0, in: reply) }
         if !unknownHere.isEmpty {
-            let options: [String] = start.cast.map(\.name) + ["nobody"]
+            let options: [String] = unknownHere.map(\.name) + ["nobody"]
             let nm = await ask("Did anyone give their name?", Prompts.rebuildName + "\nTHE LIST: " + options.joined(separator: "; "),
                                JSONGrammar.pickOne("who", from: options, free: "name", chars: 30), 40)
             guard nm != nil else { return }
@@ -7225,6 +7294,11 @@ final class StoryEngine {
         // Strip inline markdown emphasis (*clink*, **softly**, *'Operation Silent Glide...'*) so audio prose never shows raw asterisks.
         t = t.replacingOccurrences(of: #"\*\*([^*\n]{1,400})\*\*"#, with: "$1", options: .regularExpression)
         t = t.replacingOccurrences(of: #"\*([^*\n]{1,400})\*"#, with: "$1", options: .regularExpression)
+        // Strip stray CJK ideograph token leaks from bilingual small models (e.g. "gravity井 tentacles").
+        t = String(String.UnicodeScalarView(t.unicodeScalars.filter {
+            !((0x3400...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value))
+        }))
+        t = t.replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
         // If generation ever hits maxTokens mid-sentence, trim back cleanly to the last finished sentence
         // (balancing any open quote) so audio narration never cuts off mid-word.

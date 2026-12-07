@@ -328,8 +328,12 @@ struct VoiceCast {
                 }
             }
             // 5. Unambiguous single-character mention anywhere in the sentence (e.g. "as you approach
-            // the stool where the old barber sits"), used only when no main-clause character subject matched.
-            if !isPostQuoteTag {
+            // the stool where the old barber sits"), used only when no main-clause character subject
+            // matched AND the main clause does not already have a 3rd-person pronoun subject
+            // ("She glances toward the FIDO console where Diane Mercer is seated..." -> keep the
+            // active speaker for "She" instead of stealing attribution onto Diane!).
+            let hasMainPronoun = skeleton.range(of: #"\b(?:he|she|his|her)\b"#, options: .regularExpression) != nil
+            if !isPostQuoteTag && !hasMainPronoun {
                 let mentioned = characters.filter { c in
                     subjectPatterns(for: c).contains { pat in
                         pat != #"\bhe\b"# && pat != #"\bshe\b"# && sent.range(of: pat, options: .regularExpression) != nil

@@ -542,7 +542,7 @@ struct CaseBoard: Codable, Hashable {
         // 1. Newly uncovered discovery (stall-proof, complete, in spoken quotes; second-person narration only!).
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
-                out.append("DISCOVERY UNLOCKED (\(c.title)): \(c.detail) — Have \(who) reveal ALL of this aloud in spoken quotes RIGHT NOW in this reply (the scan/work completes immediately—NEVER stall with 'please stand by', 'running it now', or 'wait for readings to clear', and narrate in second person 'you', NEVER 'I' outside quotes).")
+                out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Have \(who) state ALL of these concrete facts aloud in spoken quotes RIGHT NOW in this reply, before riffing on anything else (the scan/work is ALREADY DONE—NEVER stall with 'not decoded yet', 'in thirty seconds', 'please stand by', 'running it now', or 'wait for readings to clear', and narrate in second person 'you', NEVER 'I' outside quotes).")
             }
         }
 
@@ -565,7 +565,7 @@ struct CaseBoard: Codable, Hashable {
         let already = discoveredClues.filter { d in !newlyUnlocked.contains(where: { $0.id == d.id }) }
         if !already.isEmpty, !missionInInquiry {
             let lines = already.map { "• \(Fovea.clip($0.detail, 280))" }.joined(separator: " ")
-            out.append("ALREADY UNCOVERED: \(lines)")
+            out.append("ALREADY UNCOVERED (verified & done — do NOT ask the player to re-verify or repeat these solved steps): \(lines)")
         }
 
         // 4. Optional subtle cue for the active `.requiresClue` beat in this room (only if it is `nextClue`).
@@ -806,9 +806,9 @@ struct CaseBoard: Codable, Hashable {
         STORY REPLY THAT JUST PLAYED:
         \(StoryEngine.replyWindow(reply, max: 3200))
 
-        QUESTION: Did the reply above share the core breakthrough or key finding from DISCOVERY EXPECTED IN REPLY?
-        - Answer "yes" if the character revealed the main finding or fix (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person (e.g. "now we need Dr. Sato's scan" or "tap the corrected bearing over the buzzer").
-        - Answer "no" ONLY if the character stalled ("stand by", "give me ten minutes", "wait while I check") or gave small talk WITHOUT revealing THIS room's main finding at all.
+        QUESTION: Did the reply above share the concrete breakthrough or key finding from DISCOVERY EXPECTED IN REPLY?
+        - Answer "yes" if the character actually revealed the main finding or fix (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person (e.g. "now we need Dr. Sato's scan" or "tap the corrected bearing over the buzzer").
+        - Answer "no" ONLY if the character stalled ("stand by", "not decoded yet", "in thirty seconds", "give me ten minutes", "wait while I check"), only teased a vague partial hint while promising the real details shortly, or gave small talk WITHOUT revealing THIS room's concrete main finding at all.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "delivered":
         {"why":"one short sentence","delivered":"yes or no"}

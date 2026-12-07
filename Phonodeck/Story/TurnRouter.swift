@@ -642,7 +642,7 @@ enum TurnRouter {
 
         1. inquiry: "yes" ONLY if the player asks a question about someone's whereabouts/location/clothes/looks/life/ties (including commands to locate or find a person, e.g. "locate Commander Reyes", "where is Tala?"), what is in this room, an object, weather, what they carry, earlier dialogue\(missionInq), OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, ordinary commands/orders, greetings, introductions, name exchanges, drink orders, or ordinary chat.
         2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
-           - "item": physically picking up, putting down, handing over, asking back, or pulling out an object (NOT verbal commands like "green light" or "engage", and NOT idioms like "take a sip/seat/walk" or refusing).
+           - "item": physically picking up, putting down, handing over, asking back, or pulling out a tangible object (NOT verbal/tactical commands like "green light", "masked pull", or "engage", and NOT idioms like "take a sip/seat/walk" or refusing).
            - "cast_event": player narrates a NEW person arriving or one or more existing characters arriving, joining, leaving, or returning without the player.
            - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
            - "time_weather": player explicitly skips hours/days or changes the weather.

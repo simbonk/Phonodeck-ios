@@ -314,11 +314,21 @@ enum GridCheck {
                 lines.append("Also in the room (mostly keeping to themselves unless brought in): " + others.joined(separator: "; ") + ".")
             }
 
-            // Peripheral foveated radar (~20 tokens): only characters currently in transit or on an
-            // active offscreen errand, keeping the wider world alive without bloating the room.
+            // Peripheral foveated radar (~20 tokens): characters in transit or on active errands,
+            // plus a compact 1-line anchor for stationary away cast so the storyteller never places
+            // an absent character by the door or snaps them into the current room (e.g. Emil in Sensor Bay).
             let radar = CastMap.radarLines(in: a)
             if !radar.isEmpty {
                 lines.append("Offscreen radar (elsewhere—not in this room): " + radar.prefix(2).joined(separator: " "))
+            }
+            let stationaryAway: [String] = a.whereabouts.compactMap { w in
+                guard w.here == false, w.errand == nil, w.transit == nil else { return nil }
+                let roomName = (w.place?.roomName ?? w.leftAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !roomName.isEmpty, roomName.caseInsensitiveCompare(a.location) != .orderedSame else { return nil }
+                return "\(w.name) (in \(roomName))"
+            }
+            if !stationaryAway.isEmpty {
+                lines.append("Elsewhere (NOT in \(a.location)—never place them in sight or waiting by the door): " + stationaryAway.prefix(4).joined(separator: "; ") + ".")
             }
 
             // Room landmarks & exits: full view when looking around/moving, compact 1-line anchor

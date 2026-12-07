@@ -418,7 +418,7 @@ enum Fovea {
 
         Keep it grounded:
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
-        - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
+        - Stay true to what actually exists in this world and its era (never modern internet slang or out-of-character commentary): everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
         - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person.
@@ -431,7 +431,7 @@ enum Fovea {
 
         Keep it grounded:
         - Keep to the physical layout, outfits, objects, and people below so nothing teleports or appears from nowhere, and never invent clothes or fixtures that contradict the room.
-        - Stay true to what actually exists in this world: everyday plausible supplies or rooms that fit the setting exist naturally, but if the player refers to something that clearly does not exist here, let characters push back naturally in-character instead of pretending it's real.
+        - Stay true to what actually exists in this world and its era (never modern internet slang or out-of-character commentary): everyday plausible supplies or rooms that fit the setting exist naturally, but if the player refers to something that clearly does not exist here, let characters push back naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
@@ -479,7 +479,8 @@ enum Fovea {
                              inquirySections: [String] = [],
                              executingFinale: Bool = false,
                              aboutOther: String = "",
-                             commsSpeakers: [String] = []) -> String {
+                             commsSpeakers: [String] = [],
+                             returning: Bool = false) -> String {
         var sections: [String] = []
 
         // 1. Who the player is with right now.
@@ -500,12 +501,16 @@ enum Fovea {
             sections.append("## RIGHT NOW\n" + ground.joined(separator: "\n"))
         }
 
-        // 3. Arriving in a new place: paint it vividly in natural order (kept to 1 brief transition
-        //    sentence on finale execution so the climax fires immediately without hesitation).
+        // 3. Arriving in a new place vs. stepping back into a room already visited:
+        //    paint brand-new rooms vividly, keep quick re-entries to 1 crisp continuity beat, and
+        //    keep finale arrivals to 1 brisk sentence so the climax fires immediately.
         if arrived {
             if executingFinale {
                 sections.append("ARRIVING AT " + (a.location.isEmpty ? "THE SCENE" : a.location.uppercased())
                     + " FOR THE FINALE: use just one brisk sentence for stepping into " + a.location + ", then launch straight into carrying out the player's final order all the way through to success.")
+            } else if returning {
+                sections.append("RETURNING TO " + (a.location.isEmpty ? "THIS PLACE" : a.location.uppercased())
+                    + ": the player already knows this room and the people here—use 1 brief sensory sentence for stepping back in, and pick up naturally without re-describing the room or re-introducing anyone's appearance from scratch.")
             } else {
                 let y = year(a)
                 let time = a.storyTime.isEmpty ? (a.clock.map { Continuity.clockText($0) } ?? "") : a.storyTime
@@ -536,7 +541,7 @@ enum Fovea {
                     line += ": " + d + (d.hasSuffix(".") || d.hasSuffix("!") || d.hasSuffix("?") ? "" : ".")
                 }
                 if let c {
-                    if arrived && !executingFinale {
+                    if arrived && !returning && !executingFinale {
                         line += presence(c)
                     } else {
                         let bits = [c.voice.isEmpty ? "" : "Voice: " + clip(c.voice, 140), c.habit.isEmpty ? "" : "Habit: " + clip(c.habit, 120)].filter { !$0.isEmpty }
@@ -554,9 +559,9 @@ enum Fovea {
             let kept1 = kept.filter { item in
                 guard !Continuity.grounded(item.text, in: facingWords, share: 0.75) else { return false }
                 // When Inquiry is answering a specific question about a THIRD person (e.g. Walter describing
-                // Dolores), keep the speaker's unrelated biography/name trivia out of the adjacent prompt
-                // so a small model never cross-wires the speaker's name onto the third person's pronouns.
-                if askingAboutThirdParty, item.kind == "fact",
+                // Dolores's backstory), keep the speaker's unrelated biography/private trivia out of the adjacent
+                // prompt so a small model never blurts out the speaker's own backstory instead of answering about them.
+                if askingAboutThirdParty, ["fact", "person", "private"].contains(item.kind),
                    !item.text.localizedCaseInsensitiveContains(Cards.first(aboutOther)) {
                     return false
                 }
