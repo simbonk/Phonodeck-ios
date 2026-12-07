@@ -3097,6 +3097,7 @@ final class StoryEngine {
         arrivedHintType = nil
         arrivedHintIndoors = nil
         var introduced = hidden ? false : learnPlayerName(&a, input: input)
+        var returningToVisitedRoom = false
 
         // Picking something up is validated against the actual scene & room map (hard invariant).
         var pickedNow: String? = nil
@@ -3479,7 +3480,7 @@ final class StoryEngine {
             let companionsNow: [String] = a.whereabouts.filter { $0.here != false && $0.engaged == true }.map(\.name)
             let movedNow = a.location.caseInsensitiveCompare(placeBeforeTurn) != .orderedSame
             let arrived = !a.location.isEmpty && movedNow
-            let returningToVisitedRoom = arrived && visitedPlacesBeforeTurn.contains(a.location.lowercased())
+            returningToVisitedRoom = arrived && visitedPlacesBeforeTurn.contains(a.location.lowercased())
             arrivedThisTurn = arrived
             let arrivedCompanionKeys = arrived
                 ? Set(a.whereabouts.filter { $0.here != false && prevHereNames.contains($0.name.lowercased()) }.map { $0.name.lowercased() })
