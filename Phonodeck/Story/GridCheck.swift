@@ -322,7 +322,8 @@ enum GridCheck {
                 lines.append("Offscreen radar (elsewhere—not in this room): " + radar.prefix(2).joined(separator: " "))
             }
             let stationaryAway: [String] = a.whereabouts.compactMap { w in
-                guard w.here == false, w.errand == nil, w.transit == nil else { return nil }
+                guard w.here == false, w.errand == nil else { return nil }
+                if case .inTransit = w.place { return nil }
                 let roomName = (w.place?.roomName ?? w.leftAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !roomName.isEmpty, roomName.caseInsensitiveCompare(a.location) != .orderedSame else { return nil }
                 return "\(w.name) (in \(roomName))"
