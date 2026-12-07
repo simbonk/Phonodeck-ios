@@ -17,6 +17,8 @@ struct StoryView: View {
     @State private var tab: Tab = .story
     /// The finished story the next part (Continue) is being set up from.
     @State private var continuing: Adventure?
+    /// Identifiable target for inspecting/editing this story in Story Studio without blank-sheet bugs.
+    @State private var studioTarget: StudioTarget?
     /// Keep the newest text in view. Off once the player scrolls up to read, back on when they return to the bottom.
     @State private var follow = true
     @State private var nearBottom = true
@@ -56,6 +58,13 @@ struct StoryView: View {
                     continuing = nil
                     engine.continueStory(from: src, link: link, hook: hook, minutes: minutes)
                 }
+            }
+            .sheet(item: $studioTarget) { target in
+                StoryStudioView(
+                    experience: target.experience,
+                    isUserDraft: target.isUserDraft,
+                    openWizardInitially: target.openWizard
+                )
             }
             .sheet(isPresented: Binding(get: { engine.showSupport }, set: { engine.showSupport = $0 })) {
                 SupportCard { engine.showSupport = false }
@@ -249,6 +258,11 @@ struct StoryView: View {
             if a.ended {
                 Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
                     .disabled(engine.busy)
+            }
+            Button {
+                studioTarget = StudioTarget.fromAdventure(a)
+            } label: {
+                Label("Open in Story Studio", systemImage: "paintbrush.pointed")
             }
             if let url = app.library.exportFile(a) {
                 ShareLink(item: url) { Label("Share this experience", systemImage: "square.and.arrow.up") }

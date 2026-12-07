@@ -13,6 +13,8 @@ struct PhonodeckHome: View {
     @State private var continuing: Adventure?
     /// The story waiting on "Delete it?": nothing is deleted by one tap.
     @State private var deleting: Adventure?
+    /// Identifiable target for opening Story Studio cleanly (avoids blank-sheet capture bugs).
+    @State private var studioTarget: StudioTarget?
 
     var body: some View {
         NavigationStack {
@@ -32,6 +34,13 @@ struct PhonodeckHome: View {
         }
         .fullScreenCover(isPresented: $curator) {
             CuratorView(start: curatorStart)
+        }
+        .sheet(item: $studioTarget) { target in
+            StoryStudioView(
+                experience: target.experience,
+                isUserDraft: target.isUserDraft,
+                openWizardInitially: target.openWizard
+            )
         }
         .confirmationDialog("Delete \"\(deleting?.title ?? "this story")\"? This can't be undone.",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -83,14 +92,46 @@ struct PhonodeckHome: View {
                     open(nil)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Set up a new experience").font(.title3.bold())
-                        Text("Pick a curated world (ready-built or rendered fresh) or build your own from scratch.")
-                            .font(.subheadline).opacity(0.8)
+                        Text("Play a World").font(.title3.bold())
+                        Text("Pick a ready-to-play adventure, an open hangout, or one of your saved stories.")
+                            .font(.subheadline).opacity(0.85)
                     }
                 }
                 .disabled(!app.store.hasLanguageModel)
                 .opacity(app.store.hasLanguageModel ? 1 : 0.5)
                 .padding(.top, 8)
+
+                HStack(spacing: 10) {
+                    Button {
+                        var blank = Experience()
+                        blank.id = UUID()
+                        studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: false)
+                    } label: {
+                        Label("Build a World", systemImage: "paintbrush.pointed.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.4)))
+                            .foregroundStyle(Theme.fg)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        var blank = Experience()
+                        blank.id = UUID()
+                        studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: true)
+                    } label: {
+                        Label("AI Wizard / Import", systemImage: "wand.and.stars")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+                            .foregroundStyle(Theme.fg)
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 let inProgress = app.library.adventures.filter { !$0.ended }
                 if !inProgress.isEmpty {
@@ -208,6 +249,11 @@ struct PhonodeckHome: View {
             }
             .buttonStyle(.plain)
             Menu {
+                Button {
+                    studioTarget = StudioTarget.fromAdventure(a)
+                } label: {
+                    Label("Open in Story Studio", systemImage: "paintbrush.pointed")
+                }
                 if app.store.hasLanguageModel && a.ended {
                     Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
                 }

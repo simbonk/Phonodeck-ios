@@ -2314,6 +2314,16 @@ enum ReadChecks {
                         case .failure(let err):
                             check(false, "decodeExperienceJSON failed on valid fenced AI skeleton: \(err.localizedDescription)")
                         }
+
+                        // v29: Opening Story Studio on an older saved adventure without blueprint hydrates built-in buckets.
+                        if var legacyOrbit = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
+                            legacyOrbit.setup.blueprint = nil
+                            legacyOrbit.setup.dossier = nil
+                            let target = StudioTarget.fromAdventure(legacyOrbit)
+                            check(target.experience.blueprint != nil && !(target.experience.blueprint?.events.isEmpty ?? true)
+                                  && !(target.experience.dossier?.characters.isEmpty ?? true),
+                                  "StudioTarget.fromAdventure must hydrate curated blueprint and dossier when opening older saved adventures")
+                        }
                     }
                 }
             }
