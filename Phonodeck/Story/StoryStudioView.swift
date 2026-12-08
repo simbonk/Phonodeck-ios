@@ -712,6 +712,7 @@ struct StoryStudioView: View {
                         .padding(10)
                         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.accent.opacity(0.4)))
+                    let canAddFact = !newFactText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button {
                         let trimmed = newFactText.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
@@ -722,12 +723,13 @@ struct StoryStudioView: View {
                     } label: {
                         Image(systemName: "plus")
                             .bold()
-                            .padding(8)
+                            .padding(10)
+                            .background(canAddFact ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(canAddFact ? Theme.accent : Theme.line))
+                            .foregroundStyle(canAddFact ? Theme.onAccent : Theme.dim)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .foregroundStyle(Theme.onAccent)
-                    .disabled(newFactText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.plain)
+                    .disabled(!canAddFact)
                 }
             }
         }
@@ -1055,12 +1057,13 @@ struct StoryStudioView: View {
             } label: {
                 Text("Play World →")
                     .font(.subheadline.bold())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(canPlay ? Theme.accent : Theme.panel, in: Capsule())
+                    .overlay(Capsule().stroke(canPlay ? Theme.accent : Theme.line))
+                    .foregroundStyle(canPlay ? Theme.onAccent : Theme.dim)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
-            .foregroundStyle(Theme.onAccent)
+            .buttonStyle(.plain)
             .disabled(!canPlay)
         }
         .padding(.horizontal, 16)
