@@ -89,13 +89,21 @@ struct StoryWorldTabView: View {
                         .foregroundStyle(Theme.dim)
                     ForEach(bp.events.sorted(by: { $0.offsetMinutes < $1.offsetMinutes })) { ev in
                         HStack(spacing: 6) {
-                            Text("+\(ev.offsetMinutes)m")
+                            Text(ev.requiresFlag.isEmpty ? "+\(ev.offsetMinutes)m" : (ev.offsetMinutes == 0 ? "after" : "+\(ev.offsetMinutes)m"))
                                 .font(.caption2.bold().monospacedDigit())
                                 .foregroundStyle(ev.isPrimaryDeadline ? .orange : Theme.accent)
-                                .frame(width: 40, alignment: .leading)
+                                .frame(width: 44, alignment: .leading)
                             Text(ev.title.isEmpty ? "Untitled Event" : ev.title)
                                 .font(.caption)
                                 .foregroundStyle(Theme.fg)
+                            if !ev.requiresFlag.isEmpty {
+                                Text("needs \(ev.requiresFlag)")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Theme.accent.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(Theme.accent)
+                            }
                             if ev.isPrimaryDeadline {
                                 Text("DEADLINE")
                                     .font(.caption2.bold())
@@ -194,7 +202,14 @@ struct StoryWorldTabView: View {
                                 Text(ev.title.isEmpty ? "Untitled Event" : ev.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Theme.fg)
-                                Text("+\(ev.offsetMinutes) min\(ev.cancelIfFlag.isEmpty ? "" : " · cancels if \(ev.cancelIfFlag)")")
+                                let timingText = ev.requiresFlag.isEmpty
+                                    ? "+\(ev.offsetMinutes) min"
+                                    : (ev.offsetMinutes == 0 ? "immediately after \(ev.requiresFlag)" : "+\(ev.offsetMinutes) min after \(ev.requiresFlag)")
+                                let tail = [
+                                    ev.setsFlag.isEmpty ? nil : "sets \(ev.setsFlag)",
+                                    ev.cancelIfFlag.isEmpty ? nil : "cancels if \(ev.cancelIfFlag)"
+                                ].compactMap { $0 }.joined(separator: " · ")
+                                Text(tail.isEmpty ? timingText : "\(timingText) · \(tail)")
                                     .font(.caption)
                                     .foregroundStyle(Theme.dim)
                             }
@@ -232,6 +247,7 @@ struct StoryWorldTabView: View {
     }
 
     private func eventEditor(index idx: Int) -> some View {
+        let ev = draft.blueprint?.events[safe: idx] ?? ScheduledEvent()
         func bind(_ kp: WritableKeyPath<ScheduledEvent, String>) -> Binding<String> {
             Binding(
                 get: {
@@ -246,24 +262,35 @@ struct StoryWorldTabView: View {
                 }
             )
         }
+        let stepLabel: String = {
+            if !ev.requiresFlag.isEmpty {
+                return ev.offsetMinutes == 0
+                    ? "Delay after prerequisite: 0 min (immediate)"
+                    : "Delay after prerequisite: +\(ev.offsetMinutes) min"
+            }
+            return "Triggers at: +\(ev.offsetMinutes) minutes"
+        }()
+
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
             studioField("Event Headline", text: bind(\.title), placeholder: "e.g. Last train departs")
-            Stepper("Triggers at: +\(draft.blueprint?.events[safe: idx]?.offsetMinutes ?? 15) minutes", value: Binding(
+            Stepper(stepLabel, value: Binding(
                 get: { draft.blueprint?.events[safe: idx]?.offsetMinutes ?? 15 },
                 set: { val in
                     var bp = draft.blueprint ?? WorldBlueprint()
                     guard bp.events.indices.contains(idx) else { return }
-                    bp.events[idx].offsetMinutes = max(1, val)
+                    bp.events[idx].offsetMinutes = max(0, val)
                     draft.blueprint = bp
                 }
-            ), in: 1...720, step: 5)
+            ), in: 0...720, step: 1)
             .font(.caption.weight(.semibold))
 
-            studioEditor("What Happens (Director Instruction)", text: bind(\.whatHappens), placeholder: "Vivid 1-sentence event when the clock hits this mark", lines: 2...4)
+            studioEditor("What Happens (Director Instruction — hidden until it fires)", text: bind(\.whatHappens), placeholder: "Vivid 1-sentence event when triggered", lines: 2...4)
+            studioField("Requires Prerequisite Flag (optional)", text: bind(\.requiresFlag), placeholder: "e.g. pole_1 or earlier event setsFlag")
+            studioField("Sets Flag When Fired (optional)", text: bind(\.setsFlag), placeholder: "e.g. alarm_sounded (unlocks next event)")
             studioField("Cancel If Flag Is Set (optional)", text: bind(\.cancelIfFlag), placeholder: "e.g. mission_resolved or barrage_shifted")
 
-            Toggle("Primary Countdown Deadline", isOn: Binding(
+            Toggle("Primary Countdown Deadline (known in-world)", isOn: Binding(
                 get: { draft.blueprint?.events[safe: idx]?.isPrimaryDeadline ?? false },
                 set: { val in
                     var bp = draft.blueprint ?? WorldBlueprint()

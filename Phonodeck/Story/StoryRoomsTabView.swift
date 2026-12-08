@@ -991,8 +991,8 @@ struct MiniRoomFloorplan: View {
                 let rawIcon = spec.objects[oi].icon.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let icon = rawIcon.isEmpty ? Rules.icon(for: spec.objects[oi].name) : rawIcon
                 let rule = Rules.rule(icon)
-                let tw = max(1, rule.w)
-                let td = max(1, rule.d)
+                let tw = max(1, spec.objects[oi].w ?? rule.w)
+                let td = max(1, spec.objects[oi].d ?? rule.d)
                 let gx = max(0, min(cols - tw, Int(floor((pt.x - ox) / cell))))
                 let gy = max(0, min(rows - td, Int(floor((pt.y - oy) / cell))))
                 spec.objects[oi].x = gx

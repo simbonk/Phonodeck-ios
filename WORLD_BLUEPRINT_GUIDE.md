@@ -16,18 +16,21 @@ This guide explains how Phonodeck `.phonodeck` stories work under the hood and t
 
 Every bucket is optional. Leave a bucket empty in a cozy open hangout and it costs **0 prompt tokens** and stays hidden.
 
-### 1. Prebuilt Rooms & Layouts (`blueprint.rooms` — Instant ~3s Dive-In!)
-- Including `blueprint.rooms` skips the slow on-device room-drawing Forge completely and dives straight into the opening scene (~3s), while letting authors preview and edit every room on a live 2D floorplan in Story Studio's **Rooms** tab!
+### 1. Prebuilt Rooms & Detailed Layouts (`blueprint.rooms` — Instant ~3s Dive-In!)
+- Including `blueprint.rooms` skips the slow on-device room-drawing Forge completely and dives straight into the opening scene (~3s), while letting authors preview and tap-to-move every object, door, window, and person on a live 2D floorplan in Story Studio's **Rooms** tab!
+- **Realistic opening-scene population:** Busy spaces (starship bridge, tavern, station platform, hospital ER, command center) should open with a realistic number of people (typically 2–4: leads + supporting watch officers/staff/patrons), rather than feeling eerily empty with a single NPC.
+- **Detailed, individual-piece architecture (no object limit!):** Draw every piece individually — never bundle plural items like `"a row of chairs"` or `"pair of consoles"`. Place each chair, console, desk, bed, lamp, and prop as its own object.
 - Each room specifies:
   - `name`, `type`, `width` (`5–14` m), `depth` (`4–12` m), `isStartingRoom` (`true` on the opening room)
   - `description`, `inside`, `outside`, `ambience`
-  - `doors`: `[{"wall": "north", "leadsTo": "Baggage Car"}]` (accepts `north/south/east/west` OR `forward/aft/starboard/port` for shipboard worlds!)
-  - `windows`: `[{"wall": "west", "view": "Rain-streaked rails"}]`
-  - `objects`: `[{"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall"}]`
-    - Supported `icon`s: `bar, counter, table, chair, stool, sofa, bench, bed, desk, shelf, fireplace, piano, lamp, plant, rug, crate, pillar, stairs, small` (auto-inferred if omitted)
+  - `doors`: `[{"wall": "north", "at": 4, "leadsTo": "Baggage Car"}]` (`north/south/east/west` OR `forward/aft/starboard/port`; optional `at` slot along wall)
+  - `windows`: `[{"wall": "west", "at": 2, "view": "Rain-streaked rails"}]`
+  - `objects`: `[{"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall", "x": 6, "y": 0, "w": 3, "d": 1}]`
+    - Optional exact grid coordinates `x`, `y` (`0..<width`, `0..<depth`) and optional footprint `w`, `d` in 1m cells let authors & LLMs lay out accurate floorplans (symmetric bridge consoles, ringed dining tables, hospital wards).
+    - Supported `icon`s & default `w×d`: `chair/stool/table/lamp/plant/crate/pillar/small` (`1×1`), `desk/sofa/bench/shelf/fireplace/piano` (`2×1`), `bar/counter` (`3×1`), `bed/rug/stairs` (`2×2`).
     - Supported `zone`s: `"by the north/south/east/west wall"`, `"the centre"`, `"a far corner"`, `"near the window"`, `"the corner by the door"`, `"on the <surface>"`, `"beside the <object>"`, `"at the <surface>"`, `"behind the <counter/bar>"`
-  - `playerZone`, `playerFacing`, `playerDoing` (on the starting room)
-  - `people`: `[{"name": "Conductor Miller", "zone": "at the departure kiosk counter", "facing": "you", "doing": "checking manifests", "holding": ["brass pocket watch"]}]`
+  - `playerZone`, `playerX`, `playerY`, `playerFacing`, `playerDoing` (on the starting room)
+  - `people`: `[{"name": "Conductor Miller", "zone": "near the north door", "x": 4, "y": 1, "facing": "you", "doing": "checking manifests", "holding": ["brass pocket watch"]}]` (placing a person on a chair's `(x, y)` automatically seats them!)
 
 ### 2. Global Clock & Directions (`blueprint.clock`)
 - `startDate`: Starting date or era label (e.g. `"5 November 1916 · Snag Trench"`, `"2342 · Ship's Night Watch"`).
@@ -35,11 +38,14 @@ Every bucket is optional. Leave a bucket empty in a cozy open hangout and it cos
 - `spatialFrame`: `"compass"` (`north/south/east/west`) for land/buildings/trenches, or `"shipboard"` (`forward/aft/starboard/port`) for starships and vessels.
 - Automatically rolls cleanly across midnight and multi-day jumps (e.g. sleeping +8 hours).
 
-### 3. Scheduled Events (`blueprint.events`)
-- Timed world beats pinned deterministically to the global clock:
-  - `offsetMinutes`: Minutes after `startMinute` when the beat triggers (e.g. `+8`, `+18`, `+45`).
+### 3. Sequential, Spoiler-Free Scheduled Events (`blueprint.events`)
+- **Hidden until fired:** Characters NEVER see unfired non-deadline events in advance (and players don't see them in the World drawer unless they opt in to peek spoilers). Only `isPrimaryDeadline: true` is publicly known in-world as the ticking countdown banner.
+- **Time-based OR prerequisite-gated sequential chains:**
+  - `offsetMinutes`: Minutes after `startMinute` (or minutes AFTER `requiresFlag` is set; `0` fires immediately once the prerequisite completes!).
+  - `requiresFlag`: Optional prerequisite flag (resolved `caseBoard` clue `id`, `trigger.setsFlag`, or earlier `event.setsFlag`) — event stays dormant and invisible until this flag is set.
+  - `setsFlag`: Optional flag set automatically when this event fires, unlocking downstream sequential events or triggers.
   - `title`: Short headline shown in timelines and traces.
-  - `whatHappens`: 1-sentence director instruction injected into the scene when the clock reaches `offsetMinutes`.
+  - `whatHappens`: 1-sentence director instruction injected ONLY on the turn the event fires.
   - `cancelIfFlag`: Optional flag (e.g. `"mission_resolved"`, `"barrage_shifted"`) that cancels this event if achieved in time.
   - `isPrimaryDeadline`: Set `true` on at most one urgent beat to display the ticking countdown banner in the Director's Ledger.
 

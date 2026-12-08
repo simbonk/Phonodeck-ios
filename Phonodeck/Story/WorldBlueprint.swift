@@ -74,27 +74,32 @@ struct WorldClockConfig: Codable, Hashable, Sendable {
     }
 }
 
-/// A timed world event on the global clock (generalizes single countdowns to multi-beat timelines).
+/// A timed or prerequisite-gated world event on the global clock (supports sequential chains).
+/// Unfired non-deadline events stay completely hidden from characters until the turn they fire.
 struct ScheduledEvent: Codable, Hashable, Identifiable, Sendable {
     var id: String = UUID().uuidString
     /// Short human-readable headline (e.g. "Storm lightning surge", "05:30 creeping barrage opens").
     var title: String = ""
-    /// Minutes after the story's starting clock when this event occurs.
+    /// Minutes after `startMinute` (or after `requiresFlag` is set, when `requiresFlag` is non-empty; 0 = fires immediately upon prerequisite).
     var offsetMinutes: Int = 15
-    /// Resolved absolute story-clock minute (same scale as `Adventure.clock`); hydrated on start.
+    /// Resolved absolute story-clock minute (same scale as `Adventure.clock`); nil while waiting on `requiresFlag`.
     var triggerAt: Int? = nil
-    /// Vivid 1-sentence director instruction injected when the clock reaches `triggerAt`.
+    /// Vivid 1-sentence director instruction injected ONLY on the turn the event fires.
     var whatHappens: String = ""
+    /// Optional world flag (from a resolved pole, trigger, or earlier event) required before this event arms/fires.
+    var requiresFlag: String = ""
+    /// Optional world flag set automatically when this event fires (unlocks downstream sequential events or triggers).
+    var setsFlag: String = ""
     /// Optional world flag (e.g. "mission_resolved", "barrage_shifted") that cancels this event.
     var cancelIfFlag: String = ""
-    /// When true, also drives the primary ticking countdown banner in the Director's Ledger.
+    /// When true, also drives the primary ticking countdown banner in the Director's Ledger (publicly known in-world).
     var isPrimaryDeadline: Bool = false
     /// Runtime state (always reset to false on `.phonodeck` export).
     var fired: Bool = false
     var cancelled: Bool = false
 
     enum CodingKeys: String, CodingKey {
-        case id, title, offsetMinutes, triggerAt, whatHappens, cancelIfFlag, isPrimaryDeadline, fired, cancelled
+        case id, title, offsetMinutes, triggerAt, whatHappens, requiresFlag, setsFlag, cancelIfFlag, isPrimaryDeadline, fired, cancelled
     }
 
     init(
@@ -103,6 +108,8 @@ struct ScheduledEvent: Codable, Hashable, Identifiable, Sendable {
         offsetMinutes: Int = 15,
         triggerAt: Int? = nil,
         whatHappens: String = "",
+        requiresFlag: String = "",
+        setsFlag: String = "",
         cancelIfFlag: String = "",
         isPrimaryDeadline: Bool = false,
         fired: Bool = false,
@@ -110,9 +117,11 @@ struct ScheduledEvent: Codable, Hashable, Identifiable, Sendable {
     ) {
         self.id = id
         self.title = title
-        self.offsetMinutes = max(1, offsetMinutes)
+        self.offsetMinutes = max(0, offsetMinutes)
         self.triggerAt = triggerAt
         self.whatHappens = whatHappens
+        self.requiresFlag = requiresFlag
+        self.setsFlag = setsFlag
         self.cancelIfFlag = cancelIfFlag
         self.isPrimaryDeadline = isPrimaryDeadline
         self.fired = fired
@@ -123,9 +132,11 @@ struct ScheduledEvent: Codable, Hashable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        offsetMinutes = max(1, (try? c.decodeIfPresent(Int.self, forKey: .offsetMinutes)) ?? 15)
+        offsetMinutes = max(0, (try? c.decodeIfPresent(Int.self, forKey: .offsetMinutes)) ?? 15)
         triggerAt = try? c.decodeIfPresent(Int.self, forKey: .triggerAt)
         whatHappens = (try? c.decodeIfPresent(String.self, forKey: .whatHappens)) ?? ""
+        requiresFlag = (try? c.decodeIfPresent(String.self, forKey: .requiresFlag)) ?? ""
+        setsFlag = (try? c.decodeIfPresent(String.self, forKey: .setsFlag)) ?? ""
         cancelIfFlag = (try? c.decodeIfPresent(String.self, forKey: .cancelIfFlag)) ?? ""
         isPrimaryDeadline = (try? c.decodeIfPresent(Bool.self, forKey: .isPrimaryDeadline)) ?? false
         fired = (try? c.decodeIfPresent(Bool.self, forKey: .fired)) ?? false
@@ -135,7 +146,7 @@ struct ScheduledEvent: Codable, Hashable, Identifiable, Sendable {
     func resolvedTriggerAt(baseClock: Int?) -> Int? {
         if let triggerAt { return triggerAt }
         guard let baseClock else { return nil }
-        return baseClock + offsetMinutes
+        return baseClock + max(0, offsetMinutes)
     }
 
     func resetForExport() -> ScheduledEvent {
@@ -482,19 +493,24 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         var icon: String = ""
         /// Human zone string ("by the north wall", "the centre", "a far corner", "near the window", "on the desk", "beside the bar").
         var zone: String = "the centre"
-        /// Optional explicit grid cell override from the 2D Room Editor (nil = auto-placed from `zone`).
+        /// Optional explicit grid cell override from the 2D Room Editor or detailed LLM layout (nil = auto-placed from `zone`).
         var x: Int? = nil
         var y: Int? = nil
+        /// Optional explicit width/depth in 1m cells (nil = default footprint for `icon`).
+        var w: Int? = nil
+        var d: Int? = nil
 
-        enum CodingKeys: String, CodingKey { case id, name, icon, zone, x, y }
+        enum CodingKeys: String, CodingKey { case id, name, icon, zone, x, y, w, d }
 
-        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre", x: Int? = nil, y: Int? = nil) {
+        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre", x: Int? = nil, y: Int? = nil, w: Int? = nil, d: Int? = nil) {
             self.id = id
             self.name = name
             self.icon = icon
             self.zone = zone
             self.x = x
             self.y = y
+            self.w = w
+            self.d = d
         }
 
         init(from decoder: Decoder) throws {
@@ -505,6 +521,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             zone = (try? c.decodeIfPresent(String.self, forKey: .zone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the centre"
             x = try? c.decodeIfPresent(Int.self, forKey: .x)
             y = try? c.decodeIfPresent(Int.self, forKey: .y)
+            w = try? c.decodeIfPresent(Int.self, forKey: .w)
+            d = try? c.decodeIfPresent(Int.self, forKey: .d)
         }
     }
 
@@ -766,12 +784,14 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         let largeObjs = resolvedObjs.filter { !$0.rule.small }
         let smallObjs = resolvedObjs.filter { $0.rule.small }
         for item in largeObjs + smallObjs {
+            let objW = item.spec.w.map { max(1, min(6, $0)) } ?? item.rule.w
+            let objD = item.spec.d.map { max(1, min(6, $0)) } ?? item.rule.d
             var t = Thing(
                 kind: .object,
                 name: item.spec.name,
                 icon: item.icon,
-                w: item.rule.w,
-                d: item.rule.d,
+                w: objW,
+                d: objD,
                 blocks: item.rule.blocks
             )
             if let ex = item.spec.x, let ey = item.spec.y {
@@ -888,7 +908,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         let doors = room.doors.map { DoorSpec(wall: $0.wall, leadsTo: $0.leadsTo, at: $0.at) }
         let windows = room.windows.map { WindowSpec(wall: $0.wall, view: $0.view, at: $0.at) }
         let objects = room.objects.map { obj in
-            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj), x: obj.x, y: obj.y)
+            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj), x: obj.x, y: obj.y, w: obj.w, d: obj.d)
         }
         let me = room.player
         let people = room.people.filter { $0.kind == .person }.map { p in
@@ -1012,19 +1032,28 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
         \(pitchBlock)
 
         AUTHORING GUIDELINES (what makes a Phonodeck story dive right in & feel alive):
-        1. Mode: `simulator: false` for a Guided Adventure with a clear mission, 2–4 connected rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []`).
-        2. Grounded Cast (`dossier.characters`): 2–4 distinct characters with concrete looks, clothes, voice quality, one physical habit, private backstory, and exact starting `room`.
-        3. PREBUILT ROOMS (`blueprint.rooms` — REQUIRED for instant ~3s launch!):
-           - Include EVERY room in the story (mark the first room `isStartingRoom: true`) with exact `name` matching `dossier.characters[].room` and `caseBoard.clues[].room`.
-           - Connect rooms bidirectionally with `doors` (`wall`: `"north"`, `"south"`, `"east"`, `"west"` — or `"forward"`, `"aft"`, `"starboard"`, `"port"` for shipboard worlds; `leadsTo`: exact target room name).
-           - Place 4–7 concrete `objects` per room using `icon` from: `bar, counter, table, chair, stool, sofa, bench, bed, desk, shelf, fireplace, piano, lamp, plant, rug, crate, pillar, stairs, small`, and human `zone` strings (`"by the north wall"`, `"by the east wall"`, `"the centre"`, `"a far corner"`, `"near the window"`, `"on the <surface>"`, `"beside the <object>"`).
-           - Place the player (`playerZone`, `playerFacing`) on the starting room and every NPC in `people` with exact `name`, `zone` (`"on the armchair"`, `"behind the bar"`, `"at the desk"`, `"beside the window"`), `facing`, `doing`, and `holding` props.
-        4. Global Clock & Scheduled Events (`blueprint.clock` & `blueprint.events`):
+        1. Mode: `simulator: false` for a Guided Adventure with a clear mission, 2–5 connected rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []`).
+        2. Realistic Cast & Opening-Scene Population (`dossier.characters`):
+           - Match the real-world scale of the setting (typically 3–8 characters).
+           - NEVER leave a normally busy opening room eerily empty with just one NPC! A starship bridge, tavern, train platform, hospital ER, courtroom, or command center should open with a realistic number of people (typically 2–4 in the opening room: 1–2 primary leads plus 1–2 supporting watch officers, staff, or patrons at their real stations doing quiet ongoing work). Conversely, an intentionally solitary setting (a lighthouse study, a locked cellar) can have 1–2 people.
+           - Give every character concrete looks, clothes, voice quality, one physical habit, private backstory, and exact starting `room`.
+        3. PREBUILT ROOMS WITH ACCURATE, DETAILED LAYOUTS (`blueprint.rooms` — REQUIRED for instant ~3s launch!):
+           - Include EVERY room in the story (mark the opening room `isStartingRoom: true`) with exact `name` matching `dossier.characters[].room` and `caseBoard.clues[].room`.
+           - Connect rooms bidirectionally with `doors` (`wall`: `"north"`, `"south"`, `"east"`, `"west"` — or `"forward"`, `"aft"`, `"starboard"`, `"port"` for shipboard worlds; optional `at`: exact 0-based cell slot along that wall; `leadsTo`: exact target room name) and add `windows` (`wall`, `view`, optional `at`).
+           - **Draw an accurate, richly detailed architectural floorplan — NO object limit!** Include every piece of furniture, console, seat, bed, shelf, lamp, and prop that genuinely belongs in that room.
+           - **Draw EVERY piece individually — NEVER bundle plural objects!** Never write `"a row of chairs"`, `"pair of consoles"`, `"booth seating"`, or `"cluster of biobeds"`. Instead place each individual piece as its own entry (`"captain's chair"`, `"helm chair"`, `"ops chair"`, `"helm console"`, `"ops console"`, `"tactical station"`, `"biobed 1"`, `"biobed 2"`, etc.).
+           - **Grid coordinates (`x`, `y`, optional `w`, `d`)**: Every room is a `width × depth` metre grid (`x` from `0` left/west/port to `width-1` right/east/starboard; `y` from `0` top/north/forward to `depth-1` bottom/south/aft). Provide exact `x, y` (and optional `w, d` in 1m cells) on `objects`, `people`, and `playerX, playerY` so the layout is architecturally accurate (e.g. symmetric consoles with a chair tucked right behind each, tables ringed by individual chairs, beds lined along a ward wall), alongside a plain-English `zone` (`"by the north wall"`, `"the centre"`, `"on the desk"`, `"beside the captain's chair"`).
+           - Supported `icon`s & default `w×d` sizes: `chair/stool/table/lamp/plant/crate/pillar/small` (`1×1`), `desk/sofa/bench/shelf/fireplace/piano` (`2×1`), `bar/counter` (`3×1`), `bed/rug/stairs` (`2×2`). Override with `"w"` and `"d"` whenever a piece is rotated or differently sized (e.g. a `1×3` side console or `1×2` biobed).
+           - Place the player (`playerZone`, `playerX`, `playerY`, `playerFacing`, `playerDoing`) on the starting room, and place EVERY NPC in `people` with exact `name`, `zone`, `x`, `y`, `facing`, `doing`, and `holding` props. Putting a person on the same `(x, y)` as a chair/seat seats them automatically!
+        4. Global Clock & Sequential Spoiler-Free Events (`blueprint.clock` & `blueprint.events`):
            - Set `startDate`, `startMinute` (e.g. `1275` for 9:15 PM), and `spatialFrame` (`"compass"` or `"shipboard"`).
-           - Add 0–3 `events` at realistic `offsetMinutes`. Mark at most one urgent deadline `isPrimaryDeadline: true` with `cancelIfFlag: "mission_resolved"`.
-        5. Dynamic Alliances (`blueprint.relationships`): 2–5 edges (`stance`: `"allied"`, `"warm"`, `"neutral"`, `"wary"`, `"rival"`, `trust`: `-2` to `+2`).
-        6. Who Knows What (`blueprint.knowledge`): 2–4 concrete facts with exact `knownBy` character names (`secret: true` stops NPCs in other rooms from telepathically knowing).
-        7. Standing Rules / Triggers (`blueprint.triggers`): 0–4 deterministic triggers (`when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`). Use `blocksExit: true` + `lacksItem` / `unlessFlag` for guards who physically block a doorway!
+           - **Nobody knows future surprise events in advance:** Characters NEVER see unfired non-deadline `events` until the exact turn they fire. Only set `isPrimaryDeadline: true` on at most one publicly known mission countdown (with `cancelIfFlag: "mission_resolved"`).
+           - **Chain events sequentially** using `requiresFlag` + `setsFlag` + `offsetMinutes`:
+             - Time-based from start: omit `requiresFlag` and set `offsetMinutes` (e.g. `10` = 10 min after opening).
+             - Prerequisite-gated follow-up: set `requiresFlag` to any resolved `caseBoard` clue `id`, `trigger.setsFlag`, or earlier `event.setsFlag`. Set `offsetMinutes: 0` to fire immediately when that prerequisite completes, or `offsetMinutes: 6` to fire 6 minutes AFTER the prerequisite completes!
+        5. Dynamic Alliances (`blueprint.relationships`): 2–6 edges (`stance`: `"allied"`, `"warm"`, `"neutral"`, `"wary"`, `"rival"`, `trust`: `-2` to `+2`).
+        6. Who Knows What (`blueprint.knowledge`): 2–5 concrete facts with exact `knownBy` character names (`secret: true` stops NPCs in other rooms from telepathically knowing).
+        7. Standing Rules / Triggers (`blueprint.triggers`): 0–5 deterministic triggers (`when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`). Use `blocksExit: true` + `lacksItem` / `unlessFlag` for guards who physically block a doorway, and `setsFlag` to unlock downstream triggers or sequential events!
         8. Story Poles (`caseBoard`, Guided Adventures only): 2–4 `clues` arranged as A→B→C→D beats (`hook`, `trigger`, `detail`, `pull`) plus `finalePrompt`.
 
         EXACT JSON SCHEMA (`format: 4`):
@@ -1047,7 +1076,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           "play": "Clear stakes, distinct voices, collaborative discovery",
           "dossier": {
             "voiceAndVocabulary": "Period speech & vocabulary rules (1-2 sentences).",
-            "realismFacts": ["Concrete world truth 1.", "Room connections: Platform 4 connects east to Sleeper Vestibule and north to Baggage Car."],
+            "realismFacts": ["Concrete world truth 1.", "Room connections: Platform 4 connects north into Baggage Car and east into Sleeper Lounge."],
             "directorNotes": "Tone and pacing note.",
             "characters": [
               {
@@ -1060,7 +1089,19 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
                 "habit": "Clicks his brass pocket watch shut when skeptical",
                 "wants": "Keep unauthorized passengers out of the baggage car",
                 "backstory": "Was fined a month's wages after a theft last winter.",
-                "ties": "Elena: suspects she knows more than she admits."
+                "ties": "Hanna: respects her punctuality, suspects she saw someone slip past."
+              },
+              {
+                "name": "Hanna Gruber",
+                "role": "Ticket Clerk",
+                "room": "Platform 4",
+                "looks": "Sharp-eyed, dark bob tucked under a wool beret",
+                "wears": "Charcoal wool coat with ink-stained cuffs",
+                "voice": "Brisk, crisp Austrian lilt",
+                "habit": "Taps her fountain pen twice against the ledger margin",
+                "wants": "Close out the midnight manifest without a discrepancy",
+                "backstory": "Noticed a diplomat in a grey ulster buying a last-minute platform ticket.",
+                "ties": "Conductor Miller: trades dry banter across the platform every night."
               }
             ]
           },
@@ -1095,63 +1136,102 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
               {
                 "name": "Platform 4",
                 "type": "station",
-                "width": 9,
-                "depth": 6,
+                "width": 10,
+                "depth": 7,
                 "isStartingRoom": true,
                 "description": "Steam-veiled stone platform beside the brass-trimmed mahogany sleeper cars of the midnight express.",
                 "inside": "Warm gaslamp pools, drifting coal smoke, damp flagstone air",
                 "outside": "October drizzle tapping the iron train shed roof",
                 "ambience": "Hissing locomotive steam, clinking luggage carts, distant station bells",
                 "doors": [
-                  {"wall": "north", "leadsTo": "Baggage Car"},
-                  {"wall": "east", "leadsTo": "Sleeper Lounge"}
+                  {"wall": "north", "at": 4, "leadsTo": "Baggage Car"},
+                  {"wall": "east", "at": 3, "leadsTo": "Sleeper Lounge"}
                 ],
                 "windows": [
-                  {"wall": "west", "view": "Rain-streaked iron rails and glowing signal lamps"}
+                  {"wall": "west", "at": 2, "view": "Rain-streaked iron rails and glowing signal lamps"}
                 ],
                 "objects": [
-                  {"name": "wooden station bench", "icon": "bench", "zone": "by the south wall"},
-                  {"name": "brass luggage cart", "icon": "crate", "zone": "by the west wall"},
-                  {"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall"},
-                  {"name": "brass timetable lamp", "icon": "small", "zone": "on the departure kiosk counter"},
-                  {"name": "cast-iron gaslamp", "icon": "lamp", "zone": "a far corner"}
+                  {"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall", "x": 6, "y": 0, "w": 3, "d": 1},
+                  {"name": "ticket clerk stool", "icon": "stool", "zone": "behind the departure kiosk counter", "x": 7, "y": 1},
+                  {"name": "brass timetable lamp", "icon": "small", "zone": "on the departure kiosk counter", "x": 6, "y": 0},
+                  {"name": "manifest ledger", "icon": "small", "zone": "on the departure kiosk counter", "x": 8, "y": 0},
+                  {"name": "west waiting chair", "icon": "chair", "zone": "by the south wall", "x": 2, "y": 6},
+                  {"name": "centre waiting chair", "icon": "chair", "zone": "by the south wall", "x": 4, "y": 6},
+                  {"name": "east waiting chair", "icon": "chair", "zone": "by the south wall", "x": 6, "y": 6},
+                  {"name": "iron café table", "icon": "table", "zone": "the centre", "x": 3, "y": 5},
+                  {"name": "brass luggage cart", "icon": "crate", "zone": "by the west wall", "x": 0, "y": 4},
+                  {"name": "north gaslamp", "icon": "lamp", "zone": "a far corner", "x": 0, "y": 0},
+                  {"name": "south gaslamp", "icon": "lamp", "zone": "by the south wall", "x": 9, "y": 6}
                 ],
-                "playerZone": "on the wooden station bench",
+                "playerZone": "on the west waiting chair",
+                "playerX": 2,
+                "playerY": 6,
                 "playerFacing": "Conductor Miller",
                 "playerDoing": "checking your watch beneath the gaslamp",
                 "people": [
                   {
                     "name": "Conductor Miller",
-                    "zone": "at the departure kiosk counter",
+                    "zone": "near the north door",
+                    "x": 4,
+                    "y": 1,
                     "facing": "you",
                     "doing": "checking passenger manifests under the lamp",
                     "holding": ["brass pocket watch"]
+                  },
+                  {
+                    "name": "Hanna Gruber",
+                    "zone": "on the ticket clerk stool",
+                    "x": 7,
+                    "y": 1,
+                    "facing": "south",
+                    "doing": "stamping late-night platform tickets",
+                    "holding": ["fountain pen"]
                   }
                 ]
               },
               {
                 "name": "Baggage Car",
                 "type": "storage",
-                "width": 7,
-                "depth": 5,
+                "width": 8,
+                "depth": 6,
                 "description": "Dim timber-panelled railcar stacked with strapped steamer trunks and a bolted iron mail safe.",
                 "inside": "Smell of cedar, leather, and lamp oil",
                 "outside": "Rain streaking past narrow high vents",
                 "ambience": "Creaking timber floorboards and muted locomotive rumble",
                 "doors": [
-                  {"wall": "south", "leadsTo": "Platform 4"}
+                  {"wall": "south", "at": 3, "leadsTo": "Platform 4"}
                 ],
                 "windows": [],
                 "objects": [
-                  {"name": "iron mail safe", "icon": "crate", "zone": "by the north wall"},
-                  {"name": "sorting desk", "icon": "desk", "zone": "by the east wall"},
-                  {"name": "leather courier satchel", "icon": "small", "zone": "on the sorting desk"},
-                  {"name": "stacked steamer trunks", "icon": "crate", "zone": "a far corner"}
+                  {"name": "iron mail safe", "icon": "crate", "zone": "by the north wall", "x": 3, "y": 0},
+                  {"name": "sorting desk", "icon": "desk", "zone": "by the east wall", "x": 6, "y": 2, "w": 1, "d": 2},
+                  {"name": "sorting stool", "icon": "stool", "zone": "beside the sorting desk", "x": 5, "y": 2},
+                  {"name": "leather courier satchel", "icon": "small", "zone": "on the sorting desk", "x": 6, "y": 2},
+                  {"name": "north steamer trunk", "icon": "crate", "zone": "by the west wall", "x": 0, "y": 1},
+                  {"name": "south steamer trunk", "icon": "crate", "zone": "by the west wall", "x": 0, "y": 3}
                 ],
                 "people": []
               }
             ],
             "events": [
+              {
+                "id": "evt_boarding_bell",
+                "title": "First boarding bell rings",
+                "offsetMinutes": 8,
+                "whatHappens": "The brass platform bell clangs twice and porters begin rolling the last mail sacks toward the baggage car.",
+                "setsFlag": "boarding_bell_rung",
+                "cancelIfFlag": "mission_resolved",
+                "isPrimaryDeadline": false
+              },
+              {
+                "id": "evt_porter_callout",
+                "title": "Stationmaster calls for locked baggage doors",
+                "offsetMinutes": 5,
+                "requiresFlag": "boarding_bell_rung",
+                "whatHappens": "The stationmaster shouts down the platform for every baggage car door to be bolted shut in five minutes.",
+                "cancelIfFlag": "mission_resolved",
+                "isPrimaryDeadline": false
+              },
               {
                 "id": "evt_deadline",
                 "title": "Midnight express departs",

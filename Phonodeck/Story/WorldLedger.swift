@@ -133,19 +133,24 @@ struct WorldLedger: Codable, Hashable, Sendable {
             clockConfig = cfg
         }
         let origin = baseClock ?? blueprint.clock?.startMinute
+        for f in blueprint.flags { setFlag(f) }
         events = blueprint.events.map { ev in
             var copy = ev.resetForExport()
-            copy.triggerAt = copy.resolvedTriggerAt(baseClock: origin)
+            // Prerequisite-gated events stay completely dormant until `requiresFlag` is set.
+            if copy.requiresFlag.isEmpty || hasFlag(copy.requiresFlag) {
+                copy.triggerAt = copy.resolvedTriggerAt(baseClock: origin)
+            } else {
+                copy.triggerAt = nil
+            }
             return copy
         }
         relationships = blueprint.relationships
         knowledge = blueprint.knowledge
         triggers = blueprint.triggers.map { $0.resetForExport() }
-        for f in blueprint.flags { setFlag(f) }
-        // Promote primary deadline event into the live countdown banner if none was manually set.
+        // Promote an armed primary deadline event into the live countdown banner if none was manually set.
         if countdown == nil,
-           let primary = events.first(where: { $0.isPrimaryDeadline && !$0.cancelled }),
-           let due = primary.resolvedTriggerAt(baseClock: origin) {
+           let primary = events.first(where: { $0.isPrimaryDeadline && !$0.cancelled && $0.triggerAt != nil }),
+           let due = primary.triggerAt {
             countdown = Countdown(
                 label: primary.title,
                 dueAt: due,
@@ -168,7 +173,7 @@ struct WorldLedger: Codable, Hashable, Sendable {
 
     // MARK: - Clock, Countdown & Scheduled Events
 
-    /// Advances deadline expiration AND scheduled world events deterministically whenever `Adventure.clock` ticks.
+    /// Advances deadline expiration AND scheduled/sequential world events deterministically whenever `Adventure.clock` ticks.
     /// Returns a short trace note if the primary deadline expired or any scheduled event fired.
     @discardableResult
     mutating func tick(at clock: Int?) -> String? {
@@ -188,26 +193,53 @@ struct WorldLedger: Codable, Hashable, Sendable {
         return notes.isEmpty ? nil : notes.joined(separator: "; ")
     }
 
-    /// Evaluates all scheduled events against `clock`, cancelling any gated by active flags and firing due events.
+    /// Evaluates all scheduled & prerequisite-gated events against `clock`:
+    /// - Cancels any event whose `cancelIfFlag` is set.
+    /// - Keeps events with unmet `requiresFlag` dormant & hidden until that prerequisite completes,
+    ///   then arms them for `clock + offsetMinutes` (0 = fires immediately).
+    /// - Sets `setsFlag` when an event fires so downstream sequential events can chain cleanly.
     @discardableResult
     mutating func advanceEvents(at clock: Int?) -> [ScheduledEvent] {
         guard let clock else { return [] }
         var newlyFired: [ScheduledEvent] = []
-        for idx in events.indices {
-            guard !events[idx].fired, !events[idx].cancelled else { continue }
-            if !events[idx].cancelIfFlag.isEmpty && hasFlag(events[idx].cancelIfFlag) {
-                events[idx].cancelled = true
-                continue
-            }
-            if let due = events[idx].triggerAt, clock >= due {
-                events[idx].fired = true
-                newlyFired.append(events[idx])
-                let desc = events[idx].whatHappens.trimmingCharacters(in: .whitespacesAndNewlines)
-                let alert = "SCHEDULED EVENT NOW (\(Continuity.clockText(clock))): \(events[idx].title) — \(desc.isEmpty ? "it happens right now." : desc)"
-                if !pendingEventAlerts.contains(alert) {
-                    pendingEventAlerts.append(alert)
+        let maxPasses = max(1, events.count + 1)
+        for _ in 0..<maxPasses {
+            var chainedFlagSet = false
+            for idx in events.indices {
+                guard !events[idx].fired, !events[idx].cancelled else { continue }
+                if !events[idx].cancelIfFlag.isEmpty && hasFlag(events[idx].cancelIfFlag) {
+                    events[idx].cancelled = true
+                    continue
+                }
+                if !events[idx].requiresFlag.isEmpty {
+                    guard hasFlag(events[idx].requiresFlag) else { continue }
+                    if events[idx].triggerAt == nil {
+                        let due = clock + max(0, events[idx].offsetMinutes)
+                        events[idx].triggerAt = due
+                        if events[idx].isPrimaryDeadline && !hasActiveCountdown && due > clock {
+                            countdown = Countdown(
+                                label: events[idx].title,
+                                dueAt: due,
+                                consequence: events[idx].whatHappens
+                            )
+                        }
+                    }
+                }
+                if let due = events[idx].triggerAt, clock >= due {
+                    events[idx].fired = true
+                    if !events[idx].setsFlag.isEmpty {
+                        setFlag(events[idx].setsFlag)
+                        chainedFlagSet = true
+                    }
+                    newlyFired.append(events[idx])
+                    let desc = events[idx].whatHappens.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let alert = "SCHEDULED EVENT NOW (\(Continuity.clockText(clock))): \(events[idx].title) — \(desc.isEmpty ? "it happens right now." : desc)"
+                    if !pendingEventAlerts.contains(alert) {
+                        pendingEventAlerts.append(alert)
+                    }
                 }
             }
+            if !chainedFlagSet { break }
         }
         return newlyFired
     }
@@ -582,7 +614,13 @@ struct WorldLedger: Codable, Hashable, Sendable {
             lines.append("- Countdown: \(rem) until \(c.label) (due \(Continuity.clockText(c.dueAt)))")
         }
         for ev in events {
-            let status = ev.cancelled ? "cancelled" : (ev.fired ? "fired" : (ev.triggerAt.map { "at \(Continuity.clockText($0))" } ?? "+\(ev.offsetMinutes)m"))
+            let status: String = {
+                if ev.cancelled { return "cancelled" }
+                if ev.fired { return "fired" }
+                if let due = ev.triggerAt { return "at \(Continuity.clockText(due))" }
+                if !ev.requiresFlag.isEmpty { return "waiting on \(ev.requiresFlag)" }
+                return "+\(ev.offsetMinutes)m"
+            }()
             lines.append("- Event [\(status)]: \(ev.title)")
         }
         for item in situation {
@@ -612,6 +650,7 @@ struct WorldLedgerView: View {
     var onToggleTrigger: ((String) -> Void)? = nil
 
     @State private var showDetails = false
+    @State private var revealUpcomingEvents = false
 
     private var activeCommitments: [String] {
         var out = adventure.activeThreads
@@ -768,27 +807,7 @@ struct WorldLedgerView: View {
                     if showDetails {
                         Divider()
                         if !adventure.ledger.events.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Scheduled Events")
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(Theme.dim)
-                                ForEach(adventure.ledger.events) { ev in
-                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                        Image(systemName: ev.cancelled ? "xmark.circle" : (ev.fired ? "bolt.circle.fill" : "clock"))
-                                            .font(.caption2)
-                                            .foregroundStyle(ev.cancelled ? Theme.dim : (ev.fired ? .orange : Theme.accent))
-                                        Text(ev.title)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(ev.cancelled ? Theme.dim : Theme.fg)
-                                        Spacer()
-                                        if let due = ev.triggerAt {
-                                            Text(Continuity.clockText(due))
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(Theme.dim)
-                                        }
-                                    }
-                                }
-                            }
+                            scheduledEventsSection
                         }
                         if !adventure.ledger.relationships.isEmpty {
                             VStack(alignment: .leading, spacing: 4) {
@@ -900,6 +919,57 @@ struct WorldLedgerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        }
+    }
+
+    @ViewBuilder
+    private var scheduledEventsSection: some View {
+        let visibleEvents = adventure.ledger.events.filter { ev in
+            revealUpcomingEvents || ev.fired || ev.cancelled || (ev.isPrimaryDeadline && ev.triggerAt != nil)
+        }
+        let hiddenCount = adventure.ledger.events.count - visibleEvents.count
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Scheduled Events")
+                    .font(.caption2.bold())
+                    .foregroundStyle(Theme.dim)
+                Spacer()
+                if hiddenCount > 0 || revealUpcomingEvents {
+                    Button(revealUpcomingEvents ? "Hide upcoming" : "Peek \(hiddenCount) hidden (spoilers)") {
+                        withAnimation(.easeOut(duration: 0.15)) { revealUpcomingEvents.toggle() }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                }
+            }
+            if visibleEvents.isEmpty {
+                Text("No surprises triggered yet (\(hiddenCount) queued in director timeline).")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.dim)
+            } else {
+                ForEach(visibleEvents) { ev in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: ev.cancelled ? "xmark.circle" : (ev.fired ? "bolt.circle.fill" : (ev.triggerAt == nil ? "lock.fill" : "clock")))
+                            .font(.caption2)
+                            .foregroundStyle(ev.cancelled ? Theme.dim : (ev.fired ? .orange : (ev.triggerAt == nil ? Theme.dim : Theme.accent)))
+                        Text(ev.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ev.cancelled ? Theme.dim : Theme.fg)
+                        Spacer()
+                        if let due = ev.triggerAt {
+                            Text(Continuity.clockText(due))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(Theme.dim)
+                        } else if !ev.requiresFlag.isEmpty {
+                            Text("after \(ev.requiresFlag)")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.dim)
+                        }
+                    }
+                }
+            }
         }
     }
 

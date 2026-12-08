@@ -2489,6 +2489,59 @@ enum ReadChecks {
                             check(openPrompt31.contains("OPENING LOCATION") && openPrompt31.contains("The Bridge") && !openPrompt31.contains("Main Engineering: Pending"),
                                   "Opening prompt must anchor OPENING LOCATION explicitly and never leak Pending other-room pills")
                         }
+
+                        // v32: Sequential prerequisite-gated events, dynamic Stage-2 countdown unlock, explicit w/d furniture footprints,
+                        // and upgraded AI authoringPrompt rules (realistic population, no object cap, individual pieces).
+                        let seqBP = WorldBlueprint(
+                            clock: WorldClockConfig(startDate: "2371 · Day 1", startMinute: 540, spatialFrame: .shipboard),
+                            events: [
+                                ScheduledEvent(id: "e1", title: "Oduya hails bridge", offsetMinutes: 10, whatHappens: "Admiral Oduya hails.", setsFlag: "oduya_hailed"),
+                                ScheduledEvent(id: "e2", title: "Oduya demands engineering patch", offsetMinutes: 5, whatHappens: "Oduya asks for Grell.", requiresFlag: "oduya_hailed", setsFlag: "patch_demanded"),
+                                ScheduledEvent(id: "e3", title: "Comms relay overload", offsetMinutes: 0, whatHappens: "Relay sparks immediately.", requiresFlag: "patch_demanded"),
+                                ScheduledEvent(id: "e4", title: "Emergency clamp seal", offsetMinutes: 12, whatHappens: "Clamps lock down.", requiresFlag: "reactor_breach", isPrimaryDeadline: true)
+                            ]
+                        )
+                        var seqLedger = WorldLedger()
+                        seqLedger.load(blueprint: seqBP, baseClock: 540)
+                        check(seqLedger.countdown == nil
+                              && seqLedger.events[0].triggerAt == 550
+                              && seqLedger.events[1].triggerAt == nil
+                              && seqLedger.events[2].triggerAt == nil
+                              && seqLedger.events[3].triggerAt == nil,
+                              "Prerequisite-gated events and gated primary deadlines must start dormant (triggerAt == nil) until requiresFlag is set")
+                        // At 549 nothing fires; at 550 Event 1 fires, sets `oduya_hailed`, and arms Event 2 for 555!
+                        check(seqLedger.advanceEvents(at: 549).isEmpty, "Nothing must fire before 550")
+                        let at550 = seqLedger.advanceEvents(at: 550)
+                        check(at550.map(\.id) == ["e1"] && seqLedger.hasFlag("oduya_hailed") && seqLedger.events[1].triggerAt == 555 && seqLedger.events[2].triggerAt == nil,
+                              "Event 1 must set oduya_hailed and arm Event 2 for clock+5 while keeping Event 3 dormant")
+                        // At 555 Event 2 fires, sets `patch_demanded`, and immediate 0-min Event 3 chains right away!
+                        let at555 = seqLedger.advanceEvents(at: 555)
+                        check(at555.map(\.id) == ["e2", "e3"],
+                              "Event 2 must chain into immediate 0-minute Event 3 in the same tick")
+                        // Setting `reactor_breach` dynamically unlocks Stage-2 primary countdown at clock+12!
+                        seqLedger.setFlag("reactor_breach")
+                        _ = seqLedger.advanceEvents(at: 556)
+                        check(seqLedger.countdown?.dueAt == 568 && seqLedger.countdown?.label == "Emergency clamp seal",
+                              "Unlocking a prerequisite-gated primary deadline must dynamically activate the countdown banner")
+
+                        let sizedRoom = RoomSpec(
+                            name: "Bridge",
+                            width: 10,
+                            depth: 8,
+                            objects: [
+                                RoomSpec.ObjectSpec(name: "starboard console", icon: "counter", zone: "by the east wall", x: 9, y: 2, w: 1, d: 3)
+                            ]
+                        ).compile()
+                        check(sizedRoom.objects.first?.w == 1 && sizedRoom.objects.first?.d == 3 && sizedRoom.objects.first?.x == 9 && sizedRoom.objects.first?.y == 2,
+                              "RoomSpec.compile must honor explicit ObjectSpec w/d dimensions for rotated/custom furniture")
+
+                        let prompt32 = WorldBlueprint.authoringPrompt(pitch: "Starship commissioning day")
+                        check(prompt32.contains("NEVER leave a normally busy opening room eerily empty")
+                              && prompt32.contains("NO object limit")
+                              && prompt32.contains("NEVER bundle plural objects")
+                              && prompt32.contains("requiresFlag")
+                              && prompt32.contains("setsFlag"),
+                              "WorldBlueprint.authoringPrompt must instruct realistic opening populations, unlimited individual objects, and sequential events")
                     }
                 }
             }
