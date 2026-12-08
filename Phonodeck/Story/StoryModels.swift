@@ -121,6 +121,9 @@ struct Experience: Codable, Identifiable, Hashable {
     var world = ""
     var vibe = ""
     var who = ""
+    /// Optional default pronouns for the protagonist in this story (e.g. "they/them", "she/her", "he/him").
+    /// Overridden automatically when the player sets their own pronouns in Settings.
+    var playerPronouns = ""
     var traits = ""
     var place = ""
     var goal = ""
@@ -147,7 +150,7 @@ struct Experience: Codable, Identifiable, Hashable {
     var basePrebuiltID: UUID? = nil
 
     enum CodingKeys: String, CodingKey {
-        case format, id, title, author, simulator, feeling, describe, world, vibe, who, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard, dossier, blueprint, basePrebuiltID
+        case format, id, title, author, simulator, feeling, describe, world, vibe, who, playerPronouns, traits, place, goal, hook, allies, threat, play, avoid, romance, beats, minutes, caseBoard, dossier, blueprint, basePrebuiltID
     }
 
     init() {}
@@ -158,7 +161,7 @@ struct Experience: Codable, Identifiable, Hashable {
         format = (try? c.decodeIfPresent(Int.self, forKey: .format)) ?? 1
         id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         title = s(.title); author = s(.author); feeling = s(.feeling); describe = s(.describe); world = s(.world)
-        vibe = s(.vibe); who = s(.who); traits = s(.traits); place = s(.place); goal = s(.goal); hook = s(.hook)
+        vibe = s(.vibe); who = s(.who); playerPronouns = s(.playerPronouns); traits = s(.traits); place = s(.place); goal = s(.goal); hook = s(.hook)
         allies = s(.allies); threat = s(.threat); play = s(.play); avoid = s(.avoid); romance = s(.romance); beats = s(.beats)
         simulator = (try? c.decodeIfPresent(Bool.self, forKey: .simulator)) ?? false
         minutes = (try? c.decodeIfPresent(Int.self, forKey: .minutes)) ?? 20
@@ -197,6 +200,7 @@ struct Experience: Codable, Identifiable, Hashable {
                     guard !n.isEmpty else { return nil }
                     let bits = [
                         ch.role.isEmpty ? nil : ch.role,
+                        ch.pronouns.isEmpty ? nil : ch.pronouns,
                         ch.room.isEmpty ? nil : "in \(ch.room)",
                         ch.wears.isEmpty ? nil : "wearing \(ch.wears)",
                         ch.voice.isEmpty ? nil : "voice: \(ch.voice)",
@@ -210,6 +214,8 @@ struct Experience: Codable, Identifiable, Hashable {
         add("Player's name", player.name)
         if player.age > 0 { lines.append("Player's age: \(player.age)") }
         add("Player's gender", player.gender)
+        let effPronouns = PrebuiltWorlds.resolvePlayerPronouns(player: player, setup: self)
+        add("Player's pronouns", effPronouns)
         if player.age == 0 || player.age >= 18 {
             if !romance.isEmpty { add("Romance", romance) }
             else if !player.interest.isEmpty { lines.append("About the real player (background only; romance only if the player starts it): interested in " + player.interest) }
@@ -223,13 +229,16 @@ struct PlayerDetails {
     var age: Int
     var gender: String
     var interest: String
+    var pronouns: String = ""
 
     static var saved: PlayerDetails {
         let d = UserDefaults.standard
         return PlayerDetails(
             // The player's name is never kept between stories: each story learns it in play.
             name: "", age: 0,
-            gender: d.string(forKey: "playerGender") ?? "", interest: d.string(forKey: "playerInterest") ?? "")
+            gender: d.string(forKey: "playerGender") ?? "",
+            interest: d.string(forKey: "playerInterest") ?? "",
+            pronouns: d.string(forKey: "playerPronouns") ?? "")
     }
 }
 
@@ -421,6 +430,8 @@ struct Adventure: Codable, Identifiable, Hashable {
     var bible = ""
     var location = ""
     var playerName = ""
+    /// Player's canonical pronouns in this story (e.g. "she/her", "he/him", "they/them").
+    var playerPronouns = ""
     /// People, places, items and factions (the player's own entry included).
     var lore: [LoreEntry] = []
     var beats: [Beat] = []
@@ -561,7 +572,7 @@ struct Adventure: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, created, updated, setup, title, bible, location, playerName, lore, cast, beats, roadmap, secrets, events, chapters,
+        case id, created, updated, setup, title, bible, location, playerName, playerPronouns, lore, cast, beats, roadmap, secrets, events, chapters,
              summarisedTurns, goalProgress, mood, transcript, minutes, elapsed, lastSendAt, turnTimes, left, ended, report, lastDirector,
              notes, notesTurn, notesStale, bibleTurn, places, links, sequelOf, link, facts, fixes, nextMove, scene,
              storyTime, timeline, whereabouts, gmWait, clock, carrying, things, placeThings, nameless, checks, frames, placeSeen,
@@ -574,7 +585,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
         id = v(.id, UUID()); created = v(.created, Date()); updated = v(.updated, Date())
         setup = try c.decode(Experience.self, forKey: .setup)
-        title = v(.title, "Untitled"); bible = v(.bible, ""); location = v(.location, ""); playerName = v(.playerName, "")
+        title = v(.title, "Untitled"); bible = v(.bible, ""); location = v(.location, ""); playerName = v(.playerName, ""); playerPronouns = v(.playerPronouns, "")
         lore = v(.lore, [LoreEntry]())
         if lore.isEmpty {
             struct OldCast: Decodable { var name: String?; var role: String?; var known: Bool?; var desc: String? }
@@ -614,7 +625,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id); try c.encode(created, forKey: .created); try c.encode(updated, forKey: .updated)
         try c.encode(setup, forKey: .setup); try c.encode(title, forKey: .title); try c.encode(bible, forKey: .bible)
-        try c.encode(location, forKey: .location); try c.encode(playerName, forKey: .playerName); try c.encode(lore, forKey: .lore)
+        try c.encode(location, forKey: .location); try c.encode(playerName, forKey: .playerName); try c.encode(playerPronouns, forKey: .playerPronouns); try c.encode(lore, forKey: .lore)
         try c.encode(beats, forKey: .beats); try c.encode(roadmap, forKey: .roadmap); try c.encode(secrets, forKey: .secrets)
         try c.encode(events, forKey: .events); try c.encode(chapters, forKey: .chapters); try c.encode(summarisedTurns, forKey: .summarisedTurns)
         try c.encode(goalProgress, forKey: .goalProgress); try c.encode(mood, forKey: .mood); try c.encode(transcript, forKey: .transcript)
@@ -651,7 +662,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         facts = o.facts; coreFacts = o.coreFacts; fixes = o.fixes; nextMove = o.nextMove; scene = o.scene
         storyTime = o.storyTime; timeline = o.timeline; whereabouts = o.whereabouts; clock = o.clock
         carrying = o.carrying; things = o.things; placeThings = o.placeThings
-        playerName = o.playerName; checks = o.checks
+        playerName = o.playerName; playerPronouns = o.playerPronouns; checks = o.checks
         frames = o.frames; placeSeen = o.placeSeen
         pending = o.pending; feelings = o.feelings; spot = o.spot; ambience = o.ambience
         wants = o.wants; knows = o.knows; body = o.body; feels = o.feels; progress = o.progress; placeClock = o.placeClock; between = o.between

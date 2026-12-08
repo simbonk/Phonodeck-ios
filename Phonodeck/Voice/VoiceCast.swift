@@ -446,6 +446,11 @@ struct VoiceCast {
         return out
     }
 
+    /// Sentinel returned by `StoryEngine.attributeQuoteSpeakers` for non-cast voices
+    /// (ship's computer, PA announcement, intercom, unnamed outsider) so playback uses
+    /// the neutral narrator voice instead of hijacking the previous NPC's voice.
+    static let narratorSpeakerSentinel = "Narrator"
+
     /// Segments a complete reply using explicit per-quote speaker names returned by a batched LLM pass.
     /// Falls back cleanly to local speaker matching / `defaultSpeakerName` only if a slot is empty.
     func segmentAttributed(_ text: String, quoteSpeakers: [String]) -> [Segment] {
@@ -478,6 +483,14 @@ struct VoiceCast {
                             .components(separatedBy: CharacterSet(charactersIn: ".!?\n")).first ?? ""
                         resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true, namedOnly: true)
                     }
+                }
+                // Explicit non-cast / automated voice (e.g. ship's computer, intercom):
+                // play with the neutral narrator voice (`speaker: nil`) instead of reusing `lastResolved`.
+                if resolved == nil,
+                   llmName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(Self.narratorSpeakerSentinel) == .orderedSame {
+                    out.append(Segment(text: span.text, speaker: nil, isDialogue: true))
+                    continue
                 }
                 if resolved == nil {
                     resolved = character(matching: llmName)

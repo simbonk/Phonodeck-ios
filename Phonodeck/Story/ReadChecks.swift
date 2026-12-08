@@ -2685,6 +2685,84 @@ enum ReadChecks {
                         let prompt34 = WorldBlueprint.authoringPrompt(pitch: "Starship commissioning day")
                         check(prompt34.contains("1–2 minutes") && prompt34.contains("40–55 minute") && prompt34.contains("room-agnostic"),
                               "WorldBlueprint.authoringPrompt must explain 1-2 min/turn clock pacing, comfortable 40-55m deadlines, and room-agnostic timed events")
+
+                        // v35: First-class player & character pronouns (authoring, saving, applyAuthorEdits, Fovea),
+                        // non-cast Narrator voice sentinel (ship's computer), solo arrival object-pole framing,
+                        // and explicit in-room seating actions alongside speech.
+                        var setup35 = Experience()
+                        setup35.playerPronouns = "they/them"
+                        let pSettings35 = PlayerDetails(name: "", age: 0, gender: "", interest: "", pronouns: "she/her")
+                        let pBlank35 = PlayerDetails(name: "", age: 0, gender: "", interest: "")
+                        let pGenderOnly35 = PlayerDetails(name: "", age: 0, gender: "man", interest: "")
+                        check(PrebuiltWorlds.resolvePlayerPronouns(player: pSettings35, setup: setup35) == "she/her"
+                              && PrebuiltWorlds.resolvePlayerPronouns(player: pBlank35, setup: setup35) == "they/them"
+                              && PrebuiltWorlds.resolvePlayerPronouns(player: pGenderOnly35, setup: Experience()) == "he/him",
+                              "PrebuiltWorlds.resolvePlayerPronouns must prioritize Settings pronouns > story default > gender fallback")
+                        check(prompt34.contains("\"playerPronouns\"") && prompt34.contains("REQUIRED pronouns on EVERY character"),
+                              "WorldBlueprint.authoringPrompt must require explicit pronouns on every character and include playerPronouns")
+                        if var orbit35 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pSettings35) {
+                            check(orbit35.playerPronouns == "she/her"
+                                  && orbit35.facts.contains("You use she/her."),
+                                  "PrebuiltWorlds.finish must store resolved playerPronouns on Adventure and in facts")
+                            let sys35 = Fovea.system(orbit35, nameless: false, playerNamed: false, age: 0, talk: true)
+                            check(sys35.contains("The player uses she/her pronouns")
+                                  && sys35.contains("never call \"you\" by another character's name"),
+                                  "Fovea.system must inject player pronouns and guard against calling the player by an NPC's name")
+                            var editedSetup35 = orbit35.setup
+                            editedSetup35.dossier = WorldDossier(characters: [
+                                WorldDossier.CharacterSheet(name: "Helmsman Oren Pike", pronouns: "they/them")
+                            ])
+                            PrebuiltWorlds.applyAuthorEdits(&orbit35, from: editedSetup35)
+                            check(Cards.pronoun("Helmsman Oren Pike", in: orbit35) == "they/them",
+                                  "PrebuiltWorlds.applyAuthorEdits must update character pronouns in facts/coreFacts")
+                            let sitPrompt35 = TurnRouter.movePrompt(
+                                in: orbit35,
+                                input: "I go to sit in my chair. Then I say: \"Ready when you are.\"",
+                                parts: (did: "I go to sit in my chair.", said: "Ready when you are.")
+                            )
+                            check(sitPrompt35.contains("I go to sit in my chair") && sitPrompt35.contains("EVEN when you also speak in SAID"),
+                                  "TurnRouter.movePrompt must explicitly guide walk_inside when ACTION sits/walks inside the room alongside SAID")
+                        }
+                        let cast35 = VoiceCast.build(
+                            cast: [
+                                LoreEntry(name: "Lt. Cmdr. Marguerite Dubois", kind: .person, role: "Chief Engineer"),
+                                LoreEntry(name: "Crewman Gath", kind: .person, role: "Engineering Specialist")
+                            ],
+                            facts: ["Lt. Cmdr. Marguerite Dubois uses she/her.", "Crewman Gath uses he/him."],
+                            narratorKokoro: "am_michael",
+                            narratorAppleID: nil,
+                            defaultSpeaker: "Lt. Cmdr. Marguerite Dubois"
+                        )
+                        let segs35 = cast35.segmentAttributed(
+                            "Dubois nods. \"Say the words.\" The computer chimes. \"Welcome aboard, Captain.\"",
+                            quoteSpeakers: ["Lt. Cmdr. Marguerite Dubois", VoiceCast.narratorSpeakerSentinel]
+                        )
+                        let spoken35 = segs35.filter(\.isDialogue)
+                        check(spoken35.count == 2
+                              && spoken35[0].speaker?.name == "Lt. Cmdr. Marguerite Dubois"
+                              && spoken35[1].speaker == nil,
+                              "VoiceCast.segmentAttributed must route Narrator sentinel quotes (e.g. ship's computer) to speaker == nil instead of reusing lastResolved")
+                        let objPole35 = CaseClue(
+                            id: "p_chip35",
+                            title: "Ready Room: Brandt's Farewell",
+                            hook: "A blue isolinear chip rests on the desk.",
+                            detail: "Brandt's voice plays from the chip.",
+                            sourceKind: .object,
+                            sourceName: "isolinear chip",
+                            room: "Captain's Ready Room",
+                            gateKind: .collaborate
+                        )
+                        let arriveObjPrompt35 = CaseBoard.collaborationPrompt(
+                            clue: objPole35,
+                            partner: "",
+                            input: "I head to the ready room. Then I say: \"Acknowledged, I'll proceed to the ready room.\"",
+                            alreadyHooked: false,
+                            arrivedNow: true,
+                            parts: (did: "I head to the ready room.", said: "Acknowledged, I'll proceed to the ready room.")
+                        )
+                        check(arriveObjPrompt35.contains("PLAYER JUST WALKED INTO THIS ROOM")
+                              && arriveObjPrompt35.contains("I'll proceed to the ready room"),
+                              "CaseBoard.collaborationPrompt must frame arrivedNow for solo object poles so departure remarks do not auto-unlock unseen objects")
                     }
                 }
             }

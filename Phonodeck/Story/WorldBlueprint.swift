@@ -1033,9 +1033,10 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
 
         AUTHORING GUIDELINES (what makes a Phonodeck story dive right in & feel alive):
         1. Mode: `simulator: false` for a Guided Adventure with a clear mission, 2–5 connected rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []`).
-        2. Realistic Cast & Opening-Scene Population (`dossier.characters`):
+        2. Realistic Cast, Pronouns & Opening-Scene Population (`dossier.characters` & `playerPronouns`):
            - Match the real-world scale of the setting (typically 3–8 characters).
            - NEVER leave a normally busy opening room eerily empty with just one NPC! A starship bridge, tavern, train platform, hospital ER, courtroom, or command center should open with a realistic number of people (typically 2–4 in the opening room: 1–2 primary leads plus 1–2 supporting watch officers, staff, or patrons at their real stations doing quiet ongoing work). Conversely, an intentionally solitary setting (a lighthouse study, a locked cellar) can have 1–2 people.
+           - **REQUIRED pronouns on EVERY character (and default `playerPronouns`):** Always set explicit `"pronouns"` (`"he/him"`, `"she/her"`, or `"they/them"`) on EVERY character in `dossier.characters`, and keep their `looks`, `habit`, `backstory`, and `ties` 100% consistent with those pronouns so voice casting and narration never guess or flip gender. Also set top-level `"playerPronouns"` (use `"they/them"` for an open-identity protagonist, or `"he/him"` / `"she/her"` if the story casts a specific protagonist; if the player sets their own pronouns in Phonodeck Settings, the engine overrides this automatically).
            - Give every character concrete looks, clothes, voice quality, one physical habit, private backstory, and exact starting `room`.
         3. PREBUILT ROOMS WITH ACCURATE, DETAILED LAYOUTS (`blueprint.rooms` — REQUIRED for instant ~3s launch!):
            - Include EVERY room in the story (mark the opening room `isStartingRoom: true`) with exact `name` matching `dossier.characters[].room` and `caseBoard.clues[].room`.
@@ -1074,6 +1075,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           "world": "City/Ship, Year, Era",
           "vibe": "Atmospheric, grounded, human",
           "who": "Who the player is",
+          "playerPronouns": "they/them",
           "traits": "Player strengths and instincts",
           "place": "Starting room sensory description",
           "goal": "High-level player goal",

@@ -693,6 +693,7 @@ final class StoryEngine {
 
             var a = Adventure(setup: e, title: e.title.isEmpty ? "Untitled" : e.title, minutes: max(5, e.minutes))
             a.playerName = player.name
+            a.playerPronouns = PrebuiltWorlds.resolvePlayerPronouns(player: player, setup: e)
             a.nameless = true
             // The architect asks only for what the opening needs: no secrets, beats or roadmap.
             var request = e.simulator ? Prompts.architectGrounded + "\n" + Prompts.architectSimulatorGrounded : Prompts.architectGrounded
@@ -1259,6 +1260,12 @@ final class StoryEngine {
             a.roadmap = []
         }
         a.facts += ((plan["facts"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }.prefix(10)
+        if !a.playerPronouns.isEmpty {
+            let pf = "You use \(a.playerPronouns)."
+            if !a.facts.contains(where: { $0.caseInsensitiveCompare(pf) == .orderedSame }) {
+                a.facts.insert(pf, at: 0)
+            }
+        }
         a.facts = Array(a.facts.prefix(14))
         // Author-painted realism facts & character sheets from Story Studio (WorldDossier)
         // anchor fresh/custom worlds with exact historical or technical ground truth.
@@ -1486,6 +1493,24 @@ final class StoryEngine {
         adventure = a
         library.save(a)
         refreshVocabulary()
+    }
+
+    /// Your pronouns in this story, editable from the World panel (overrides story default).
+    func setPlayerPronouns(_ raw: String) {
+        guard var a = adventure else { return }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let norm = trimmed.isEmpty ? "" : (PrebuiltWorlds.inferPronouns(explicit: trimmed, ownTexts: []) ?? trimmed)
+        guard norm != a.playerPronouns else { return }
+        a.playerPronouns = norm
+        a.facts.removeAll { $0.hasPrefix("You use ") }
+        a.coreFacts.removeAll { $0.hasPrefix("You use ") }
+        if !norm.isEmpty {
+            let pf = "You use \(norm)."
+            a.facts.insert(pf, at: 0)
+            a.coreFacts.insert(pf, at: 0)
+        }
+        adventure = a
+        library.save(a)
     }
 
     /// Hide names until they are said in the story (on), or let everyone go by name (off).
@@ -1823,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v34"
+    static let build = "build 2026-12-07-ai-polish-v35"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -4470,8 +4495,10 @@ final class StoryEngine {
         var kept: [StoryTurn] = []
         let past = hidden ? a.transcript : Array(a.transcript.dropLast())
         let compactHistory = missionGuidanceThisTurn || pendingFinaleResolutionThisTurn
+        let aloneInNewRoom = !a.whereabouts.contains(where: { $0.here != false })
+            && commsSpeakersThisTurn.isEmpty && returnersThisTurn.isEmpty
         let switchedSpeakerRoom = arrivedNow && !broughtCompanionThisTurn
-            && (!focusThisTurn.isEmpty || a.whereabouts.contains(where: { $0.here != false && $0.engaged == true }))
+            && (aloneInNewRoom || !focusThisTurn.isEmpty || a.whereabouts.contains(where: { $0.here != false && $0.engaged == true }))
         let dropPriorVoice = blindOverrideThisTurn || switchedSpeakerRoom
         let windowCount = dropPriorVoice ? 0 : (compactHistory ? 2 : (talkThisTurn ? Self.talkWindow : (arrivedNow ? 2 : Self.roomWindow)))
         let windowTokens = compactHistory ? 320 : (talkThisTurn ? Self.talkWindowTokens : (arrivedNow ? 420 : 750))
@@ -8324,6 +8351,7 @@ final class StoryEngine {
             return primary + rest
         }()
         let choiceNames = orderedPeople.map(\.name)
+        let grammarNames = choiceNames + [VoiceCast.narratorSpeakerSentinel]
         func descFor(_ c: LoreEntry) -> String {
             let role = Continuity.roleLabel(c.role)
             let pron = Cards.pronoun(c.name, in: a)
@@ -8337,7 +8365,7 @@ final class StoryEngine {
             let post = item.after.isEmpty ? "" : " [after: \"\(clip(item.after, 60))\"]"
             return "\(idx + 1)\(pre): \"\(clip(item.quote, 120))\"\(post)"
         }.joined(separator: "\n")
-        let exampleObj = "{\"why\":\"one short sentence\"," + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE\"" }.joined(separator: ",") + "}"
+        let exampleObj = "{\"why\":\"one short sentence\"," + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE or Narrator\"" }.joined(separator: ",") + "}"
         let q = """
         STORY MOMENT:
         \(reply)
@@ -8347,7 +8375,7 @@ final class StoryEngine {
         QUOTES:
         \(quoteLines)
 
-        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick ONLY exact names from PEOPLE.
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick exact names from PEOPLE, or pick "\(VoiceCast.narratorSpeakerSentinel)" if a quote is spoken by an automated/system/disembodied voice (such as a ship's computer, intercom announcement, PA system, or unnamed outsider not in PEOPLE).
         Output ONLY one JSON object — first write 1 short sentence in "why" noting the speaker cues, THEN assign one exact name per number:
         \(exampleObj)
         The form:
@@ -8360,7 +8388,7 @@ final class StoryEngine {
                 maxTokens: 75 + 22 * capped.count,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
-                grammar: JSONGrammar.quoteSpeakers(names: choiceNames, count: capped.count)
+                grammar: JSONGrammar.quoteSpeakers(names: grammarNames, count: capped.count)
             )
         )) ?? ""
         noteQ("voice", "Who says each quote?", raw, since: q0)
@@ -8370,7 +8398,11 @@ final class StoryEngine {
         var resolved: [String] = []
         for i in 0..<quotesWithCtx.count {
             let key = String(i + 1)
-            let rawVal = JSONExtract.text(m[key])
+            let rawVal = JSONExtract.text(m[key]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawVal.caseInsensitiveCompare(VoiceCast.narratorSpeakerSentinel) == .orderedSame {
+                resolved.append(VoiceCast.narratorSpeakerSentinel)
+                continue
+            }
             var matched = Looks.person(rawVal, in: choiceNames)
             if matched.isEmpty, !rawVal.isEmpty {
                 let low = rawVal.lowercased()
@@ -8379,6 +8411,12 @@ final class StoryEngine {
                     return (!r.isEmpty && (low.contains(r) || r.contains(low)))
                         || low.contains(Cards.first(c.name).lowercased())
                 })?.name ?? ""
+            }
+            // If the model explicitly named a non-cast voice (e.g. "the computer's voice",
+            // "intercom", "ship's computer"), keep it on the neutral narrator voice instead of
+            // letting `segmentAttributed` fall back to the previous NPC!
+            if matched.isEmpty, !rawVal.isEmpty {
+                matched = VoiceCast.narratorSpeakerSentinel
             }
             resolved.append(matched)
         }

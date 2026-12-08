@@ -342,6 +342,36 @@ enum PrebuiltWorlds {
         return nil
     }
 
+    /// Resolves the player's canonical pronouns in priority order:
+    /// 1. Player's saved Settings `pronouns` (normalized when matching standard forms, otherwise kept as written),
+    /// 2. Story `.phonodeck` default `setup.playerPronouns`,
+    /// 3. Clear gender words in Settings `player.gender` ("man"/"male" → "he/him", "woman"/"female" → "she/her", "non-binary" → "they/them").
+    static func resolvePlayerPronouns(player: PlayerDetails, setup: Experience) -> String {
+        func normalize(_ raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return "" }
+            return inferPronouns(explicit: trimmed, ownTexts: []) ?? trimmed
+        }
+        let fromSettings = normalize(player.pronouns)
+        if !fromSettings.isEmpty { return fromSettings }
+        let fromStory = normalize(setup.playerPronouns)
+        if !fromStory.isEmpty { return fromStory }
+        let g = player.gender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !g.isEmpty {
+            let words = Set(g.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
+            if words.contains("nonbinary") || g.contains("non-binary") || g.contains("non binary") || words.contains("enby") {
+                return "they/them"
+            }
+            if !words.isDisjoint(with: ["woman", "female", "girl", "lady", "she", "her"]) {
+                return "she/her"
+            }
+            if !words.isDisjoint(with: ["man", "male", "boy", "guy", "gentleman", "he", "him"]) {
+                return "he/him"
+            }
+        }
+        return ""
+    }
+
     private static func obj(
         _ name: String,
         icon: String,
@@ -457,6 +487,7 @@ enum PrebuiltWorlds {
         var a = Adventure(setup: setup, title: setup.title.isEmpty ? "Untitled" : setup.title, minutes: max(5, setup.minutes))
         a.nameless = nameless
         a.playerName = player.name
+        a.playerPronouns = resolvePlayerPronouns(player: player, setup: setup)
         a.spatialFrame = spatialFrame
         a.ledger = ledger
         let interest = player.interest.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -499,6 +530,12 @@ enum PrebuiltWorlds {
         a.feels = feels
 
         var allFacts = facts
+        if !a.playerPronouns.isEmpty {
+            let pf = "You use \(a.playerPronouns)."
+            if !allFacts.contains(where: { $0.caseInsensitiveCompare(pf) == .orderedSame }) {
+                allFacts.insert(pf, at: 0)
+            }
+        }
         if let gf = playerGenderFact(player) {
             allFacts.insert(gf, at: min(2, allFacts.count))
         }
@@ -547,6 +584,17 @@ enum PrebuiltWorlds {
                 ($0.name.caseInsensitiveCompare(sName) == .orderedSame
                  || Cards.first($0.name).caseInsensitiveCompare(Cards.first(sName)) == .orderedSame)
             }) {
+                let targetName = a.lore[li].name
+                let rawPron = sheet.pronouns.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawPron.isEmpty {
+                    let normPron = inferPronouns(explicit: rawPron, ownTexts: []) ?? rawPron
+                    let prefix = targetName + " uses "
+                    let pronFact = "\(prefix)\(normPron)."
+                    a.facts.removeAll { $0.hasPrefix(prefix) }
+                    a.facts.insert(pronFact, at: 0)
+                    a.coreFacts.removeAll { $0.hasPrefix(prefix) }
+                    a.coreFacts.insert(pronFact, at: 0)
+                }
                 if !sheet.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].role = sheet.role }
                 if !sheet.looks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].looks = sheet.looks }
                 if !sheet.wears.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].wears = sheet.wears }

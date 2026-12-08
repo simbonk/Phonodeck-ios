@@ -442,7 +442,7 @@ enum Fovea {
         - Stay true to what actually exists in this world and its era (never modern internet slang or out-of-character commentary): everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
-        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person.
+        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person, and never call "you" by another character's name.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """ : """
@@ -456,7 +456,7 @@ enum Fovea {
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
         - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
-        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person.
+        - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person, and never call "you" by another character's name.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
         """
@@ -475,8 +475,16 @@ enum Fovea {
         }
         let saved = PlayerDetails.saved
         let pGender = saved.gender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pPronouns: String = {
+            let live = a.playerPronouns.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !live.isEmpty { return live }
+            return PrebuiltWorlds.resolvePlayerPronouns(player: saved, setup: a.setup)
+        }()
         let pRomance = a.setup.romance.trimmingCharacters(in: .whitespacesAndNewlines)
         let pInterest = saved.interest.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pPronouns.isEmpty {
+            s += "\n- The player uses \(pPronouns) pronouns; characters refer to and address them consistently with \(pPronouns) (never guess or flip pronouns)."
+        }
         if !pGender.isEmpty {
             s += "\n- The player is \(pGender); characters see and address them naturally as such."
         }

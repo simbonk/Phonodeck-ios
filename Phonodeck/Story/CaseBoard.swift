@@ -708,13 +708,16 @@ struct CaseBoard: Codable, Hashable {
             : partner
         let playerBlock: String = {
             if isObjectPole {
+                let arrivalHead = arrivedNow
+                    ? "PLAYER JUST WALKED INTO THIS ROOM (any spoken line below may be a parting remark to the previous room, NOT an action on \(targetLabel)):\n"
+                    : ""
                 if !split.did.isEmpty, !split.said.isEmpty {
-                    return "PLAYER ACTION: \(Fovea.clip(split.did, 150))\nPLAYER SAYS: \"\(Fovea.clip(split.said, 200))\""
+                    return arrivalHead + "PLAYER ACTION: \(Fovea.clip(split.did, 150))\nPLAYER SAYS: \"\(Fovea.clip(split.said, 200))\""
                 }
                 if !split.said.isEmpty {
-                    return "PLAYER SAYS: \"\(Fovea.clip(split.said, 240))\""
+                    return arrivalHead + "PLAYER SAYS: \"\(Fovea.clip(split.said, 240))\""
                 }
-                return "PLAYER ACTION: \(Fovea.clip(input, 260))"
+                return arrivalHead + "PLAYER ACTION: \(Fovea.clip(input, 260))"
             }
             if arrivedNow, !split.said.isEmpty {
                 return "PLAYER JUST ARRIVED AND SAYS DIRECTLY TO \(partner.uppercased()): \"\(Fovea.clip(split.said, 240))\""
@@ -728,14 +731,14 @@ struct CaseBoard: Codable, Hashable {
             return "PLAYER ACTION: \(Fovea.clip(input, 260))"
         }()
         let engageHint = isObjectPole
-            ? "interacting with, inserting, playing, reading, activating, or directly examining \(targetLabel)"
+            ? "explicitly interacting with, inserting, playing, reading, activating, or directly examining \(targetLabel)"
             : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, or offering hands-on help"
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         \(playerBlock)
 
-        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving/sitting/glancing around generally, a departure remark meant for the previous room ("I'll be there in a minute"), unrelated small talk, joking around, or off-topic banter (→ "no").
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, announcing that they are heading/proceeding to this room ("Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}

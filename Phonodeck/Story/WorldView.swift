@@ -12,6 +12,7 @@ struct WorldView: View {
     /// The bible as the panel shows it (names not said yet are shown as roles), to tell an edit apart.
     @State private var shownBible = ""
     @State private var myName = ""
+    @State private var myPronouns = ""
     /// The turn the turn guide shows (nil: the latest, following play live).
     @State private var frameAt: Int?
     /// Every question in the turn feed open (otherwise only the one just answered is).
@@ -22,6 +23,7 @@ struct WorldView: View {
     @State private var openCards: Set<String> = []
     /// The name as the panel last showed it, to tell the player's own edit apart.
     @State private var shownName = ""
+    @State private var shownPronouns = ""
     /// Room selected in CastMapView / RoomMapView (nil follows the player's current room).
     @State private var selectedRoomID: UUID?
 
@@ -54,6 +56,7 @@ struct WorldView: View {
     private func keepEdits() {
         saveBible()
         if myName != shownName { app.engine.setPlayerName(myName) }
+        if myPronouns != shownPronouns { app.engine.setPlayerPronouns(myPronouns) }
     }
 
     private var content: some View {
@@ -76,11 +79,20 @@ struct WorldView: View {
                     bible = shownBible
                     myName = a.playerName
                     shownName = a.playerName
+                    let effPron = a.playerPronouns.isEmpty
+                        ? PrebuiltWorlds.resolvePlayerPronouns(player: .saved, setup: a.setup)
+                        : a.playerPronouns
+                    myPronouns = effPron
+                    shownPronouns = effPron
                 }
                 // A name said in the story while the panel is open shows up here too.
                 .onChange(of: a.playerName) { _, n in
                     if myName == shownName { myName = n }
                     shownName = n
+                }
+                .onChange(of: a.playerPronouns) { _, p in
+                    if myPronouns == shownPronouns { myPronouns = p }
+                    shownPronouns = p
                 }
                 // The guide follows play: a new turn brings it back to the latest.
                 .onChange(of: a.frames.count) { _, _ in withAnimation(.snappy) { frameAt = nil } }
@@ -353,7 +365,14 @@ struct WorldView: View {
                     .submitLabel(.done)
                     .onSubmit { app.engine.setPlayerName(myName) }
             }
-            Text("Only for this story. Characters learn it when you say it to them.").font(.caption).foregroundStyle(Theme.dim)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Pronouns").font(.caption.bold()).foregroundStyle(Theme.dim).frame(width: 92, alignment: .leading)
+                TextField("e.g. she/her, he/him, they/them", text: $myPronouns)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.done)
+                    .onSubmit { app.engine.setPlayerPronouns(myPronouns) }
+            }
+            Text("Only for this story. Characters learn your name when you say it, and keep your pronouns consistent.").font(.caption).foregroundStyle(Theme.dim)
             Toggle("Hide names until they're said", isOn: Binding(get: { app.engine.adventure?.nameless ?? false },
                                                                  set: { app.engine.setNameless($0) }))
                 .font(.subheadline)

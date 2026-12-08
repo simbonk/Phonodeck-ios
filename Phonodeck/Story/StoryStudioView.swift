@@ -280,6 +280,7 @@ struct StoryStudioView: View {
 
             labeledField("World & Era", text: $draft.world, placeholder: "e.g. Vienna Westbahnhof, October 1928")
             labeledField("Who You Are", text: $draft.who, placeholder: "e.g. A diplomatic courier travelling under an assumed name")
+            labeledField("Player Pronouns (default)", text: $draft.playerPronouns, placeholder: "e.g. they/them (Settings overrides if set)")
             labeledEditor("Premise & Situation", text: $draft.describe, placeholder: "2–3 sentences: what is happening as the story opens?", lines: 3...7)
             labeledEditor("Starting Room & Exits", text: $draft.place, placeholder: "Sights, sounds, atmosphere, and which doors lead where.", lines: 2...5)
             labeledField(draft.simulator ? "What You're Here to Do" : "Central Goal / Hook", text: $draft.goal, placeholder: "e.g. Recover the coded telegram before the midnight express leaves")
@@ -442,6 +443,7 @@ struct StoryStudioView: View {
           "feeling": "3-5 mood words",
           "world": "City/Ship, Year, Era",
           "who": "Who the player is (1 sentence)",
+          "player_pronouns": "they/them, he/him, or she/her",
           "traits": "2-3 strengths and flaws",
           "describe": "2-3 sentence premise of what is happening right now",
           "place": "Starting room sensory description and connected doors",
@@ -450,16 +452,16 @@ struct StoryStudioView: View {
           "start_date": "Readable date/era watch",
           "start_time": "21:15",
           "spatial_frame": "compass or shipboard",
-          "deadline_minutes": \(draft.simulator ? "0" : "25"),
+          "deadline_minutes": \(draft.simulator ? "0" : "45"),
           "deadline_event": "\(draft.simulator ? "" : "What happens if time runs out")",
           "characters": [
-            {"name": "Full Name", "role": "Role", "room": "Room Name", "looks": "Brief look", "wears": "Clothes", "voice": "Voice quality", "habit": "One small habit", "wants": "Immediate goal", "backstory": "One private secret"}
+            {"name": "Full Name", "role": "Role", "pronouns": "he/him, she/her, or they/them", "room": "Room Name", "looks": "Brief look", "wears": "Clothes", "voice": "Voice quality", "habit": "One small habit", "wants": "Immediate goal", "backstory": "One private secret"}
           ],
           "secret": "One concrete secret held by the second character that the first does not know yet",
           "objective": "\(draft.simulator ? "" : "One-sentence mission objective")",
           "finale": "\(draft.simulator ? "" : "Vivid resolution when all leads come together")"
         }
-        Provide 2 to 3 distinct characters. Output JSON only:
+        Provide 2 to 3 distinct characters with explicit pronouns matching their descriptions. Output JSON only:
         """
 
         do {
@@ -483,6 +485,8 @@ struct StoryStudioView: View {
             if !str("feeling").isEmpty { draft.feeling = str("feeling") }
             if !str("world").isEmpty { draft.world = str("world") }
             if !str("who").isEmpty { draft.who = str("who") }
+            let pPron = !str("player_pronouns").isEmpty ? str("player_pronouns") : str("playerpronouns")
+            if !pPron.isEmpty { draft.playerPronouns = pPron }
             if !str("traits").isEmpty { draft.traits = str("traits") }
             if !str("describe").isEmpty { draft.describe = str("describe") }
             if !str("place").isEmpty { draft.place = str("place") }
@@ -498,6 +502,7 @@ struct StoryStudioView: View {
                 newChars.append(WorldDossier.CharacterSheet(
                     name: cname,
                     role: JSONExtract.text(cm["role"]),
+                    pronouns: JSONExtract.text(cm["pronouns"]),
                     room: JSONExtract.text(cm["room"]),
                     looks: JSONExtract.text(cm["looks"]),
                     wears: JSONExtract.text(cm["wears"]),
@@ -827,6 +832,7 @@ struct StoryStudioView: View {
             Divider()
             labeledField("Name", text: bind(\.name), placeholder: "e.g. Corporal Alfie Briggs")
             labeledField("Role", text: bind(\.role), placeholder: "e.g. Section Corporal at Periscope Post")
+            labeledField("Pronouns", text: bind(\.pronouns), placeholder: "he/him, she/her, or they/them")
             labeledField("Starting Room", text: bind(\.room), placeholder: "e.g. Snag Trench Fire-Bay")
             labeledField("Looks", text: bind(\.looks), placeholder: "Age, build, expression, distinctive details")
             labeledField("Uniform / Wears", text: bind(\.wears), placeholder: "Exact kit, uniform, insignia, gear")

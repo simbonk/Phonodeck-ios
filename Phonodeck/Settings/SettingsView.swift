@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("playerGender") private var playerGender = ""
+    @AppStorage("playerPronouns") private var playerPronouns = ""
     @AppStorage("playerInterest") private var playerInterest = ""
     @AppStorage("sendPhrase") private var sendPhrase = ""
     @AppStorage("computerSounds") private var computerSounds = true
@@ -51,12 +52,13 @@ struct SettingsView: View {
     @ViewBuilder
     private func gameplay(_ engine: StoryEngine) -> some View {
         Section {
+            profileRow("Pronouns", "e.g. she/her, he/him, they/them", $playerPronouns)
             profileRow("Gender", "Your own words", $playerGender)
             profileRow("Attracted to", "Anyone", $playerInterest)
         } header: {
             Text("You in stories (optional)")
         } footer: {
-            Text("Optional; shapes how characters address you and who romantic interests may be. Your name is set inside each story instead—say it to a character, or type it on the World tab.")
+            Text("Optional; keeps how characters address and refer to you consistent across stories (overrides a story's default player pronouns). Your name is set inside each story instead—say it to a character, or type it on the World tab.")
         }
 
         Section {
