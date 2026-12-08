@@ -654,132 +654,7 @@ struct MiniRoomFloorplan: View {
             }
 
             GeometryReader { geo in
-                let padX: CGFloat = 24
-                let padY: CGFloat = 18
-                let availW = max(60, geo.size.width - padX * 2)
-                let availH = max(60, geo.size.height - padY * 2)
-                let cell = min(availW / CGFloat(cols), availH / CGFloat(rows))
-                let gridW = cell * CGFloat(cols)
-                let gridH = cell * CGFloat(rows)
-                let ox = (geo.size.width - gridW) / 2
-                let oy = (geo.size.height - gridH) / 2
-
-                ZStack(alignment: .topLeading) {
-                    // Floor background + 1m grid lines
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Theme.bg)
-                        .frame(width: gridW, height: gridH)
-                        .overlay(
-                            Canvas { ctx, size in
-                                let lineColor = selection != nil && !isWallSelection
-                                    ? Theme.accent.opacity(0.22)
-                                    : Theme.line.opacity(0.45)
-                                var path = Path()
-                                for c in 1..<cols {
-                                    let x = CGFloat(c) * cell
-                                    path.move(to: CGPoint(x: x, y: 0))
-                                    path.addLine(to: CGPoint(x: x, y: size.height))
-                                }
-                                for r in 1..<rows {
-                                    let y = CGFloat(r) * cell
-                                    path.move(to: CGPoint(x: 0, y: y))
-                                    path.addLine(to: CGPoint(x: size.width, y: y))
-                                }
-                                ctx.stroke(path, with: .color(lineColor), lineWidth: 0.6)
-                            }
-                        )
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.fg.opacity(0.32), lineWidth: 1.8))
-                        .offset(x: ox, y: oy)
-
-                    // Wall direction hints on all 4 sides
-                    Text(Wall.north.label(in: frame).uppercased())
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.dim)
-                        .position(x: ox + gridW / 2, y: max(7, oy - 9))
-                    Text(Wall.south.label(in: frame).uppercased())
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(Theme.dim)
-                        .position(x: ox + gridW / 2, y: oy + gridH + 9)
-                    Text(shortWallLabel(.west))
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(Theme.dim)
-                        .position(x: max(10, ox - 12), y: oy + gridH / 2)
-                    Text(shortWallLabel(.east))
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(Theme.dim)
-                        .position(x: min(geo.size.width - 10, ox + gridW + 12), y: oy + gridH / 2)
-
-                    // Windows: distinct sky-blue double-pane architectural glass bar
-                    ForEach(Array(room.windows.enumerated()), id: \.element.id) { idx, w in
-                        windowView(w, selected: selection == .window(idx), cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH)
-                    }
-
-                    // Doors: warm amber doorway break + inward swing arc + door icon
-                    ForEach(Array(room.doors.enumerated()), id: \.element.id) { idx, d in
-                        doorView(d, selected: selection == .door(idx), cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH)
-                    }
-
-                    // Floor objects
-                    ForEach(room.objects.filter { $0.on == nil }) { obj in
-                        let objIdx = objectSpecIndex(for: obj)
-                        let isSel = objIdx != nil && selection == .object(objIdx!)
-                        let rx = ox + CGFloat(obj.x) * cell + 2
-                        let ry = oy + CGFloat(obj.y) * cell + 2
-                        let rw = max(12, CGFloat(max(1, obj.w)) * cell - 4)
-                        let rh = max(12, CGFloat(max(1, obj.d)) * cell - 4)
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(isSel ? Theme.accent.opacity(0.24) : Theme.fg.opacity(obj.icon == "rug" ? 0.05 : 0.13))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(isSel ? Theme.accent : Theme.fg.opacity(0.28), lineWidth: isSel ? 2 : 0.8)
-                            )
-                            .overlay(
-                                Text(shortTag(obj.name))
-                                    .font(.system(size: 8, weight: isSel ? .bold : .medium))
-                                    .foregroundStyle(isSel ? Theme.accent : Theme.fg.opacity(0.75))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 2)
-                            )
-                            .frame(width: rw, height: rh)
-                            .offset(x: rx, y: ry)
-                    }
-
-                    // People (You + NPCs)
-                    ForEach(room.people) { p in
-                        let cx = ox + (CGFloat(p.x) + 0.5) * cell
-                        let cy = oy + (CGFloat(p.y) + 0.5) * cell
-                        let isPlayer = p.kind == .player
-                        let isSel: Bool = {
-                            if isPlayer { return selection == .player }
-                            if let pi = personSpecIndex(for: p.name) { return selection == .person(pi) }
-                            return false
-                        }()
-                        VStack(spacing: 1) {
-                            ZStack {
-                                if isSel {
-                                    Circle()
-                                        .stroke(Theme.accent, lineWidth: 2.2)
-                                        .frame(width: 20, height: 20)
-                                }
-                                Circle()
-                                    .fill(isPlayer ? Theme.accent : Color.orange)
-                                    .frame(width: 12, height: 12)
-                                    .overlay(Circle().stroke(Theme.bg, lineWidth: 1.5))
-                            }
-                            Text(isPlayer ? "You" : Cards.first(p.name))
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(isPlayer ? Theme.accent : Theme.fg)
-                                .padding(.horizontal, 3)
-                                .background(Theme.bg.opacity(0.75), in: Capsule())
-                                .lineLimit(1)
-                        }
-                        .position(x: cx, y: cy)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture(coordinateSpace: .local) { pt in
-                    handleTap(at: pt, cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH, cols: cols, rows: rows)
-                }
+                floorplanCanvas(size: geo.size, cols: cols, rows: rows)
             }
             .frame(height: min(230, max(155, 260 / max(0.8, aspect))))
 
@@ -838,6 +713,151 @@ struct MiniRoomFloorplan: View {
         .padding(10)
         .background(Theme.bg.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selection != nil ? Theme.accent.opacity(0.6) : Theme.line.opacity(0.75)))
+    }
+
+    // MARK: - Modular Floorplan Layers
+
+    @ViewBuilder
+    private func floorplanCanvas(size: CGSize, cols: Int, rows: Int) -> some View {
+        let padX: CGFloat = 24
+        let padY: CGFloat = 18
+        let availW = max(60, size.width - padX * 2)
+        let availH = max(60, size.height - padY * 2)
+        let cell = min(availW / CGFloat(cols), availH / CGFloat(rows))
+        let gridW = cell * CGFloat(cols)
+        let gridH = cell * CGFloat(rows)
+        let ox = (size.width - gridW) / 2
+        let oy = (size.height - gridH) / 2
+        let floorObjects = room.objects.filter { $0.on == nil }
+
+        ZStack(alignment: .topLeading) {
+            floorGridView(cols: cols, rows: rows, cell: cell, gridW: gridW, gridH: gridH, ox: ox, oy: oy)
+            wallLabelsView(containerW: size.width, gridW: gridW, gridH: gridH, ox: ox, oy: oy)
+
+            ForEach(Array(room.windows.enumerated()), id: \.element.id) { idx, w in
+                windowView(w, selected: selection == .window(idx), cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH)
+            }
+            ForEach(Array(room.doors.enumerated()), id: \.element.id) { idx, d in
+                doorView(d, selected: selection == .door(idx), cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH)
+            }
+            ForEach(floorObjects) { obj in
+                floorObjectView(obj, cell: cell, ox: ox, oy: oy)
+            }
+            ForEach(room.people) { p in
+                personMarkerView(p, cell: cell, ox: ox, oy: oy)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(coordinateSpace: .local) { pt in
+            handleTap(at: pt, cell: cell, ox: ox, oy: oy, gridW: gridW, gridH: gridH, cols: cols, rows: rows)
+        }
+    }
+
+    @ViewBuilder
+    private func floorGridView(cols: Int, rows: Int, cell: CGFloat, gridW: CGFloat, gridH: CGFloat, ox: CGFloat, oy: CGFloat) -> some View {
+        let lineColor: Color = (selection != nil && !isWallSelection) ? Theme.accent.opacity(0.22) : Theme.line.opacity(0.45)
+        RoundedRectangle(cornerRadius: 6)
+            .fill(Theme.bg)
+            .frame(width: gridW, height: gridH)
+            .overlay(
+                Canvas { ctx, size in
+                    var path = Path()
+                    for c in 1..<cols {
+                        let x = CGFloat(c) * cell
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                    }
+                    for r in 1..<rows {
+                        let y = CGFloat(r) * cell
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                    }
+                    ctx.stroke(path, with: .color(lineColor), lineWidth: 0.6)
+                }
+            )
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.fg.opacity(0.32), lineWidth: 1.8))
+            .offset(x: ox, y: oy)
+    }
+
+    @ViewBuilder
+    private func wallLabelsView(containerW: CGFloat, gridW: CGFloat, gridH: CGFloat, ox: CGFloat, oy: CGFloat) -> some View {
+        Text(Wall.north.label(in: frame).uppercased())
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Theme.dim)
+            .position(x: ox + gridW / 2, y: max(7, oy - 9))
+        Text(Wall.south.label(in: frame).uppercased())
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(Theme.dim)
+            .position(x: ox + gridW / 2, y: oy + gridH + 9)
+        Text(shortWallLabel(.west))
+            .font(.system(size: 7, weight: .bold))
+            .foregroundStyle(Theme.dim)
+            .position(x: max(10, ox - 12), y: oy + gridH / 2)
+        Text(shortWallLabel(.east))
+            .font(.system(size: 7, weight: .bold))
+            .foregroundStyle(Theme.dim)
+            .position(x: min(containerW - 10, ox + gridW + 12), y: oy + gridH / 2)
+    }
+
+    @ViewBuilder
+    private func floorObjectView(_ obj: Thing, cell: CGFloat, ox: CGFloat, oy: CGFloat) -> some View {
+        let objIdx = objectSpecIndex(for: obj)
+        let isSel = objIdx != nil && selection == .object(objIdx!)
+        let rx = ox + CGFloat(obj.x) * cell + 2
+        let ry = oy + CGFloat(obj.y) * cell + 2
+        let rw = max(12, CGFloat(max(1, obj.w)) * cell - 4)
+        let rh = max(12, CGFloat(max(1, obj.d)) * cell - 4)
+        let fillColor: Color = isSel ? Theme.accent.opacity(0.24) : Theme.fg.opacity(obj.icon == "rug" ? 0.05 : 0.13)
+        let strokeColor: Color = isSel ? Theme.accent : Theme.fg.opacity(0.28)
+        let strokeW: CGFloat = isSel ? 2 : 0.8
+        let labelColor: Color = isSel ? Theme.accent : Theme.fg.opacity(0.75)
+
+        RoundedRectangle(cornerRadius: 4)
+            .fill(fillColor)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(strokeColor, lineWidth: strokeW))
+            .overlay(
+                Text(shortTag(obj.name))
+                    .font(.system(size: 8, weight: isSel ? .bold : .medium))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 2)
+            )
+            .frame(width: rw, height: rh)
+            .offset(x: rx, y: ry)
+    }
+
+    @ViewBuilder
+    private func personMarkerView(_ p: Thing, cell: CGFloat, ox: CGFloat, oy: CGFloat) -> some View {
+        let cx = ox + (CGFloat(p.x) + 0.5) * cell
+        let cy = oy + (CGFloat(p.y) + 0.5) * cell
+        let isPlayer = p.kind == .player
+        let isSel: Bool = isPlayer
+            ? (selection == .player)
+            : (personSpecIndex(for: p.name).map { selection == .person($0) } ?? false)
+        let dotColor: Color = isPlayer ? Theme.accent : Color.orange
+        let nameColor: Color = isPlayer ? Theme.accent : Theme.fg
+        let labelText = isPlayer ? "You" : Cards.first(p.name)
+
+        VStack(spacing: 1) {
+            ZStack {
+                if isSel {
+                    Circle()
+                        .stroke(Theme.accent, lineWidth: 2.2)
+                        .frame(width: 20, height: 20)
+                }
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 12, height: 12)
+                    .overlay(Circle().stroke(Theme.bg, lineWidth: 1.5))
+            }
+            Text(labelText)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(nameColor)
+                .padding(.horizontal, 3)
+                .background(Theme.bg.opacity(0.75), in: Capsule())
+                .lineLimit(1)
+        }
+        .position(x: cx, y: cy)
     }
 
     // MARK: - Architectural Window & Door Symbols
