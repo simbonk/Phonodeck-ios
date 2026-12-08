@@ -404,9 +404,11 @@ struct WorldLedger: Codable, Hashable, Sendable {
     }
 
     /// Authoritative 1-line live-situation summary for `## RIGHT NOW`.
-    /// Returns `nil` when empty (`N/A` -> 0 tokens).
+    /// Returns `nil` when empty or when every item is still an unsettled `"Pending"` placeholder (`N/A` -> 0 tokens).
     func situationGroundingLine() -> String? {
         guard !situation.isEmpty else { return nil }
+        let hasSubstantive = situation.contains { $0.settled || $0.status.caseInsensitiveCompare("Pending") != .orderedSame }
+        guard hasSubstantive else { return nil }
         let pills = situation.prefix(4).map { item in
             "\(item.label): \(item.status)\(item.settled ? " ✓" : "")"
         }.joined(separator: " · ")
@@ -555,11 +557,11 @@ struct WorldLedger: Codable, Hashable, Sendable {
                     settled: has("barrage_shift"))
             }
         } else {
-            // Generic custom Guided Story projection (spoiler-free: only shows clue titles, never hidden details).
+            // Generic custom Guided Story projection (spoiler-free: uses clue title, never raw other-room names that could confuse the opening scene).
             for clue in board.clues.prefix(3) {
                 set(clue.id,
-                    label: clue.room.isEmpty ? clue.title : clue.room,
-                    status: clue.discovered ? "\(clue.title) (confirmed)" : "Pending",
+                    label: clue.title.isEmpty ? clue.room : clue.title,
+                    status: clue.discovered ? "Confirmed" : "Pending",
                     settled: clue.discovered)
             }
         }

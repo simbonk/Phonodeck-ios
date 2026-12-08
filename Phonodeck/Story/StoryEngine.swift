@@ -1823,7 +1823,41 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v30"
+    static let build = "build 2026-12-07-ai-polish-v31"
+
+    /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
+    /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
+    /// prop never accidentally wipes it from their hands.
+    static func resolvePropHolder(_ raw: String, holders: [String]) -> String? {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        let base = (clean.components(separatedBy: "(").first ?? clean)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = base.lowercased()
+        if low == "you" || low == "player" || low == "the player" {
+            return "you"
+        }
+        if let exact = holders.first(where: { $0.caseInsensitiveCompare(base) == .orderedSame }) {
+            return exact
+        }
+        let baseFirst = Cards.first(base).lowercased()
+        if !baseFirst.isEmpty,
+           let byFirst = holders.first(where: {
+               Cards.first($0).lowercased() == baseFirst || $0.lowercased().contains(low) || low.contains($0.lowercased())
+           }) {
+            return byFirst
+        }
+        return nil
+    }
+
+    /// True only when a `moved.to` label explicitly names the room or a physical surface (setting an item down).
+    static func isRoomDropTarget(_ raw: String) -> Bool {
+        let low = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !low.isEmpty else { return false }
+        let exact: Set<String> = ["the room", "room", "floor", "ground", "table", "desk", "bar", "counter", "console", "shelf", "surface", "armrest", "seat", "chair", "bench"]
+        if exact.contains(low) { return true }
+        return low.hasPrefix("the ") || low.hasPrefix("on ") || low.hasPrefix("onto ")
+    }
 
     /// Waits while a neural voice is still making speech, so background thinking never makes the
     /// narrator stop mid-sentence waiting for the GPU (at most a minute and a half).
@@ -5237,25 +5271,35 @@ final class StoryEngine {
                 var handsNow: [String: [String]] = [:]
                 for t in room.people where t.kind == .person { handsNow[t.name] = t.holding }
                 var movedNotes: [String] = []
+                let holders = Array(handsNow.keys)
                 for e in ((m["moved"] as? [Any]) ?? []).compactMap({ $0 as? [String: Any] }) {
                     let item = ((e["item"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
                     let from = (e["from"] as? String) ?? "", to = (e["to"] as? String) ?? ""
-                    guard item.count > 2, from != to, !Self.echoesPrompt(item), Continuity.grounded(item, in: words, share: 0.6) else {
+                    let fromHolder = Self.resolvePropHolder(from, holders: holders)
+                    let toHolder = Self.resolvePropHolder(to, holders: holders)
+                    guard item.count > 2,
+                          from != to,
+                          !(fromHolder != nil && fromHolder == toHolder),
+                          !Self.echoesPrompt(item),
+                          Continuity.grounded(item, in: words, share: 0.6) else {
                         if item.count > 2 { refused.append(item + " (didn't plainly change hands)") }
                         continue
                     }
                     func same(_ h: String) -> Bool { Self.similar(h, item) || Continuity.grounded(item, in: Continuity.wordSet(h), share: 0.6) || Continuity.grounded(h, in: Continuity.wordSet(item), share: 0.6) }
                     // Enforce single-owner prop custody: a transferred item leaves every previous holder.
-                    if to == "you" {
+                    if toHolder == "you" {
                         for k in handsNow.keys { handsNow[k]?.removeAll(where: same) }
                         if !has.contains(where: same) { has.append(clip(item, 60)) }
-                    } else if handsNow[to] != nil {
+                    } else if let th = toHolder, handsNow[th] != nil {
                         has.removeAll(where: same)
-                        for k in handsNow.keys where k != to { handsNow[k]?.removeAll(where: same) }
-                        if handsNow[to]?.contains(where: same) == false { handsNow[to]?.append(clip(item, 50)) }
+                        for k in handsNow.keys where k != th { handsNow[k]?.removeAll(where: same) }
+                        if handsNow[th]?.contains(where: same) == false { handsNow[th]?.append(clip(item, 50)) }
+                    } else if Self.isRoomDropTarget(to) {
+                        if fromHolder == "you" { has.removeAll(where: same) }
+                        else if let fh = fromHolder, handsNow[fh] != nil { handsNow[fh]?.removeAll(where: same) }
                     } else {
-                        if from == "you" { has.removeAll(where: same) }
-                        else if handsNow[from] != nil { handsNow[from]?.removeAll(where: same) }
+                        refused.append(item + " (unclear target '\(to)')")
+                        continue
                     }
                     movedNotes.append(item + ": " + from + " → " + to)
                 }

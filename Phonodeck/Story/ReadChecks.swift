@@ -2407,6 +2407,88 @@ enum ReadChecks {
                         case .failure(let err):
                             check(false, "Failed decoding Claude JSON with blueprint.rooms: \(err.localizedDescription)")
                         }
+
+                        // v31: No metagaming future ScheduledEvents, explicit Opening room anchor, standing vs seated clarity,
+                        // tolerant prop-holder resolution, and RoomSpec fallback + explicit 2D Room Editor coordinates.
+                        let halcyonSpec = RoomSpec(
+                            name: "Sickbay",
+                            type: "medical",
+                            width: 8,
+                            depth: 6,
+                            doors: [RoomSpec.DoorSpec(wall: .west, leadsTo: "Main Bridge", at: 2)],
+                            windows: [RoomSpec.WindowSpec(wall: .east, view: "Utopia Planitia gantry", at: 1)],
+                            objects: [
+                                RoomSpec.ObjectSpec(name: "primary biobed", icon: "bed", zone: "the centre"),
+                                RoomSpec.ObjectSpec(name: "doctor's desk", icon: "desk", zone: "by the north wall", x: 4, y: 0),
+                                RoomSpec.ObjectSpec(name: "captain's chair", icon: "chair", zone: "the centre", x: 3, y: 3)
+                            ],
+                            isStartingRoom: true,
+                            playerZone: "beside the captain's chair",
+                            playerX: 2,
+                            playerY: 3,
+                            people: [
+                                RoomSpec.PersonPlacement(name: "Commander T'Seva", zone: "the centre", x: 5, y: 3)
+                            ]
+                        )
+                        let compiledSickbay = halcyonSpec.compile(playerName: "You", includePlayer: true)
+                        check(compiledSickbay.objects.contains(where: { $0.name == "primary biobed" }),
+                              "RoomSpec.compile must fall back cleanly and NEVER drop 'primary biobed' when zone conflicts with wall rule")
+                        check(compiledSickbay.doors.first?.at == 2 && compiledSickbay.windows.first?.at == 1,
+                              "RoomSpec.compile must honor explicit door/window wall slot `at` from 2D Room Editor")
+                        check(compiledSickbay.objects.first(where: { $0.name == "doctor's desk" })?.x == 4
+                              && compiledSickbay.objects.first(where: { $0.name == "doctor's desk" })?.y == 0
+                              && compiledSickbay.player?.x == 2 && compiledSickbay.player?.y == 3
+                              && compiledSickbay.named("Commander T'Seva")?.x == 5 && compiledSickbay.named("Commander T'Seva")?.y == 3,
+                              "RoomSpec.compile must honor explicit x/y coordinates set in the 2D Room Editor")
+                        if let meStand = compiledSickbay.player {
+                            check(Fovea.youAt(compiledSickbay, meStand).contains("standing beside"),
+                                  "Fovea.youAt must say 'standing beside' when player is next to a chair with me.on == nil")
+                        }
+                        var seatedSpec = halcyonSpec
+                        seatedSpec.playerX = 3; seatedSpec.playerY = 3
+                        let compiledSeated = seatedSpec.compile(playerName: "You", includePlayer: true)
+                        if let meSit = compiledSeated.player {
+                            check(meSit.on != nil && Fovea.youAt(compiledSeated, meSit).contains("sitting on"),
+                                  "Moving player onto a chair cell in 2D Room Editor must seat them and report 'sitting on'")
+                        }
+
+                        check(StoryEngine.resolvePropHolder("Commander T'Seva (resting on armrest)", holders: ["Commander T'Seva"]) == "Commander T'Seva"
+                              && StoryEngine.resolvePropHolder("T'Seva", holders: ["Commander T'Seva"]) == "Commander T'Seva"
+                              && StoryEngine.isRoomDropTarget("the room")
+                              && !StoryEngine.isRoomDropTarget("Commander T'Seva (resting on armrest)"),
+                              "resolvePropHolder must treat parenthetical self-notes as the same holder so held props are never wiped")
+
+                        if var orbit31 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                            orbit31.ledger.events.append(ScheduledEvent(
+                                id: "surprise_hail",
+                                title: "Admiral Oduya hails the bridge",
+                                offsetMinutes: 10,
+                                triggerAt: (orbit31.clock ?? 1320) + 10,
+                                whatHappens: "An unexpected hail arrives.",
+                                isPrimaryDeadline: false
+                            ))
+                            let ground31 = GridCheck.grounding(in: orbit31, focused: orbit31.whereabouts.filter { $0.here != false }, detailed: false, showReach: false).joined(separator: "\n")
+                            check(!ground31.contains("Admiral Oduya") && !ground31.contains("Upcoming scheduled beats"),
+                                  "GridCheck.grounding must NOT leak unfired future ScheduledEvents to characters")
+                            // Custom pending-only situation must emit 0 tokens and never leak other room names into Opening.
+                            var customLedger = WorldLedger()
+                            let customBoard = CaseBoard(
+                                objective: "Depart spacedock",
+                                clues: [
+                                    CaseClue(id: "c1", title: "Clamp release", detail: "Sticky relay", hint: "Ask Grell", sourceKind: .person, sourceName: "Grell", room: "Main Engineering", gateKind: .open),
+                                    CaseClue(id: "c2", title: "Crew clearance", detail: "Signed", hint: "Ask Nori", sourceKind: .person, sourceName: "Nori", room: "Sickbay", gateKind: .open)
+                                ],
+                                readyThreshold: 2,
+                                finalePrompt: "Clear the clamps and depart."
+                            )
+                            customLedger.sync(with: customBoard)
+                            check(customLedger.situationGroundingLine() == nil,
+                                  "All-Pending custom situation pills must stay silent on Turn 0")
+                            orbit31.ledger = customLedger
+                            let openPrompt31 = Fovea.lead(orbit31, input: "Open the story.", arrived: true, events: [], kept: [], instruction: true)
+                            check(openPrompt31.contains("OPENING LOCATION") && openPrompt31.contains("The Bridge") && !openPrompt31.contains("Main Engineering: Pending"),
+                                  "Opening prompt must anchor OPENING LOCATION explicitly and never leak Pending other-room pills")
+                        }
                     }
                 }
             }

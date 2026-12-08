@@ -218,9 +218,6 @@ enum GridCheck {
         if let countLine = a.ledger.countdownGroundingLine(at: a.clock) {
             lines.append(countLine)
         }
-        if let upLine = a.ledger.upcomingEventsLine(at: a.clock) {
-            lines.append(upLine)
-        }
         if let sitLine = a.ledger.situationGroundingLine() {
             lines.append(sitLine)
         }

@@ -427,13 +427,16 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         var id: String = UUID().uuidString
         var wall: Wall = .north
         var leadsTo: String = ""
+        /// Optional explicit cell slot along `wall` (set when dragged/tapped in the 2D Room Editor; nil = auto-spaced).
+        var at: Int? = nil
 
-        enum CodingKeys: String, CodingKey { case id, wall, leadsTo }
+        enum CodingKeys: String, CodingKey { case id, wall, leadsTo, at }
 
-        init(id: String = UUID().uuidString, wall: Wall = .north, leadsTo: String = "") {
+        init(id: String = UUID().uuidString, wall: Wall = .north, leadsTo: String = "", at: Int? = nil) {
             self.id = id
             self.wall = wall
             self.leadsTo = leadsTo
+            self.at = at
         }
 
         init(from decoder: Decoder) throws {
@@ -441,6 +444,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
             wall = RoomSpec.parseWall((try? c.decodeIfPresent(String.self, forKey: .wall)) ?? "north")
             leadsTo = (try? c.decodeIfPresent(String.self, forKey: .leadsTo)) ?? ""
+            at = try? c.decodeIfPresent(Int.self, forKey: .at)
         }
     }
 
@@ -448,13 +452,16 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         var id: String = UUID().uuidString
         var wall: Wall = .east
         var view: String = ""
+        /// Optional explicit cell slot along `wall` (set in the 2D Room Editor; nil = auto-spaced).
+        var at: Int? = nil
 
-        enum CodingKeys: String, CodingKey { case id, wall, view }
+        enum CodingKeys: String, CodingKey { case id, wall, view, at }
 
-        init(id: String = UUID().uuidString, wall: Wall = .east, view: String = "") {
+        init(id: String = UUID().uuidString, wall: Wall = .east, view: String = "", at: Int? = nil) {
             self.id = id
             self.wall = wall
             self.view = view
+            self.at = at
         }
 
         init(from decoder: Decoder) throws {
@@ -462,6 +469,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             id = (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
             wall = RoomSpec.parseWall((try? c.decodeIfPresent(String.self, forKey: .wall)) ?? "east")
             view = (try? c.decodeIfPresent(String.self, forKey: .view)) ?? ""
+            at = try? c.decodeIfPresent(Int.self, forKey: .at)
         }
     }
 
@@ -474,14 +482,19 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         var icon: String = ""
         /// Human zone string ("by the north wall", "the centre", "a far corner", "near the window", "on the desk", "beside the bar").
         var zone: String = "the centre"
+        /// Optional explicit grid cell override from the 2D Room Editor (nil = auto-placed from `zone`).
+        var x: Int? = nil
+        var y: Int? = nil
 
-        enum CodingKeys: String, CodingKey { case id, name, icon, zone }
+        enum CodingKeys: String, CodingKey { case id, name, icon, zone, x, y }
 
-        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre") {
+        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre", x: Int? = nil, y: Int? = nil) {
             self.id = id
             self.name = name
             self.icon = icon
             self.zone = zone
+            self.x = x
+            self.y = y
         }
 
         init(from decoder: Decoder) throws {
@@ -490,6 +503,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
             icon = (try? c.decodeIfPresent(String.self, forKey: .icon)) ?? ""
             zone = (try? c.decodeIfPresent(String.self, forKey: .zone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the centre"
+            x = try? c.decodeIfPresent(Int.self, forKey: .x)
+            y = try? c.decodeIfPresent(Int.self, forKey: .y)
         }
     }
 
@@ -502,8 +517,11 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         var facing: String = ""
         var doing: String = ""
         var holding: [String] = []
+        /// Optional explicit grid cell override from the 2D Room Editor (nil = auto-placed from `zone`).
+        var x: Int? = nil
+        var y: Int? = nil
 
-        enum CodingKeys: String, CodingKey { case id, name, zone, facing, doing, holding }
+        enum CodingKeys: String, CodingKey { case id, name, zone, facing, doing, holding, x, y }
 
         init(
             id: String = UUID().uuidString,
@@ -511,7 +529,9 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             zone: String = "the centre",
             facing: String = "",
             doing: String = "",
-            holding: [String] = []
+            holding: [String] = [],
+            x: Int? = nil,
+            y: Int? = nil
         ) {
             self.id = id
             self.name = name
@@ -519,6 +539,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             self.facing = facing
             self.doing = doing
             self.holding = holding
+            self.x = x
+            self.y = y
         }
 
         init(from decoder: Decoder) throws {
@@ -529,6 +551,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             facing = (try? c.decodeIfPresent(String.self, forKey: .facing)) ?? ""
             doing = (try? c.decodeIfPresent(String.self, forKey: .doing)) ?? ""
             holding = (try? c.decodeIfPresent([String].self, forKey: .holding)) ?? []
+            x = try? c.decodeIfPresent(Int.self, forKey: .x)
+            y = try? c.decodeIfPresent(Int.self, forKey: .y)
         }
     }
 
@@ -553,10 +577,12 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
     var playerZone: String = "the corner by the door"
     var playerFacing: String = ""
     var playerDoing: String = ""
+    var playerX: Int? = nil
+    var playerY: Int? = nil
     var people: [PersonPlacement] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, name, type, width, depth, description, inside, outside, ambience, doors, windows, objects, isStartingRoom, playerZone, playerFacing, playerDoing, people
+        case id, name, type, width, depth, description, inside, outside, ambience, doors, windows, objects, isStartingRoom, playerZone, playerFacing, playerDoing, playerX, playerY, people
     }
 
     init(
@@ -576,6 +602,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         playerZone: String = "the corner by the door",
         playerFacing: String = "",
         playerDoing: String = "",
+        playerX: Int? = nil,
+        playerY: Int? = nil,
         people: [PersonPlacement] = []
     ) {
         self.id = id
@@ -594,6 +622,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         self.playerZone = playerZone
         self.playerFacing = playerFacing
         self.playerDoing = playerDoing
+        self.playerX = playerX
+        self.playerY = playerY
         self.people = people
     }
 
@@ -615,6 +645,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         playerZone = (try? c.decodeIfPresent(String.self, forKey: .playerZone)).flatMap { $0.isEmpty ? nil : $0 } ?? "the corner by the door"
         playerFacing = (try? c.decodeIfPresent(String.self, forKey: .playerFacing)) ?? ""
         playerDoing = (try? c.decodeIfPresent(String.self, forKey: .playerDoing)) ?? ""
+        playerX = try? c.decodeIfPresent(Int.self, forKey: .playerX)
+        playerY = try? c.decodeIfPresent(Int.self, forKey: .playerY)
         people = (try? c.decodeIfPresent([PersonPlacement].self, forKey: .people)) ?? []
     }
 
@@ -675,10 +707,24 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             built: true
         )
 
-        // 1. Place doors spaced cleanly along each wall.
+        // 1. Place doors & windows (honoring any explicit Room Editor `at` slot first, auto-spacing the rest).
         var usedByWall: [Wall: Set<Int>] = [:]
         func wallSpan(_ wall: Wall) -> Int {
             (wall == .north || wall == .south) ? w : d
+        }
+        // Pre-reserve explicit slots so auto-placed openings never collide with manually positioned ones.
+        for ds in doors {
+            if let explicit = ds.at {
+                let slot = max(0, min(wallSpan(ds.wall) - 1, explicit))
+                usedByWall[ds.wall, default: []].insert(slot)
+            }
+        }
+        for ws in windows {
+            let winW = wallSpan(ws.wall) >= 6 ? 2 : 1
+            if let explicit = ws.at {
+                let slot = max(0, min(wallSpan(ws.wall) - winW, explicit))
+                for x in slot..<(slot + winW) { usedByWall[ws.wall, default: []].insert(x) }
+            }
         }
         func pickWallSlot(_ wall: Wall, width spanWidth: Int) -> Int {
             let maxSpan = wallSpan(wall)
@@ -700,12 +746,12 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         }
 
         for ds in doors {
-            let at = pickWallSlot(ds.wall, width: 1)
+            let at = ds.at.map { max(0, min(wallSpan(ds.wall) - 1, $0)) } ?? pickWallSlot(ds.wall, width: 1)
             room.doors.append(Opening(wall: ds.wall, at: at, width: 1, leadsTo: ds.leadsTo))
         }
         for ws in windows {
             let winW = wallSpan(ws.wall) >= 6 ? 2 : 1
-            let at = pickWallSlot(ws.wall, width: winW)
+            let at = ws.at.map { max(0, min(wallSpan(ws.wall) - winW, $0)) } ?? pickWallSlot(ws.wall, width: winW)
             room.windows.append(Opening(wall: ws.wall, at: at, width: winW, view: ws.view))
         }
 
@@ -720,7 +766,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         let largeObjs = resolvedObjs.filter { !$0.rule.small }
         let smallObjs = resolvedObjs.filter { $0.rule.small }
         for item in largeObjs + smallObjs {
-            let t = Thing(
+            var t = Thing(
                 kind: .object,
                 name: item.spec.name,
                 icon: item.icon,
@@ -728,7 +774,33 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
                 d: item.rule.d,
                 blocks: item.rule.blocks
             )
-            _ = Placer.place(&room, t, zone: Self.parseZone(item.spec.zone))
+            if let ex = item.spec.x, let ey = item.spec.y {
+                let tw = max(1, t.w)
+                let td = max(1, t.d)
+                t.x = max(0, min(w - tw, ex))
+                t.y = max(0, min(d - td, ey))
+                if item.rule.small {
+                    let cell = Cell(x: t.x, y: t.y)
+                    if let surface = room.objects.first(where: { $0.on == nil && Rules.surfaces.contains($0.icon) && $0.cells.contains(cell) }) {
+                        t.on = surface.id
+                    }
+                }
+                room.things.append(t)
+            } else {
+                let z = Self.parseZone(item.spec.zone)
+                if !Placer.place(&room, t, zone: z).placed {
+                    // Never drop authored furniture silently when a zone conflicts with a placement rule (e.g. a bed in "the centre").
+                    Placer.fallback(&room, t, near: z)
+                }
+            }
+        }
+
+        func seatAt(_ x: Int, _ y: Int) -> UUID? {
+            let c = Cell(x: x, y: y)
+            let takenSeats = Set(room.people.compactMap(\.on))
+            return room.objects.first { o in
+                o.on == nil && Rules.seats.contains(o.icon) && !takenSeats.contains(o.id) && o.cells.contains(c)
+            }?.id
         }
 
         // 3. Place the player (if starting room).
@@ -736,14 +808,21 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         if includePlayer {
             var me = Thing(kind: .player, name: playerName.isEmpty ? "You" : playerName, icon: "")
             me.doing = playerDoing
-            _ = Placer.placePerson(&room, me, zone: Self.parseZone(playerZone), allowSit: true)
+            if let px = playerX, let py = playerY {
+                me.x = max(0, min(w - 1, px))
+                me.y = max(0, min(d - 1, py))
+                me.on = seatAt(me.x, me.y)
+                room.things.append(me)
+            } else {
+                _ = Placer.placePerson(&room, me, zone: Self.parseZone(playerZone), allowSit: true)
+            }
             playerID = me.id
         }
 
         // 4. Place explicitly listed people + any CharacterSheet assigned to this room not already listed.
         var placedPeople: [(id: UUID, facing: String)] = []
         var placedLower = Set<String>()
-        func addNPC(name npcName: String, zone: String, facing: String, doing: String, holding: [String]) {
+        func addNPC(name npcName: String, zone: String, facing: String, doing: String, holding: [String], x: Int?, y: Int?) {
             let clean = npcName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty, placedLower.insert(clean.lowercased()).inserted else { return }
             let sheet = castSheets.first {
@@ -754,15 +833,22 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             npc.wearing = sheet?.wears ?? ""
             npc.doing = doing.isEmpty ? (sheet?.wants ?? "") : doing
             npc.holding = holding
-            _ = Placer.placePerson(&room, npc, zone: Self.parseZone(zone), allowSit: true)
+            if let px = x, let py = y {
+                npc.x = max(0, min(w - 1, px))
+                npc.y = max(0, min(d - 1, py))
+                npc.on = seatAt(npc.x, npc.y)
+                room.things.append(npc)
+            } else {
+                _ = Placer.placePerson(&room, npc, zone: Self.parseZone(zone), allowSit: true)
+            }
             placedPeople.append((npc.id, facing))
         }
 
         for p in people {
-            addNPC(name: p.name, zone: p.zone, facing: p.facing, doing: p.doing, holding: p.holding)
+            addNPC(name: p.name, zone: p.zone, facing: p.facing, doing: p.doing, holding: p.holding, x: p.x, y: p.y)
         }
         for sheet in castSheets where sheet.room.caseInsensitiveCompare(room.name) == .orderedSame {
-            addNPC(name: sheet.name, zone: "the centre", facing: includePlayer ? "you" : "the door", doing: sheet.wants, holding: [])
+            addNPC(name: sheet.name, zone: "the centre", facing: includePlayer ? "you" : "the door", doing: sheet.wants, holding: [], x: nil, y: nil)
         }
 
         // 5. Apply facing directions cleanly after everyone is placed.
@@ -799,10 +885,10 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             return "the centre"
         }
 
-        let doors = room.doors.map { DoorSpec(wall: $0.wall, leadsTo: $0.leadsTo) }
-        let windows = room.windows.map { WindowSpec(wall: $0.wall, view: $0.view) }
+        let doors = room.doors.map { DoorSpec(wall: $0.wall, leadsTo: $0.leadsTo, at: $0.at) }
+        let windows = room.windows.map { WindowSpec(wall: $0.wall, view: $0.view, at: $0.at) }
         let objects = room.objects.map { obj in
-            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj))
+            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj), x: obj.x, y: obj.y)
         }
         let me = room.player
         let people = room.people.filter { $0.kind == .person }.map { p in
@@ -811,7 +897,9 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
                 zone: zoneForThing(p),
                 facing: p.facing.word(in: spatialFrame),
                 doing: p.doing,
-                holding: p.holding
+                holding: p.holding,
+                x: p.x,
+                y: p.y
             )
         }
         return RoomSpec(
@@ -830,6 +918,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             playerZone: me.map(zoneForThing) ?? "the corner by the door",
             playerFacing: me?.facing.word(in: spatialFrame) ?? "",
             playerDoing: me?.doing ?? "",
+            playerX: me?.x,
+            playerY: me?.y,
             people: people
         )
     }

@@ -211,13 +211,18 @@ enum Fovea {
         return l
     }
 
-    /// Where the player is, in words: "at the long mahogany bar, facing the bartender".
+    /// Where the player is, in words: "standing at the long mahogany bar, facing the bartender" or "sitting on the captain's chair".
     static func youAt(_ r: Room, _ me: Thing, frame: SpatialFrame = .compass) -> String {
         var you: String
-        if let seat = r.thing(me.on) { you = "sitting on " + bare(seat.name) } else if let by = r.objects.filter({ $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" })
+        if let seat = r.thing(me.on) {
+            you = "sitting on " + bare(seat.name)
+        } else if let by = r.objects.filter({ $0.on == nil && !Rules.rule($0.icon).small && $0.icon != "rug" })
             .min(by: { RoomGrid.distance($0, me) < RoomGrid.distance($1, me) }), RoomGrid.distance(by, me) < 1.6 {
-            you = "at " + bare(by.name)
-        } else { you = "standing in the room" }
+            let prep = Rules.seats.contains(by.icon) ? "standing beside " : "standing at "
+            you = prep + bare(by.name)
+        } else {
+            you = "standing in the room"
+        }
         if let f = r.people.filter({ $0.id != me.id }).first(where: { RoomGrid.faces(me, $0) }) { you += ", facing " + f.name } else { you += ", facing " + me.facing.word(in: frame) }
         return you
     }
@@ -684,6 +689,9 @@ enum Fovea {
                      to: String = "", also: String = "", reach showReach: Bool = true,
                      parts: (did: String, said: String)? = nil) -> String {
         var l: [String] = ["[FOR THIS MOMENT: private, never mention it]", "WHEN AND WHERE: " + whenWhere(a)]
+        if arrived && instruction && !a.location.isEmpty {
+            l.append("OPENING LOCATION (you are physically here — open inside \(a.location), never in another room): \(a.location).")
+        }
         if let countLine = a.ledger.countdownGroundingLine(at: a.clock) {
             l.append(countLine)
         }
