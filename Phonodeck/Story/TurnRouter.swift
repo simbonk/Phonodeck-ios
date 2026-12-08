@@ -387,17 +387,17 @@ enum TurnRouter {
             ? " Hailing or talking to someone in another room over ship/team radio or comms (\"Bridge to engineering...\", \"I radio Nadia\", \"Calling Emil on comms\") is ALWAYS \"stay\" unless YOU also walk/head there."
             : ""
         let modeHint = split.did.isEmpty
-            ? "ACTION is (none) (voice mode): check SAID and JUST SAID BEFORE THIS—return \"leave_room\" if the speaker declares/leads going to another room/place right now (\"Everyone, to the galley, let's go!\", \"Let's head outside\", \"I'm going down to engineering\") OR answers affirmatively (\"Yes\", \"Sure\", \"Okay\", \"Ready\", \"Lead the way\") right after JUST SAID BEFORE THIS invited them to leave/go to another room now (e.g. \"Are you ready to go down there with me?\", \"Shall we step outside?\"). Questions (\"Would you like to step outside?\") and in-place tactical commands naming NO destination room (\"Go in blind, execute the masked pull right now!\", \"Engage!\") are ALWAYS \"stay\"!"
-            : "Check ACTION first, then SAID: if ACTION physically walks/sits/approaches inside \(place) (\"I walk over and sit down beside...\"), pick \"in_room\"; if ACTION leaves \(place) or heads to see someone in ELSEWHERE (\"I head over to see Sato\"), pick \"leave_room\"; if ACTION only turns/looks/nods (\"I turn to...\") and SAID is a polite question/invitation (\"Would you like to step outside?\") or tactical command naming NO destination, pick \"stay\"!"
+            ? "ACTION is (none) (voice mode): check SAID and JUST SAID BEFORE THIS—return \"leave_room\" if the speaker declares/leads going to another room/place right now (\"Everyone, to the galley, let's go!\", \"Let's head outside\", \"Let's head to the ready room!\", \"I'm going down to engineering\") OR answers affirmatively (\"Yes\", \"Sure\", \"Okay\", \"Ready\", \"Lead the way\") right after JUST SAID BEFORE THIS invited them to leave/go to another room now (e.g. \"Are you ready to go down there with me?\", \"Shall we step outside?\"). Questions (\"Would you like to step outside?\") and in-place tactical commands naming NO destination room (\"Go in blind, execute the masked pull right now!\", \"Engage!\") are ALWAYS \"stay\"!"
+            : "Check ACTION and SAID together: if ACTION leaves \(place) or heads to see someone in ELSEWHERE (\"I head over to see Sato\"), OR if SAID gives a direct order/lead to go to another room right now (\"Let's head to the ready room!\", \"Let's go to Engineering\"), pick \"leave_room\"; if ACTION physically stands up, sits down, or walks/crosses inside \(place) (\"I walk over and sit down beside...\"), pick \"in_room\"; if ACTION is stationary in place (turning, nodding, inserting/playing a chip, tapping a terminal, reading/sealing a padd) and SAID is not a destination move order, pick \"stay\"!"
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         \(modeHint) Pick ONE value for "move":
-        - "leave_room": YOU leave \(place) for another room/place right now—heading/going back inside or to a previous room (\(prevPlace.isEmpty ? "another room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street, going over to see someone in ELSEWHERE ("I head over to see Sato"), spoken group-move orders naming a destination ("All right, everyone, to the galley, let's go!", "Let's head outside", even with minor typos like "goto"), OR a direct affirmative ("Yes", "Sure", "Okay", "Ready", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS invited you to go to another room/place right now.
+        - "leave_room": YOU leave \(place) for another room/place right now—heading/going back inside or to a previous room (\(prevPlace.isEmpty ? "another room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street, going over to see someone in ELSEWHERE ("I head over to see Sato"), spoken group-move orders naming a destination ("All right, everyone, to the galley, let's go!", "Let's head to the ready room!", "Let's head outside", even with minor typos like "goto"), OR a direct affirmative ("Yes", "Sure", "Okay", "Ready", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS invited you to go to another room/place right now.
         - "in_room": YOU stand up, sit down, walk across \(place), or walk over to sit beside a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
-        - "stay": YOU remain in \(place)—talking, answering non-travel questions, or in-place tactical/execution commands that name NO destination room ("Go in blind, execute the masked pull right now!", "Engage!", "Fire flares!"), asking questions or polite invitations waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Shall we go?", "Where do we go?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking/nodding/sipping, or operating controls right here.\(commsStayNote)
+        - "stay": YOU remain in \(place) without changing seat or walking—talking, answering non-travel questions, in-place tactical/execution commands naming NO destination room ("Go in blind, execute the masked pull right now!", "Engage!", "Fire flares!"), polite questions waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Shall we go?", "Where do we go?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking/turning/nodding/sipping, or stationary hand interactions in place (inserting or playing a data chip, reading/signing a padd, tapping a console/terminal right in front of you).\(commsStayNote)
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "move":
         {"why":"one short sentence","move":"stay, in_room, or leave_room"}
@@ -622,7 +622,14 @@ enum TurnRouter {
                let awayResolved = resolvePerson(toRaw, in: a, includeElsewhere: true),
                let awayW = a.whereabouts.first(where: { $0.here == false && $0.name.caseInsensitiveCompare(awayResolved) == .orderedSame }),
                CastMap.canRadio(awayW, in: a) {
-                commsTo = awayResolved
+                let awayCard = Cards.card(for: awayW, in: a)
+                let namedInInput = input.isEmpty
+                    || hasCommsCue(input)
+                    || (awayCard.map { Cards.mentions($0, in: input) } ?? input.localizedCaseInsensitiveContains(Cards.first(awayResolved)))
+                    || (!(awayW.leftAt ?? "").isEmpty && input.localizedCaseInsensitiveContains(awayW.leftAt!))
+                if namedInInput {
+                    commsTo = awayResolved
+                }
             }
             // Note: If `toRaw` named an external outsider/craft/pilot not in cast (e.g. "glider pilot",
             // "the flyer"), intentionally leave `to = ""` instead of hijacking onto a local NPC!
@@ -653,7 +660,7 @@ enum TurnRouter {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
-        let missionInq = a.caseBoard != nil ? ", mission options/clues/what to do next" : ""
+        let missionInq = a.caseBoard != nil ? ", mission status/options/clues/what to do next (e.g. \"what do I do next?\", \"what should I do now?\")" : ""
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(180)), 180)
 

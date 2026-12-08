@@ -32,7 +32,7 @@ enum Cards {
         var why: [String] = []
     }
 
-    static func clip(_ s: String, _ n: Int) -> String { s.count <= n ? s : String(s.prefix(n)) + "…" }
+    static func clip(_ s: String, _ n: Int) -> String { Fovea.clip(s, n) }
     private static let leadingTitles: Set<String> = [
         "dr", "mr", "mrs", "ms", "miss", "prof", "professor", "doctor",
         "sir", "lady", "lord", "dame", "madam", "madame", "monsieur",

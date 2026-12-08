@@ -1082,6 +1082,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
               {
                 "name": "Conductor Miller",
                 "role": "Sleeper Car Conductor",
+                "pronouns": "he/him",
                 "room": "Platform 4",
                 "looks": "Broad-shouldered, silver moustache, watchful eyes",
                 "wears": "Pressed navy railway uniform with brass buttons",
@@ -1094,6 +1095,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
               {
                 "name": "Hanna Gruber",
                 "role": "Ticket Clerk",
+                "pronouns": "she/her",
                 "room": "Platform 4",
                 "looks": "Sharp-eyed, dark bob tucked under a wool beret",
                 "wears": "Charcoal wool coat with ink-stained cuffs",

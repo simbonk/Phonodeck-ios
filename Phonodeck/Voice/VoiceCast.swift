@@ -59,11 +59,17 @@ struct VoiceCast {
 
         let genericRoles: Set<String> = ["man", "woman", "girl", "boy", "lady", "person", "guy", "one", "figure", "stranger", "friend", "guest"]
 
-        func pronoun(for name: String) -> Gender {
-            guard let f = facts.first(where: { $0.hasPrefix(name + " uses ") }) else { return .neutral }
-            let low = f.lowercased()
-            if low.contains("she") { return .female }
-            if low.contains("he") { return .male }
+        func pronoun(for c: LoreEntry) -> Gender {
+            if let f = facts.first(where: { $0.hasPrefix(c.name + " uses ") }) {
+                let low = f.lowercased()
+                if low.contains("she") { return .female }
+                if low.contains("he") { return .male }
+                return .neutral
+            }
+            if let inferred = PrebuiltWorlds.inferPronouns(ownTexts: [c.habit, c.wants, c.privateLife, c.looks, c.wears, c.voice, c.desc]) {
+                if inferred.contains("she") { return .female }
+                if inferred.contains("he") { return .male }
+            }
             return .neutral
         }
 
@@ -74,12 +80,12 @@ struct VoiceCast {
             let pool: [String]
             switch gender {
             case .female:
-                pool = wantsUK ? femaleUK : femaleUS
+                pool = wantsUK ? (femaleUK + femaleUS) : (femaleUS + femaleUK)
             case .male:
                 if wantsUK {
-                    pool = wantsDeep ? maleUKDeep : maleUKLight
+                    pool = wantsDeep ? (maleUKDeep + maleUSDeep) : (maleUKLight + maleUSLight)
                 } else {
-                    pool = wantsDeep ? maleUSDeep : maleUSLight
+                    pool = wantsDeep ? (maleUSDeep + maleUKDeep) : (maleUSLight + maleUKLight)
                 }
             case .neutral:
                 pool = (index % 2 == 0) ? (femaleUS + maleUSLight) : (maleUSLight + femaleUS)
@@ -116,7 +122,7 @@ struct VoiceCast {
 
         var assigned: [CharacterVoice] = []
         for (i, c) in people.enumerated() {
-            let g = pronoun(for: c.name)
+            let g = pronoun(for: c)
             let hint = c.voice.isEmpty ? c.desc : c.voice
             let kokoro = pickKokoro(gender: g, hint: hint, index: i)
             let qwenBase = (g == .male && i % 2 == 0) ? "Aiden" : "Ryan"
@@ -156,7 +162,7 @@ struct VoiceCast {
 
     private static let prepositionalPhrasePattern = #"\b(?:toward|towards|at|past|behind|beside|near|about|of|to|for|with|from|than|like|into|onto|over|across|against|around|between|opposite|by|in|on|under|along|through)\b(?:\s+(?!and\b|but\b|then\b|so\b|yet\b)[^,;—–.!?\s]+)*"#
 
-    private func subjectPatterns(for c: CharacterVoice) -> [String] {
+    private func subjectPatterns(for c: CharacterVoice, namedOnly: Bool = false) -> [String] {
         var pats = [#"\b"# + NSRegularExpression.escapedPattern(for: c.name.lowercased()) + #"\b"#]
         if c.firstName.count >= 3 && !c.lastName.isEmpty {
             let fullBare = c.firstName + " " + c.lastName
@@ -177,11 +183,13 @@ struct VoiceCast {
             // Require definite article so adjective uses like "his regular coffee" never match "the regular".
             pats.append(#"\bthe\s+(?:[a-z'-]+\s+){0,2}"# + NSRegularExpression.escapedPattern(for: c.roleHead) + #"\b"#)
         }
-        if c.gender == .male, characters.filter({ $0.gender == .male }).count == 1 {
-            pats.append(#"\bhe\b"#)
-        }
-        if c.gender == .female, characters.filter({ $0.gender == .female }).count == 1 {
-            pats.append(#"\bshe\b"#)
+        if !namedOnly {
+            if c.gender == .male, characters.filter({ $0.gender == .male }).count == 1 {
+                pats.append(#"\bhe\b"#)
+            }
+            if c.gender == .female, characters.filter({ $0.gender == .female }).count == 1 {
+                pats.append(#"\bshe\b"#)
+            }
         }
         return pats
     }
@@ -225,7 +233,7 @@ struct VoiceCast {
         return s
     }
 
-    private func matchSpeechVerb(in sentence: String, isPostQuoteTag: Bool) -> CharacterVoice? {
+    private func matchSpeechVerb(in sentence: String, isPostQuoteTag: Bool, namedOnly: Bool = false) -> CharacterVoice? {
         let stripped = stripSubordinateClauses(in: sentence)
         if isPostQuoteTag {
             // A post-quote dialogue tag for the PRECEDING quote must sit at the VERY START
@@ -233,7 +241,7 @@ struct VoiceCast {
             // Never scan past the opening tag into a later clause (`she says, and Oren laughs,`)
             // or a subsequent speaker will steal this quote's voice!
             for c in characters {
-                for sp in subjectPatterns(for: c) {
+                for sp in subjectPatterns(for: c, namedOnly: namedOnly) {
                     let direct = #"^[,;—–\s]*"# + sp + #"(?:\s+[a-z'-]+ly)?\s+"# + Self.speechVerbs + #"\b"#
                     if stripped.range(of: direct, options: .regularExpression) != nil {
                         return c
@@ -468,7 +476,7 @@ struct VoiceCast {
                     if attachedTag {
                         let firstSent = aTrim.lowercased()
                             .components(separatedBy: CharacterSet(charactersIn: ".!?\n")).first ?? ""
-                        resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true)
+                        resolved = matchSpeechVerb(in: firstSent, isPostQuoteTag: true, namedOnly: true)
                     }
                 }
                 if resolved == nil {

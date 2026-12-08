@@ -245,6 +245,22 @@ enum PrebuiltWorlds {
         let playerSpot = startRoom.player.map { Fovea.youAt(startRoom, $0, frame: frame) } ?? startSpec.playerZone
 
         var facts: [String] = []
+        // Register pronouns for every cast member (explicit `sheet.pronouns` first, else inferred from
+        // their own self-referential fields) so VoiceCast and Opening prose always match gender.
+        let roomDoingByName: [String: String] = Dictionary(
+            compiledRooms.flatMap { rm in rm.people.filter { $0.kind == .person }.map { ($0.name.lowercased(), $0.doing) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for sheet in castSheets where !sheet.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cleanName = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let doing = roomDoingByName[cleanName.lowercased()] ?? ""
+            if let pron = inferPronouns(
+                explicit: sheet.pronouns,
+                ownTexts: [sheet.habit, sheet.wants, sheet.backstory, sheet.looks, sheet.wears, sheet.voice, doing]
+            ) {
+                facts.append("\(cleanName) uses \(pron).")
+            }
+        }
         if let dossierFacts = setup.dossier?.realismFacts {
             facts += dossierFacts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
@@ -295,6 +311,36 @@ enum PrebuiltWorlds {
     }
 
     // MARK: - Helpers
+
+    /// Resolves canonical character pronouns (`"he/him"`, `"she/her"`, `"they/them"`) from an explicit
+    /// `CharacterSheet.pronouns` value or by counting self-referential pronouns in the character's own
+    /// fields (habit, wants, backstory, looks, wears, voice, doing). Returns `nil` when ambiguous.
+    static func inferPronouns(explicit: String = "", ownTexts: [String]) -> String? {
+        let exp = explicit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !exp.isEmpty {
+            if exp.contains("she") { return "she/her" }
+            if exp.contains("he") && !exp.contains("they") { return "he/him" }
+            if exp.contains("they") { return "they/them" }
+        }
+        var heCount = 0
+        var sheCount = 0
+        let maleWords: Set<String> = ["he", "him", "his", "himself"]
+        let femaleWords: Set<String> = ["she", "her", "hers", "herself"]
+        for raw in ownTexts where !raw.isEmpty {
+            let tokens = raw.lowercased()
+                .components(separatedBy: CharacterSet.letters.inverted)
+                .filter { !$0.isEmpty }
+            for w in tokens {
+                if maleWords.contains(w) { heCount += 1 }
+                else if femaleWords.contains(w) { sheCount += 1 }
+            }
+        }
+        if heCount > 0 && sheCount == 0 { return "he/him" }
+        if sheCount > 0 && heCount == 0 { return "she/her" }
+        if heCount >= 2 && heCount >= sheCount * 2 { return "he/him" }
+        if sheCount >= 2 && sheCount >= heCount * 2 { return "she/her" }
+        return nil
+    }
 
     private static func obj(
         _ name: String,

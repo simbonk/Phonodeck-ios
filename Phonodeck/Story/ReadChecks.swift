@@ -2540,8 +2540,123 @@ enum ReadChecks {
                               && prompt32.contains("NO object limit")
                               && prompt32.contains("NEVER bundle plural objects")
                               && prompt32.contains("requiresFlag")
-                              && prompt32.contains("setsFlag"),
-                              "WorldBlueprint.authoringPrompt must instruct realistic opening populations, unlimited individual objects, and sequential events")
+                              && prompt32.contains("setsFlag")
+                              && prompt32.contains("\"pronouns\""),
+                              "WorldBlueprint.authoringPrompt must instruct realistic opening populations, unlimited individual objects, sequential events, and character pronouns")
+
+                        // v33: Solo-room object/item collaborative poles, Live situation anti-spoiler, solo lean rebuild,
+                        // blueprint pronoun inference + VoiceCast distinct male voices + named-only post-quote override,
+                        // accidental-comms guard, word-boundary Fovea.clip, non-cast fixture enters_room triggers, and compact talk bystanders.
+                        var ardentBoard = CaseBoard(
+                            objective: "Take command of the Ardent before departure window closes",
+                            clues: [
+                                CaseClue(id: "pole_1", title: "Bridge: Computer", detail: "Authority still under Brandt.", hint: "Check ops", sourceKind: .person, sourceName: "Lt. Cmdr. Saresh", room: "Bridge", gateKind: .collaborate, hook: "Computer refuses command.", trigger: "Ask Saresh about the computer", pull: "Head to the Ready Room.", nextPoles: ["pole_2"]),
+                                CaseClue(id: "pole_2", title: "Ready Room: Brandt's Farewell", detail: "Brandt's chip reveals a ceremonial interlock in Main Engineering.", hint: "Play the chip", sourceKind: .object, sourceName: "farewell data chip", room: "Captain's Ready Room", gateKind: .collaborate, hook: "A silver farewell data chip sits on Brandt's desk.", trigger: "Insert or play the farewell data chip", pull: "Go to Main Engineering to meet Dubois.", nextPoles: ["pole_3"]),
+                                CaseClue(id: "pole_3", title: "Main Engineering: The Ceremonial Interlock", detail: "Dubois releases the interlock.", hint: "Meet Dubois", sourceKind: .person, sourceName: "Lt. Cmdr. Marguerite Dubois", room: "Main Engineering", gateKind: .collaborate, hook: "Dubois tests you.", trigger: "Win Dubois over", pull: "Return to Bridge.", nextPoles: [])
+                            ],
+                            readyThreshold: 3,
+                            finalePrompt: "Order the Ardent underway."
+                        )
+                        _ = ardentBoard.discover(id: "pole_1")
+                        // 1. Object-anchored collaborative pole hooks and resolves in an empty solo room.
+                        let activeObjPole = ardentBoard.activeLocalPole(room: "Captain's Ready Room", talkingTo: "", presentPeople: [])
+                        check(activeObjPole?.id == "pole_2", "Object-anchored collaborative pole must activate in an empty room")
+                        let hookedObj = ardentBoard.hookLocal(room: "Captain's Ready Room", talkingTo: "", presentPeople: [])
+                        check(hookedObj.count == 1 && hookedObj[0].id == "pole_2", "Object-anchored pole must hook on solo arrival")
+                        let objCollabQ = CaseBoard.collaborationPrompt(clue: hookedObj[0], partner: "", input: "I insert the farewell data chip.", alreadyHooked: true)
+                        check(objCollabQ.contains("farewell data chip") && !objCollabQ.contains("PLAYER SAYS TO :"),
+                              "Object pole collaborationPrompt must frame around the object, never a blank partner")
+                        let unlockedObj = ardentBoard.discover(id: "pole_2")
+                        check(unlockedObj != nil, "Object pole must resolve cleanly via discover")
+                        if let sampleAdv33 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                            let objBrief = ardentBoard.briefingLines(in: sampleAdv33, partner: "", room: "Captain's Ready Room", newlyUnlocked: unlockedObj.map { [$0] } ?? []).joined(separator: "\n")
+                            check(objBrief.contains("farewell data chip") && !objBrief.contains("Have the character state"),
+                                  "Object pole DISCOVERY UNLOCKED briefing must reveal through the object rather than inventing a speaker")
+                        }
+
+                        // 2. Live situation must NEVER leak Pending future poles once Pole 1 settles.
+                        var antiSpoilerLedger = WorldLedger()
+                        var ardentBoard2 = CaseBoard(
+                            objective: "Take command",
+                            clues: [
+                                CaseClue(id: "p1", title: "Bridge: Computer", detail: "Locked.", hint: "", sourceKind: .person, sourceName: "Saresh", room: "Bridge", gateKind: .collaborate),
+                                CaseClue(id: "p2", title: "Main Engineering: The Ceremonial Interlock", detail: "Dubois.", hint: "", sourceKind: .person, sourceName: "Dubois", room: "Main Engineering", gateKind: .collaborate)
+                            ],
+                            readyThreshold: 2,
+                            finalePrompt: "Depart."
+                        )
+                        _ = ardentBoard2.discover(id: "p1")
+                        antiSpoilerLedger.sync(with: ardentBoard2)
+                        let liveLine33 = antiSpoilerLedger.situationGroundingLine() ?? ""
+                        check(liveLine33.contains("Bridge: Computer") && !liveLine33.contains("Ceremonial Interlock") && !liveLine33.contains("Pending"),
+                              "Live situation must show only settled/active items and never leak Pending future poles: \(liveLine33)")
+
+                        // 3. Solo-room lean rebuild enabled for already-built rooms even when focus is empty.
+                        var soloReadyRoom = Room(name: "Captain's Ready Room", type: "office", width: 6, depth: 5)
+                        soloReadyRoom.built = true
+                        check(StoryEngine.shouldUseQuietRebuild(lean: true, pendingNewSceneRedraw: false, hadSpecialWorldEvent: false, playerSaid: "I play the data chip.", focus: "", room: soloReadyRoom, location: "Captain's Ready Room"),
+                              "Solo-room turns in a built room must use fast 1-call lean rebuild instead of legacy 10-question rebuild")
+
+                        // 4. Blueprint pronoun inference + distinct male Kokoro voices + named-only post-quote override.
+                        check(PrebuiltWorlds.inferPronouns(explicit: "", ownTexts: ["An orderly transfer, which he regards as both logical."]) == "he/him",
+                              "inferPronouns must infer he/him from self-referential fields")
+                        check(PrebuiltWorlds.inferPronouns(explicit: "she/her", ownTexts: []) == "she/her",
+                              "inferPronouns must honor explicit pronouns")
+                        var inesE = LoreEntry(name: "Commander Ines Halvorsen", kind: .person, desc: "Tall Norwegian officer", role: "First Officer")
+                        inesE.habit = "Straightens her uniform jacket"
+                        let sareshE = LoreEntry(name: "Lt. Cmdr. Saresh", kind: .person, desc: "Lean Vulcan", role: "Operations Officer", wants: "An orderly transfer, which he regards as logical")
+                        var tebE = LoreEntry(name: "Lt. Teb Vorran", kind: .person, desc: "Stocky Bolian", role: "Flight Controller")
+                        tebE.habit = "Drums his fingers on the console"
+                        let pipE = LoreEntry(name: "Ensign Pip Okonkwo", kind: .person, desc: "Young ensign gripping the rail, his knuckles white", role: "Tactical Officer")
+                        let ardentCast33 = [inesE, sareshE, tebE, pipE]
+                        let ardentVC = VoiceCast.build(cast: ardentCast33, facts: ["Commander Ines Halvorsen uses she/her."], narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Commander Ines Halvorsen")
+                        let sareshV = ardentVC.characters.first { $0.name == "Lt. Cmdr. Saresh" }
+                        let tebV = ardentVC.characters.first { $0.name == "Lt. Teb Vorran" }
+                        let pipV = ardentVC.characters.first { $0.name == "Ensign Pip Okonkwo" }
+                        let inesV = ardentVC.characters.first { $0.name == "Commander Ines Halvorsen" }
+                        check(sareshV?.gender == .male && tebV?.gender == .male && pipV?.gender == .male && inesV?.gender == .female,
+                              "VoiceCast must infer male gender for Saresh/Teb/Pip even when facts only list Ines")
+                        check([sareshV, tebV, pipV].allSatisfy { ($0?.kokoroVoice.hasPrefix("am_") == true || $0?.kokoroVoice.hasPrefix("bm_") == true) },
+                              "Male crew must receive male Kokoro voices, never female voices")
+                        check(Set([sareshV?.kokoroVoice, tebV?.kokoroVoice, pipV?.kokoroVoice, inesV?.kokoroVoice].compactMap { $0 }).count == 4,
+                              "All 4 Bridge crew members must receive distinct non-colliding Kokoro voices")
+                        let pronounSlipText = "Saresh shifts. \"Unable to comply,\" she says flatly. \"Please contact the commanding officer.\""
+                        let segs33 = ardentVC.segmentAttributed(pronounSlipText, quoteSpeakers: ["Lt. Cmdr. Saresh", "Lt. Cmdr. Saresh"]).filter(\.isDialogue)
+                        check(segs33.count == 2 && segs33.allSatisfy { $0.speaker?.name == "Lt. Cmdr. Saresh" },
+                              "Pronoun-only post-quote tag ('she says') must NOT override explicit LLM attribution to Saresh")
+
+                        // 5. Accidental outgoing comms guard: unmentioned away NPC must not become commsTo.
+                        if var orbit33 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                            for idx in orbit33.whereabouts.indices { orbit33.whereabouts[idx].here = false; orbit33.whereabouts[idx].leftAt = "The Bridge" }
+                            orbit33.location = "Captain's Ready Room"
+                            let accidental = TurnRouter.parseWho("{\"to\":\"Commander Tala Reyes\",\"about\":\"none\"}", in: orbit33, input: "I say: \"I seal it with the pen.\"")
+                            check(accidental.commsTo.isEmpty, "Unmentioned away NPC must NOT trigger accidental outgoing comms when player mentions neither comms nor that person")
+                            let intentional = TurnRouter.parseWho("{\"to\":\"Commander Tala Reyes\",\"about\":\"none\"}", in: orbit33, input: "I hail Tala on comms: status?")
+                            check(intentional.commsTo == "Commander Tala Reyes", "Explicit comms hail to an away officer must still route to commsTo")
+                        }
+
+                        // 6. Word-boundary Fovea.clip never chops 'Starbase 74' into 'arms of S…'.
+                        let clippedWindow = Fovea.clip("A sweep of stars and the glittering arms of Starbase 74", 45)
+                        check(!clippedWindow.hasSuffix(" S…") && clippedWindow.hasSuffix("…"),
+                              "Fovea.clip must break cleanly on word boundaries, never mid-word: \(clippedWindow)")
+
+                        // 7. Non-cast fixture enters_room trigger fires even in an empty room.
+                        var trigLedger33 = WorldLedger()
+                        trigLedger33.triggers = [
+                            WorldTrigger(id: "t_rep", title: "Ready Room replicator", when: .entersRoom, target: "Captain's Ready Room", actor: "Ready Room replicator", directive: "The replicator chimes with cocoa.")
+                        ]
+                        let trigRes33 = trigLedger33.evaluateTriggers(when: .entersRoom, target: "Captain's Ready Room", room: "Captain's Ready Room", presentPeople: [], carrying: [], knownCast: ["Commander Ines Halvorsen", "Lt. Cmdr. Saresh"])
+                        check(trigRes33.firedTitles == ["Ready Room replicator"],
+                              "Non-cast fixture enters_room trigger must fire even when entering an empty room")
+
+                        // 8. Talk-turn GridCheck.grounding omits repeated bystander outfit blurbs.
+                        if let orbitTalk33 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                            let talaOnly = orbitTalk33.whereabouts.filter { $0.name.contains("Tala") }
+                            let talkG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: false, showReach: false).joined(separator: "\n")
+                            let detailG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: true, showReach: false).joined(separator: "\n")
+                            check(!talkG.contains("; wearing ") && detailG.contains("; wearing "),
+                                  "GridCheck.grounding must omit repeated bystander outfits on talk turns while keeping them on detailed turns")
+                        }
                     }
                 }
             }

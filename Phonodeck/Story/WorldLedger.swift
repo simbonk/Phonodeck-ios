@@ -294,7 +294,8 @@ struct WorldLedger: Codable, Hashable, Sendable {
         target: String,
         room: String,
         presentPeople: [String],
-        carrying: [String]
+        carrying: [String],
+        knownCast: [String] = []
     ) -> TriggerResult {
         var result = TriggerResult()
         let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -307,14 +308,22 @@ struct WorldLedger: Codable, Hashable, Sendable {
             if !t.unlessFlag.isEmpty && hasFlag(t.unlessFlag) { continue }
             if !t.requiresRoom.isEmpty && t.requiresRoom.caseInsensitiveCompare(room) != .orderedSame { continue }
 
-            // Actor check: if the rule belongs to a specific NPC, that NPC must be present here.
+            // Actor check: if the rule belongs to a specific NPC in the cast, that NPC must be present here.
+            // Inanimate fixtures/systems (e.g. "Ship's Computer", "Ready Room replicator") are NOT cast members
+            // and should still fire in empty rooms when `knownCast` is supplied.
             if !t.actor.isEmpty {
                 let actorFirst = Cards.first(t.actor).lowercased()
-                let present = presentPeople.contains { p in
-                    p.caseInsensitiveCompare(t.actor) == .orderedSame
-                        || Cards.first(p).lowercased() == actorFirst
+                let isCastMember = knownCast.isEmpty || knownCast.contains { c in
+                    c.caseInsensitiveCompare(t.actor) == .orderedSame
+                        || Cards.first(c).lowercased() == actorFirst
                 }
-                if !present { continue }
+                if isCastMember {
+                    let present = presentPeople.contains { p in
+                        p.caseInsensitiveCompare(t.actor) == .orderedSame
+                            || Cards.first(p).lowercased() == actorFirst
+                    }
+                    if !present { continue }
+                }
             }
 
             // Item absence check (e.g. guard blocks only while player lacks "brass pass").
@@ -436,12 +445,13 @@ struct WorldLedger: Codable, Hashable, Sendable {
     }
 
     /// Authoritative 1-line live-situation summary for `## RIGHT NOW`.
-    /// Returns `nil` when empty or when every item is still an unsettled `"Pending"` placeholder (`N/A` -> 0 tokens).
+    /// Emits ONLY settled or actively updated items—undiscovered `"Pending"` future poles stay
+    /// hidden (`N/A` -> 0 tokens) so NPCs never spoil locked discoveries in other rooms.
     func situationGroundingLine() -> String? {
         guard !situation.isEmpty else { return nil }
-        let hasSubstantive = situation.contains { $0.settled || $0.status.caseInsensitiveCompare("Pending") != .orderedSame }
-        guard hasSubstantive else { return nil }
-        let pills = situation.prefix(4).map { item in
+        let substantive = situation.filter { $0.settled || $0.status.caseInsensitiveCompare("Pending") != .orderedSame }
+        guard !substantive.isEmpty else { return nil }
+        let pills = substantive.prefix(4).map { item in
             "\(item.label): \(item.status)\(item.settled ? " ✓" : "")"
         }.joined(separator: " · ")
         return "Live situation (ground truth — stay consistent and do NOT re-verify settled ✓ items): \(pills)."

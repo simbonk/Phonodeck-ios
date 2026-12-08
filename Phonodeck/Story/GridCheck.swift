@@ -316,9 +316,11 @@ enum GridCheck {
                 }
                 let doing = (w?.doing.isEmpty == false ? w!.doing : p.doing)
                 if !doing.isEmpty { o += ", " + Fovea.clip(doing, 50) }
-                let dress = Fovea.outfit(p, c)
-                if !dress.isEmpty { o += "; wearing " + Fovea.clip(dress, 75) }
-                if detailed, let c, !c.looks.isEmpty { o += "; " + Fovea.clip(c.looks, 65) }
+                if detailed {
+                    let dress = Fovea.outfit(p, c)
+                    if !dress.isEmpty { o += "; wearing " + Fovea.clip(dress, 75) }
+                    if let c, !c.looks.isEmpty { o += "; " + Fovea.clip(c.looks, 65) }
+                }
                 others.append(o)
                 if others.count >= 4 { break }
             }

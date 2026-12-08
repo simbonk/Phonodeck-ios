@@ -1823,7 +1823,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v32"
+    static let build = "build 2026-12-07-ai-polish-v33"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2402,7 +2402,7 @@ final class StoryEngine {
         room: Room?,
         location: String
     ) -> Bool {
-        guard lean, !pendingNewSceneRedraw, !hadSpecialWorldEvent, !playerSaid.isEmpty, !focus.isEmpty else { return false }
+        guard lean, !pendingNewSceneRedraw, !hadSpecialWorldEvent, !playerSaid.isEmpty else { return false }
         guard let r = room, r.built, r.name.caseInsensitiveCompare(location) == .orderedSame else { return false }
         return true
     }
@@ -2513,11 +2513,21 @@ final class StoryEngine {
             return decision
         }
 
-        // Q2: Target / about check (think-first + context-aware; skip in 0 ms on pure radio calls or solo NPC).
+        // Q2: Target / about check (think-first + context-aware; skip in 0 ms on pure radio calls, solo NPC,
+        // or when alone in a room with no comms cue and no away cast member mentioned).
+        let mentionsAwayPerson = elsewherePeople.contains { name in
+            if let card = a.cast.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                return Cards.mentions(card, in: input)
+            }
+            return input.localizedCaseInsensitiveContains(Cards.first(name))
+        }
         if let pureCommsTarget {
             decision.commsTo = pureCommsTarget
         } else if herePeople.count == 1 && elsewherePeople.isEmpty {
             decision.to = herePeople[0]
+        } else if herePeople.isEmpty && !TurnRouter.hasCommsCue(input) && !mentionsAwayPerson {
+            // Alone in the room with no comms cue and nobody elsewhere named: skip Q2 in 0 ms.
+            decision.to = ""
         } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
             let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts, lastReply: lastReply)
             let w0 = Date()
@@ -3672,12 +3682,14 @@ final class StoryEngine {
                 _ = CastMap.advanceErrands(&a)
                 // Evaluate any standing rules triggered on entering this room.
                 let arrivedHereNames = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
+                let castNames = a.cast.filter { !$0.isPlayer }.map(\.name)
                 let enterRes = a.ledger.evaluateTriggers(
                     when: .entersRoom,
                     target: a.location,
                     room: a.location,
                     presentPeople: arrivedHereNames,
-                    carrying: a.carrying
+                    carrying: a.carrying,
+                    knownCast: castNames
                 )
                 if !enterRes.directives.isEmpty {
                     extra += enterRes.directives
@@ -4090,7 +4102,8 @@ final class StoryEngine {
                 //   engagement check: off-topic/quirky banter (e.g. wearing a pirate hat) stays in
                 //   Stage A with living presence; engaging the dilemma resolves Stage B→C → Stage D.
                 if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
-                    let specialist = localPole.sourceName
+                    let isPersonPole = localPole.sourceKind == .person
+                    let specialist = isPersonPole ? localPole.sourceName : ""
                     if arrivedNow && !spokeOnArrival {
                         let hooked = board.hookLocal(room: a.location, talkingTo: partnerNow, presentPeople: presentNames)
                         if !hooked.isEmpty, !specialist.isEmpty { polePartner = specialist }
@@ -4102,7 +4115,7 @@ final class StoryEngine {
                     } else {
                         let cq = CaseBoard.collaborationPrompt(
                             clue: localPole,
-                            partner: specialist.isEmpty ? partnerNow : specialist,
+                            partner: isPersonPole ? (specialist.isEmpty ? partnerNow : specialist) : "",
                             input: input,
                             alreadyHooked: localPole.stage == .hooked,
                             arrivedNow: arrivedNow,
@@ -4125,13 +4138,28 @@ final class StoryEngine {
                             newlyHooked += hooked
                         }
                     }
-                    if !polePartner.isEmpty, polePartner.caseInsensitiveCompare(partnerNow) != .orderedSame,
+                    if isPersonPole, !polePartner.isEmpty, polePartner.caseInsensitiveCompare(partnerNow) != .orderedSame,
                        let idx = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(polePartner) == .orderedSame }) {
                         a.whereabouts[idx].engaged = true
                         adventure?.whereabouts = a.whereabouts
                         if !freshlyUnlocked.isEmpty || !newlyHooked.isEmpty {
                             read?.to = polePartner
                             focusThisTurn = polePartner
+                            // Re-foveate card bullets for the new pole specialist so the previous
+                            // addressee's bullets never appear under the specialist's header.
+                            let refreshedItems = Fovea.items(a, input: input, asking: playerAsks)
+                            let firstSpec = Cards.first(polePartner).lowercased()
+                            if firstSpec.count > 1 {
+                                let specPat = "\\b" + NSRegularExpression.escapedPattern(for: firstSpec) + "\\b"
+                                kept = refreshedItems.filter { item in
+                                    if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
+                                    return item.text.lowercased().range(of: specPat, options: .regularExpression) != nil
+                                }
+                                foveaYes = Set(kept.map(\.kind))
+                                foveaView = refreshedItems.map { item in
+                                    (kept.contains(where: { $0.text == item.text }) ? "  + " : "  - ") + Fovea.clip(item.text, 90)
+                                }
+                            }
                         }
                     }
                 }
@@ -4263,7 +4291,10 @@ final class StoryEngine {
             _ = a.ledger.advanceEvents(at: a.clock)
             let dueAlerts = a.ledger.drainEventAlerts()
             if !dueAlerts.isEmpty {
-                events += dueAlerts
+                let placeNow = a.location.isEmpty ? "this room" : a.location
+                events += dueAlerts.map { alert in
+                    "\(alert) (Show ONLY what you can actually perceive here in \(placeNow)—e.g. a local sound, fixture, or comm hail—never describe people who are in another room as if you can see them.)"
+                }
                 step("Scheduled event → " + dueAlerts.joined(separator: "; "))
             }
             let hereForTriggers = a.whereabouts.filter { $0.here != false }.map { Cards.card(for: $0, in: a)?.name ?? $0.name }
@@ -4380,13 +4411,16 @@ final class StoryEngine {
             let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
             let aloneNoVoice = !someoneHere && commsSpeakersThisTurn.isEmpty && returnersThisTurn.isEmpty
             if aloneNoVoice {
+                let hasLocalObjectPole: Bool = {
+                    guard let next = a.caseBoard?.nextClue, !next.discovered, next.sourceKind != .person else { return false }
+                    return next.room.isEmpty || next.room.caseInsensitiveCompare(a.location) == .orderedSame
+                }()
                 events.removeAll {
                     $0.hasPrefix("THE PLAYER ASKED A QUESTION:")
-                        || $0.hasPrefix("SCENE HERE:")
-                        || $0.hasPrefix("SCENE HERE (STILL OPEN):")
+                        || (!hasLocalObjectPole && ($0.hasPrefix("SCENE HERE:") || $0.hasPrefix("SCENE HERE (STILL OPEN):")))
                 }
                 let placeLabel = a.location.isEmpty ? "this room" : a.location
-                events.append("YOU ARE ALONE IN \(placeLabel) RIGHT NOW: nobody else is physically in \(placeLabel) with you. Describe the quiet room and answer any question plainly from GROUND TRUTH without inventing anyone speaking or bursting through the door.")
+                events.append("YOU ARE ALONE IN \(placeLabel) RIGHT NOW: nobody else is physically in \(placeLabel) with you. Describe the quiet room and answer any question plainly from GROUND TRUTH without inventing anyone speaking or bursting through the door. End on a grounded sensory image of the room—NEVER add a meta prompt like 'What do you do?', 'What do you say or do next?', or 'Your turn to act.'")
             }
             if !executingFinaleThisTurn, !warnEarlyActionThisTurn, !unlockedMissionLeadThisTurn,
                someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
@@ -5233,33 +5267,55 @@ final class StoryEngine {
                   + "\"closed_thread\":\"ONLY if one of ACTIVE THREADS BEFORE was just fulfilled or clearly dropped in this turn, repeat its short phrase; usually empty\","
                   + deadlineField
                 : "\"new_thread\":\"always empty\",\"closed_thread\":\"always empty\"," + deadlineField
-            let q = "HERE NOW: " + postureList.joined(separator: "; ")
-                + (connectedRooms.isEmpty ? "" : "\nCONNECTED ROOMS: " + connectedRooms.joined(separator: "; "))
-                + "\nIN HAND BEFORE: " + hands.joined(separator: "; ")
-                + "\n" + focus + " WAS: " + (was.isEmpty ? "nothing in particular" : clip(was, 80))
-                + activeThreadsHeader
-                + "\nFill in this form about the moment, only from what THE PLAYER and THE STORY plainly say. Output ONLY one JSON object:\n"
-                + "{\"passed\":\"how long the moment took: " + steps.prefix(4).joined(separator: ", ") + "…\","
-                + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
-                + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
-                + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
-                + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or questions); otherwise empty\","
-                + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
-                + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
-                + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
-                + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
-                + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
-                + "\"npc_to\":\"if npc_left is non-empty OR " + focus + " plainly stated where they are heading next, copy the destination from CONNECTED ROOMS or a short place phrase (e.g. 'Engineering Deck', 'out into the rain'); otherwise empty\","
-                + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
-                + "\"posture_npc\":\"stays unless " + focus + " explicitly sat down ('sitting') or stood up ('standing') in this reply\","
-                + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
-                + threadSchema + "\n"
-                + "moved is [] unless a thing plainly changed hands to another person or was set down on a surface (clipping/pocketing one's own item at their hip or belt is NOT a transfer—leave moved []). facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
+            let soloDiff = focus.isEmpty
+            let q: String
+            let diffGrammar: String
+            let diffMaxTokens: Int
+            if soloDiff {
+                q = "HERE NOW: " + postureList.joined(separator: "; ")
+                    + (connectedRooms.isEmpty ? "" : "\nCONNECTED ROOMS: " + connectedRooms.joined(separator: "; "))
+                    + "\nIN HAND BEFORE: " + hands.joined(separator: "; ")
+                    + activeThreadsHeader
+                    + "\nFill in this form about the moment, only from what THE PLAYER and THE STORY plainly say. Output ONLY one JSON object:\n"
+                    + "{\"passed\":\"how long the moment took: " + steps.prefix(4).joined(separator: ", ") + "…\","
+                    + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
+                    + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
+                    + "\"facts\":[\"ONLY a genuinely NEW lasting world fact revealed for the first time; NEVER invent false names or repeat what is already known; usually []\"],"
+                    + threadSchema + "\n"
+                    + "moved is [] unless an object plainly moved into your hands or was set down. facts is [] usually.\nThe form:"
+                diffGrammar = JSONGrammar.soloStateDiff(steps: steps, holders: holders)
+                diffMaxTokens = 220
+            } else {
+                q = "HERE NOW: " + postureList.joined(separator: "; ")
+                    + (connectedRooms.isEmpty ? "" : "\nCONNECTED ROOMS: " + connectedRooms.joined(separator: "; "))
+                    + "\nIN HAND BEFORE: " + hands.joined(separator: "; ")
+                    + "\n" + focus + " WAS: " + (was.isEmpty ? "nothing in particular" : clip(was, 80))
+                    + activeThreadsHeader
+                    + "\nFill in this form about the moment, only from what THE PLAYER and THE STORY plainly say. Output ONLY one JSON object:\n"
+                    + "{\"passed\":\"how long the moment took: " + steps.prefix(4).joined(separator: ", ") + "…\","
+                    + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
+                    + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
+                    + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
+                    + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or questions); otherwise empty\","
+                    + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
+                    + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
+                    + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
+                    + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
+                    + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
+                    + "\"npc_to\":\"if npc_left is non-empty OR " + focus + " plainly stated where they are heading next, copy the destination from CONNECTED ROOMS or a short place phrase (e.g. 'Engineering Deck', 'out into the rain'); otherwise empty\","
+                    + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
+                    + "\"posture_npc\":\"stays unless " + focus + " explicitly sat down ('sitting') or stood up ('standing') in this reply\","
+                    + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
+                    + threadSchema + "\n"
+                    + "moved is [] unless a thing plainly changed hands to another person or was set down on a surface (clipping/pocketing one's own item at their hip or belt is NOT a transfer—leave moved []). facts is [] unless a genuinely new biographical fact was revealed.\nThe form:"
+                diffGrammar = JSONGrammar.stateDiff(steps: steps, holders: holders)
+                diffMaxTokens = 420
+            }
             rebuildStep = "What changed?"
             let t0 = Date()
             let raw = (try? await llm.complete(system: nil, prompt: base + q,
-                                               options: .init(maxTokens: 420, temperature: 0.2, repetitionPenalty: 1.1,
-                                                              grammar: JSONGrammar.stateDiff(steps: steps, holders: holders)))) ?? ""
+                                               options: .init(maxTokens: diffMaxTokens, temperature: 0.2, repetitionPenalty: 1.1,
+                                                              grammar: diffGrammar))) ?? ""
             noteQ("rebuild", "What changed?", raw, since: t0)
             times.append("What changed? " + String(format: "%.1fs", Date().timeIntervalSince(t0)))
             guard !Task.isCancelled else { return }
@@ -5316,7 +5372,7 @@ final class StoryEngine {
                     now.room = r
                 }
                 let betweenSaid = JSONExtract.text(m["between"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
-                if betweenSaid.count > 6, !Self.echoesPrompt(betweenSaid),
+                if !soloDiff, betweenSaid.count > 6, !Self.echoesPrompt(betweenSaid),
                    !betweenSaid.contains("?"), !betweenSaid.contains("\""), !betweenSaid.contains("“"),
                    !["nothing", "none", "n/a", "empty"].contains(betweenSaid.lowercased()),
                    Continuity.grounded(betweenSaid, in: Continuity.wordSet(playerSaid + " " + reply + " you your " + focus), share: 0.45) {
@@ -5332,7 +5388,7 @@ final class StoryEngine {
                 }
                 // AI-detected personal sharing from the player (replaces `toldAboutSelf` regex).
                 let sharedDetail = JSONExtract.text(m["player_shared"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
-                if sharedDetail.count > 6, !Self.echoesPrompt(sharedDetail),
+                if !soloDiff, sharedDetail.count > 6, !Self.echoesPrompt(sharedDetail),
                    !["nothing", "none", "n/a", "empty"].contains(sharedDetail.lowercased()),
                    Continuity.grounded(sharedDetail, in: Continuity.wordSet(playerSaid + " you your " + start.playerName), share: 0.45) {
                     commit { now in
@@ -5346,7 +5402,7 @@ final class StoryEngine {
                     }
                 }
                 // AI-detected warmth → open the next layer of private depth (0 ms player wait).
-                let warmsUp = JSONExtract.text(m["warms_up"]).lowercased().hasPrefix("y")
+                let warmsUp = !soloDiff && JSONExtract.text(m["warms_up"]).lowercased().hasPrefix("y")
                 if warmsUp, let c = start.cast.first(where: { $0.name.caseInsensitiveCompare(focus) == .orderedSame }) {
                     maybeOpenUp(c, warmsUp: true)
                 }
@@ -5468,11 +5524,15 @@ final class StoryEngine {
                 let answered = ((m["answered"] as? String) ?? "yes")
                 let rawDoing = ((m["doing"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanDoing = (rawDoing.contains("?") || rawDoing.contains("\"") || rawDoing.contains("“") || rawDoing.hasPrefix("'")) ? "" : rawDoing
-                let person: [String: Any] = ["name": focus, "doing": cleanDoing, "expression": mood, "holding": "", "dressed": "no",
-                                             "wearing": "", "moved": "no", "where": "", "facing": "", "feels": mood]
                 var d: [String: Any] = [:]
                 d["How long did that take?"] = ["passed": (m["passed"] as? String) ?? ""] as [String: Any]
-                d["Everyone now?"] = ["people": [person]] as [String: Any]
+                if soloDiff {
+                    d["Everyone now?"] = ["people": [[String: Any]]()] as [String: Any]
+                } else {
+                    let person: [String: Any] = ["name": focus, "doing": cleanDoing, "expression": mood, "holding": "", "dressed": "no",
+                                                 "wearing": "", "moved": "no", "where": "", "facing": "", "feels": mood]
+                    d["Everyone now?"] = ["people": [person]] as [String: Any]
+                }
                 d["What do you have?"] = ["has": has] as [String: Any]
                 d["What's still hanging?"] = ["open": answered == "no" ? start.pending : []] as [String: Any]
                 d["Did you get an answer?"] = ["answered": answered] as [String: Any]
@@ -5656,7 +5716,8 @@ final class StoryEngine {
                     let shown = Cards.mentions(c, in: reply)
                     guard shown else { continue }
                     if let i = now.whereabouts.firstIndex(where: { Cards.card(for: $0, in: now)?.id == c.id }) {
-                        if isListed, now.whereabouts[i].here == false, Self.showsArriving(c, in: reply) {
+                        let onCommsOnly = commsSpeakersThisTurn.contains { $0.caseInsensitiveCompare(c.name) == .orderedSame }
+                        if isListed, !onCommsOnly, now.whereabouts[i].here == false, Self.showsArriving(c, in: reply) {
                             CastMap.arrive(&now, name: c.name, in: now.location, engaged: false, clearErrand: true)
                             filed.append("Came into view: " + c.name)
                         } else if !isListed, now.whereabouts[i].here != false {
@@ -7896,16 +7957,16 @@ final class StoryEngine {
     /// writes one gender in the character list and another in the bible. The first text with a clear
     /// answer wins, and the fact and the character card are corrected to match.
     private func checkPronouns(_ a: inout Adventure, texts: [String]) {
-        let firsts = a.cast.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }
+        let firsts = a.cast.map { Cards.first($0.name) }
         for person in a.cast where !person.byPlayer {
-            guard let found = texts.lazy.compactMap({ Self.pronouns(in: $0, for: person.name, others: firsts) }).first else { continue }
             let prefix = person.name + " uses "
-            if let i = a.facts.firstIndex(where: { $0.hasPrefix(prefix) }) {
-                if a.facts[i].hasPrefix(prefix + found) { continue }
-                a.facts[i] = prefix + found + "."
-            } else {
-                a.facts.insert(prefix + found + ".", at: 0)
-            }
+            // Never let a small model's opening-turn pronoun slip overwrite an established pronoun fact.
+            if a.facts.contains(where: { $0.hasPrefix(prefix) }) { continue }
+            let fromCard = PrebuiltWorlds.inferPronouns(ownTexts: [
+                person.habit, person.wants, person.privateLife, person.looks, person.wears, person.voice, person.desc
+            ])
+            guard let found = fromCard ?? texts.lazy.compactMap({ Self.pronouns(in: $0, for: person.name, others: firsts) }).first else { continue }
+            a.facts.insert(prefix + found + ".", at: 0)
             if let k = a.lore.firstIndex(where: { $0.id == person.id }) { a.lore[k].desc = Self.swapPronouns(a.lore[k].desc, to: found) }
         }
     }

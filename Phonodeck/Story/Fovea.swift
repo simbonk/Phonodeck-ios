@@ -16,7 +16,19 @@ enum Fovea {
         var text: String
     }
 
-    static func clip(_ s: String, _ n: Int) -> String { s.count <= n ? s : String(s.prefix(n)) + "…" }
+    static func clip(_ s: String, _ n: Int) -> String {
+        guard s.count > n, n > 0 else { return s }
+        let raw = String(s.prefix(n))
+        // If we cut mid-word, step back to the previous space (when past halfway) so we never emit fragments like "arms of S…".
+        let nextIdx = s.index(s.startIndex, offsetBy: n)
+        if nextIdx < s.endIndex, !s[nextIdx].isWhitespace,
+           let lastSpace = raw.lastIndex(where: \.isWhitespace),
+           raw.distance(from: raw.startIndex, to: lastSpace) >= max(4, n / 2) {
+            let trimmed = raw[..<lastSpace].trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-"))
+            if !trimmed.isEmpty { return trimmed + "…" }
+        }
+        return raw.trimmingCharacters(in: .whitespaces) + "…"
+    }
 
     /// The story's year, from the set-up or the opening ("Los Angeles, 1925"), or "".
     static func year(_ a: Adventure) -> String {
@@ -251,7 +263,7 @@ enum Fovea {
             // What someone keeps close can hold three sentences; everything else is one short line.
             out.append(Item(kind: kind, text: clip(t, kind == "private" ? 600 : 170)))
         }
-        let faced = facing(a)
+        let faced = Array(facing(a).prefix(2))
         let facedCards: [LoreEntry] = faced.compactMap { Cards.card(for: $0, in: a) }
         for c in facedCards {
             // Core lore first (including age, tenure, and origin), then the latest
@@ -499,11 +511,13 @@ enum Fovea {
                              returning: Bool = false) -> String {
         var sections: [String] = []
 
-        // 1. Who the player is with right now.
+        // 1. Who the player is with right now (capped to 1–2 leads so crowded rooms stay foveated).
         var faced = facing(a)
         if let to = talkTo, !to.isEmpty {
             let one = faced.filter { Cards.first($0.name).lowercased() == Cards.first(to).lowercased() || $0.name.lowercased().contains(to.lowercased()) }
             if !one.isEmpty { faced = Array(one.prefix(1)) } else { faced = Array(faced.prefix(1)) }
+        } else if faced.count > 2 {
+            faced = Array(faced.prefix(2))
         }
         if !also.isEmpty, !faced.contains(where: { $0.name.caseInsensitiveCompare(also) == .orderedSame }),
            let w = a.whereabouts.first(where: { $0.here != false && $0.name.caseInsensitiveCompare(also) == .orderedSame }) {

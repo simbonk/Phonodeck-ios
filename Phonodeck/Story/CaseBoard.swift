@@ -299,19 +299,22 @@ struct CaseBoard: Codable, Hashable {
         }
     }
 
-    /// Active `.collaborate` plot point held by `partner` (or another present specialist in `room`) —
-    /// strictly the single `nextClue` in blueprint order so plot points always happen in sequence (1 → 2 → 3 → Finale).
+    /// Active `.collaborate` plot point in `room` — strictly the single `nextClue` in blueprint order
+    /// so plot points always happen in sequence (1 → 2 → 3 → Finale).
+    /// Supports both character-anchored (`.person`, requiring the specialist present or addressed)
+    /// and object/item-anchored (`.object`/`.item`, e.g. a data chip or terminal in a solo room).
     func activeLocalPole(room: String, talkingTo partner: String, presentPeople: [String] = []) -> CaseClue? {
         guard let c = nextClue else { return nil }
         guard c.stage != .resolved
                 && c.gateKind == .collaborate
-                && c.sourceKind == .person
                 && (room.isEmpty || c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame)
                 && (c.gateTarget.isEmpty || clue(id: c.gateTarget)?.discovered == true)
         else { return nil }
-        let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
-        let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
-        guard matchesPartner || matchesPresent else { return nil }
+        if c.sourceKind == .person {
+            let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+            let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
+            guard matchesPartner || matchesPresent else { return nil }
+        }
         return c
     }
 
@@ -321,12 +324,15 @@ struct CaseBoard: Codable, Hashable {
     mutating func hookLocal(room: String, talkingTo partner: String, presentPeople: [String] = []) -> [CaseClue] {
         guard let i = nextClueIndex else { return [] }
         let c = clues[i]
-        guard c.stage == .unseen && c.gateKind == .collaborate && c.sourceKind == .person else { return [] }
+        guard c.stage == .unseen && c.gateKind == .collaborate else { return [] }
         let inRoom = c.room.isEmpty || c.room.caseInsensitiveCompare(room) == .orderedSame
         let prereqOK = c.gateTarget.isEmpty || (clue(id: c.gateTarget)?.discovered == true)
-        let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
-        let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
-        guard inRoom && prereqOK && (matchesPartner || matchesPresent) else { return [] }
+        guard inRoom && prereqOK else { return [] }
+        if c.sourceKind == .person {
+            let matchesPartner = !partner.isEmpty && c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+            let matchesPresent = presentPeople.contains { $0.caseInsensitiveCompare(c.sourceName) == .orderedSame }
+            guard matchesPartner || matchesPresent else { return [] }
+        }
         clues[i].stage = .hooked
         return [clues[i]]
     }
@@ -507,7 +513,7 @@ struct CaseBoard: Codable, Hashable {
         }
 
         let localHooked = hookedClues(in: room).filter { c in
-            partner.isEmpty || c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
+            c.sourceKind != .person || partner.isEmpty || c.sourceName.caseInsensitiveCompare(partner) == .orderedSame
         }
 
         if resolved {
@@ -542,7 +548,12 @@ struct CaseBoard: Codable, Hashable {
         // 1. Newly uncovered discovery (stall-proof, complete, in spoken quotes; second-person narration only!).
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
-                out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Have \(who) state ALL of these concrete facts aloud in spoken quotes RIGHT NOW in this reply, before riffing on anything else (the scan/work is ALREADY DONE—NEVER stall with 'not decoded yet', 'in thirty seconds', 'please stand by', 'running it now', or 'wait for readings to clear', and narrate in second person 'you', NEVER 'I' outside quotes).")
+                if c.sourceKind != .person {
+                    let objLabel = c.sourceName.isEmpty ? "the object here" : c.sourceName
+                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Reveal ALL of these concrete facts RIGHT NOW through \(objLabel) (direct playback, readout, or close inspection—it works immediately; NEVER stall with 'loading', 'handshake pending', 'needs a signature', or 'stand by', NEVER invent extra prerequisites, and narrate in second person 'you', NEVER 'I' outside quotes).")
+                } else {
+                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Have \(who) state ALL of these concrete facts aloud in spoken quotes RIGHT NOW in this reply, before riffing on anything else (the scan/work is ALREADY DONE—NEVER stall with 'not decoded yet', 'in thirty seconds', 'please stand by', 'running it now', or 'wait for readings to clear', and narrate in second person 'you', NEVER 'I' outside quotes).")
+                }
             }
         }
 
@@ -550,13 +561,23 @@ struct CaseBoard: Codable, Hashable {
         if !newlyHooked.isEmpty {
             for c in newlyHooked {
                 let surface = c.hook.isEmpty ? c.hint : c.hook
-                out.append("SCENE HERE: \(surface) Have \(who) react naturally to how the player arrived, lay out this hands-on situation and what \(who) needs from the player right here clearly, keep the hidden breakthrough secret until the player acts or asks, and do NOT tell them to leave for another room yet.")
+                if c.sourceKind != .person {
+                    let objLabel = c.sourceName.isEmpty ? "what is waiting here" : c.sourceName
+                    out.append("SCENE HERE: \(surface) Draw the player's eye naturally to \(objLabel) here in \(room) so they can inspect or interact with it, keep the hidden discovery unspoiled until they actually engage with it, and do NOT tell them to leave for another room yet.")
+                } else {
+                    out.append("SCENE HERE: \(surface) Have \(who) react naturally to how the player arrived, lay out this hands-on situation and what \(who) needs from the player right here clearly, keep the hidden breakthrough secret until the player acts or asks, and do NOT tell them to leave for another room yet.")
+                }
             }
             return out
         } else if !localHooked.isEmpty, newlyUnlocked.isEmpty {
             for c in localHooked {
                 let surface = c.hook.isEmpty ? c.hint : c.hook
-                out.append("SCENE HERE (STILL OPEN): React warmly and naturally to what the player just did or said—living presence comes first! Keep this situation lightly in the background (\(surface)) without spoiling the discovery or telling them to leave yet.")
+                if c.sourceKind != .person {
+                    let objLabel = c.sourceName.isEmpty ? "the clue here" : c.sourceName
+                    out.append("SCENE HERE (STILL OPEN): React naturally to what the player just did or examined—keep \(objLabel) clearly visible in front of them (\(surface)) without spoiling its hidden contents until they interact with it, and do NOT tell them to leave yet.")
+                } else {
+                    out.append("SCENE HERE (STILL OPEN): React warmly and naturally to what the player just did or said—living presence comes first! Keep this situation lightly in the background (\(surface)) without spoiling the discovery or telling them to leave yet.")
+                }
             }
             return out
         }
@@ -681,7 +702,20 @@ struct CaseBoard: Codable, Hashable {
         let surface = clue.hook.isEmpty ? clue.title : clue.hook
         let topic = clue.trigger.isEmpty ? clue.title : clue.trigger
         let split = TurnRouter.splitTurn(input: input, parts: parts)
+        let isObjectPole = clue.sourceKind != .person || partner.isEmpty
+        let targetLabel = isObjectPole
+            ? (clue.sourceName.isEmpty ? "the room/object" : clue.sourceName)
+            : partner
         let playerBlock: String = {
+            if isObjectPole {
+                if !split.did.isEmpty, !split.said.isEmpty {
+                    return "PLAYER ACTION: \(Fovea.clip(split.did, 150))\nPLAYER SAYS: \"\(Fovea.clip(split.said, 200))\""
+                }
+                if !split.said.isEmpty {
+                    return "PLAYER SAYS: \"\(Fovea.clip(split.said, 240))\""
+                }
+                return "PLAYER ACTION: \(Fovea.clip(input, 260))"
+            }
             if arrivedNow, !split.said.isEmpty {
                 return "PLAYER JUST ARRIVED AND SAYS DIRECTLY TO \(partner.uppercased()): \"\(Fovea.clip(split.said, 240))\""
             }
@@ -693,12 +727,15 @@ struct CaseBoard: Codable, Hashable {
             }
             return "PLAYER ACTION: \(Fovea.clip(input, 260))"
         }()
+        let engageHint = isObjectPole
+            ? "interacting with, inserting, playing, reading, activating, or directly examining \(targetLabel)"
+            : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, or offering hands-on help"
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         \(playerBlock)
 
-        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including asking \(partner) about the situation/options/plan, checking a relevant console/object, or offering hands-on help → "yes"), OR whether it is merely a departure remark meant for the previous room ("I'll be there in a minute"), unrelated small talk, joking around, or off-topic banter (→ "no").
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving/sitting/glancing around generally, a departure remark meant for the previous room ("I'll be there in a minute"), unrelated small talk, joking around, or off-topic banter (→ "no").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}

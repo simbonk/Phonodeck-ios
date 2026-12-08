@@ -462,6 +462,29 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
+    /// Compact 1-call state diff when the player is alone in a room (no NPC fields needed).
+    static func soloStateDiff(steps: [String], holders: [String]) -> String {
+        [
+            "root ::= \"{\" ws " + [
+                key("passed") + " st",
+                key("moved") + " moves",
+                key("posture_you") + " post",
+                key("facts") + " facts",
+                key("new_thread") + " s80",
+                key("closed_thread") + " s80",
+                key("deadline") + " s80",
+            ].joined(separator: " \",\" ws ") + " ws \"}\"",
+            #"moves ::= "[" ws ( mv ( "," ws mv )? )? ws "]""#,
+            "mv ::= \"{\" ws " + [key("item") + " s40", key("from") + " hd", key("to") + " hd"].joined(separator: " \",\" ws ") + " ws \"}\"",
+            #"facts ::= "[" ws ( s160 ( "," ws s160 )? )? ws "]""#,
+            choice("st", steps),
+            choice("hd", holders),
+            choice("post", ["stays", "sitting", "standing"]),
+            capped("s40", 40), capped("s80", 80), capped("s160", 160),
+            common,
+        ].joined(separator: "\n")
+    }
+
     /// Two whole numbers under two keys, each one to three digits, as strings.
     static func twoNumbers(_ k1: String, _ k2: String) -> String {
         [

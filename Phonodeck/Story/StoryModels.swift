@@ -14,6 +14,7 @@ struct WorldDossier: Codable, Hashable, Sendable {
         var id = UUID()
         var name: String = ""
         var role: String = ""
+        var pronouns: String = ""
         var room: String = ""
         var looks: String = ""
         var wears: String = ""
@@ -27,6 +28,7 @@ struct WorldDossier: Codable, Hashable, Sendable {
             id: UUID = UUID(),
             name: String = "",
             role: String = "",
+            pronouns: String = "",
             room: String = "",
             looks: String = "",
             wears: String = "",
@@ -39,6 +41,7 @@ struct WorldDossier: Codable, Hashable, Sendable {
             self.id = id
             self.name = name
             self.role = role
+            self.pronouns = pronouns
             self.room = room
             self.looks = looks
             self.wears = wears
@@ -49,14 +52,14 @@ struct WorldDossier: Codable, Hashable, Sendable {
             self.ties = ties
         }
         enum CodingKeys: String, CodingKey {
-            case id, name, role, room, looks, wears, voice, habit, wants, backstory, ties
+            case id, name, role, pronouns, room, looks, wears, voice, habit, wants, backstory, ties
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
             id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
-            name = s(.name); role = s(.role); room = s(.room); looks = s(.looks); wears = s(.wears)
+            name = s(.name); role = s(.role); pronouns = s(.pronouns); room = s(.room); looks = s(.looks); wears = s(.wears)
             voice = s(.voice); habit = s(.habit); wants = s(.wants); backstory = s(.backstory); ties = s(.ties)
         }
     }
