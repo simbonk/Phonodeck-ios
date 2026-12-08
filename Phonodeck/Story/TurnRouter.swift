@@ -384,23 +384,23 @@ enum TurnRouter {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
         let commsStayNote = CastMap.hasComms(in: a)
-            ? " Hailing or talking to someone in another room over ship/team radio or comms (\"Bridge to engineering...\", \"I radio Nadia\", \"Calling Emil on comms\") is ALWAYS \"stay\" unless YOU also walk/head there."
+            ? " Hailing someone on radio/comms (\"Bridge to engineering...\", \"I radio Nadia\") or giving ship/helm orders (\"Can you take us out?\", \"Take us out\", \"Engage\", \"Get us underway\") is ALWAYS \"stay\"."
             : ""
         let modeHint = split.did.isEmpty
-            ? "ACTION is (none) (voice mode): check SAID and JUST SAID BEFORE THIS—return \"leave_room\" if the speaker declares/leads going to another room/place right now (\"Everyone, to the galley, let's go!\", \"Let's head outside\", \"Let's head to the ready room!\", \"I'm going down to engineering\") OR answers affirmatively (\"Yes\", \"Sure\", \"Okay\", \"Ready\", \"Lead the way\") right after JUST SAID BEFORE THIS invited them to leave/go to another room now (e.g. \"Are you ready to go down there with me?\", \"Shall we step outside?\"). Questions (\"Would you like to step outside?\") and in-place tactical commands naming NO destination room (\"Go in blind, execute the masked pull right now!\", \"Engage!\") are ALWAYS \"stay\"!"
-            : "Check ACTION and SAID together: if ACTION leaves \(place) or heads to see someone in ELSEWHERE (\"I head over to see Sato\"), OR if SAID gives a direct order/lead to go to another room right now (\"Let's head to the ready room!\", \"Let's go to Engineering\"), pick \"leave_room\"; if ACTION physically stands up, sits down, or walks/crosses inside \(place) (\"I walk over and sit down beside...\"), pick \"in_room\"; if ACTION is stationary in place (turning, nodding, inserting/playing a chip, tapping a terminal, reading/sealing a padd) and SAID is not a destination move order, pick \"stay\"!"
+            ? "ACTION is (none) (voice mode): default to \"stay\"! Pick \"leave_room\" ONLY if SAID explicitly states leaving \(place) for another room/place right now (\"I'm heading to engineering\", \"Let's head to the ready room!\", \"Let's step outside\") OR is a short direct affirmative (\"Yes\", \"Sure\", \"Let's go\", \"Lead the way\") immediately after JUST SAID BEFORE THIS explicitly invited you to walk to another room. Ordinary chat, greetings (\"I wanted to meet the crew\"), jokes (\"Open sesame?\"), polite requests (\"please chief\"), thanking someone, or ship/helm orders (\"Can you take us out?\") are ALWAYS \"stay\"!"
+            : "Check ACTION and SAID together (default to \"stay\"): pick \"leave_room\" ONLY if ACTION walks/exits \(place) to another room or ELSEWHERE person, OR SAID explicitly orders leaving \(place) for a named destination room (\"Let's head to the ready room!\"); pick \"walk_inside\" ONLY if ACTION physically stands up, sits down, or walks across \(place) to another spot/person inside \(place); otherwise pick \"stay\"!"
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         \(modeHint) Pick ONE value for "move":
-        - "leave_room": YOU leave \(place) for another room/place right now—heading/going back inside or to a previous room (\(prevPlace.isEmpty ? "another room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street, going over to see someone in ELSEWHERE ("I head over to see Sato"), spoken group-move orders naming a destination ("All right, everyone, to the galley, let's go!", "Let's head to the ready room!", "Let's head outside", even with minor typos like "goto"), OR a direct affirmative ("Yes", "Sure", "Okay", "Ready", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS invited you to go to another room/place right now.
-        - "in_room": YOU stand up, sit down, walk across \(place), or walk over to sit beside a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
-        - "stay": YOU remain in \(place) without changing seat or walking—talking, answering non-travel questions, in-place tactical/execution commands naming NO destination room ("Go in blind, execute the masked pull right now!", "Engage!", "Fire flares!"), polite questions waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Shall we go?", "Where do we go?"), sending SOMEONE ELSE without you ("Oren, go check engineering"), looking/turning/nodding/sipping, or stationary hand interactions in place (inserting or playing a data chip, reading/signing a padd, tapping a console/terminal right in front of you).\(commsStayNote)
+        - "stay" (DEFAULT): YOU remain where you are in \(place) without walking or changing seat—talking, greeting, joking, thanking someone, asking/answering questions, ship/helm or tactical commands naming NO destination room ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"), polite invitations waiting for a reply ("Would you like to step outside?"), sending SOMEONE ELSE without you ("Report to the bridge"), turning/nodding/sipping, or stationary hand actions and operating controls right here (inserting/playing a chip, reading a padd, tapping a console).\(commsStayNote)
+        - "walk_inside": YOU physically stand up, sit down, cross \(place), or walk over beside someone in PEOPLE HERE or a seat/table/bar inside \(place) (ONLY when there is an explicit physical posture change or walk inside \(place)—never for standing still and talking!).
+        - "leave_room": YOU physically exit \(place) right now for another room/place—explicitly stating you are heading/going/returning back inside or to another room (\(prevPlace.isEmpty ? "another room" : prevPlace)), going outside, going to see someone in ELSEWHERE ("I head over to see Sato"), a group-move order naming a destination room ("Let's head to the ready room!", even with minor typos like "goto"), OR a direct affirmative ("Yes", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS explicitly asked if you want to leave \(place) now.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "move":
-        {"why":"one short sentence","move":"stay, in_room, or leave_room"}
+        {"why":"one short sentence","move":"stay, walk_inside, or leave_room"}
         The form:
         """
         return prompt
@@ -416,9 +416,9 @@ enum TurnRouter {
         if moveRaw.contains("leave") || moveRaw.contains("exit") || moveRaw == "new_room" || moveRaw == "outside" {
             return .leaveRoom
         }
-        if moveRaw.contains("in_room") || moveRaw.contains("in room") || moveRaw.contains("move")
-            || moveRaw.contains("walk") || moveRaw.contains("approach") || moveRaw.contains("sit")
-            || moveRaw.contains("stand") || moveRaw == "yes" {
+        if moveRaw.contains("walk_inside") || moveRaw.contains("move_inside") || moveRaw.contains("in_room")
+            || moveRaw.contains("in room") || moveRaw.contains("walk") || moveRaw.contains("approach")
+            || moveRaw.contains("sit") || moveRaw.contains("stand") || moveRaw == "move" || moveRaw == "yes" {
             return .inRoom
         }
         return .stay

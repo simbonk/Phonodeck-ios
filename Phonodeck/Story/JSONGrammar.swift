@@ -909,7 +909,7 @@ enum JSONGrammar {
             key("why") + " s110",
             key("move") + " mv",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
-        choice("mv", ["stay", "in_room", "leave_room"]),
+        choice("mv", ["stay", "walk_inside", "leave_room"]),
         capped("s110", 110),
         common,
     ].joined(separator: "\n")

@@ -787,8 +787,8 @@ struct CaseBoard: Codable, Hashable {
         GOAL: \(Fovea.clip(objective, 200))\(tail)
         PLAYER NOW: \(Fovea.clip(input, 240))
 
-        \(status) Decide ONLY whether the player is now ordering, authorizing, or executing the FINAL action to carry out the plan and finish the story (e.g. "engage", "green light", "make it so", "masked pull green light", "send the ping/message", "begin the sequence", "let's wrap this up", "go in blind", "yes" right after being asked to initiate the rescue, or administering the cure).
-        ALWAYS answer "no" if the player is walking/moving to another room, assigning crew/people to different rooms or stations ("you go to engineering, I'll head to the bridge", "stay down here"), summoning someone over radio ("report to the bridge", "come up here"), checking a console/object, asking an open question ("do we need to...?", "where do I go?"), or chatting.
+        \(status) Decide ONLY whether the player is now ordering, authorizing, or executing the FINAL action to carry out the plan and finish the story—including direct commands ("engage", "green light", "make it so", "take us out", "begin the sequence", "let's wrap this up", "go in blind"), polite captain/leader orders phrased as questions ("Can you take us out?", "Take us out, helm?", "Can we get underway?", "Shall we depart?"), "yes" right after being asked to initiate the climax, or administering the cure.
+        ALWAYS answer "no" if the player is walking/moving to another room, assigning crew/people to different rooms or stations ("you go to engineering, I'll head to the bridge", "stay down here"), summoning someone over radio ("report to the bridge", "come up here"), checking a console/object, asking an uncertain planning question ("do we still need to check engineering?", "where do I go?"), or making pure social chat with no order to depart/execute.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "execute":
         {"why":"one short sentence","execute":"yes or no"}
@@ -843,11 +843,11 @@ struct CaseBoard: Codable, Hashable {
         STORY REPLY THAT JUST PLAYED:
         \(StoryEngine.replyWindow(reply, max: 3200))
 
-        QUESTION: Did the reply above share the concrete breakthrough or key finding from DISCOVERY EXPECTED IN REPLY?
-        - Answer "yes" if the character actually revealed the main finding or fix (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person (e.g. "now we need Dr. Sato's scan" or "tap the corrected bearing over the buzzer").
-        - Answer "no" ONLY if the character stalled ("stand by", "not decoded yet", "in thirty seconds", "give me ten minutes", "wait while I check"), only teased a vague partial hint while promising the real details shortly, or gave small talk WITHOUT revealing THIS room's concrete main finding at all.
+        QUESTION: Check STRICTLY what is written in STORY REPLY THAT JUST PLAYED (never copy facts from DISCOVERY EXPECTED IN REPLY unless they actually appear in STORY REPLY THAT JUST PLAYED!). Did the reply actually reveal the concrete breakthrough, key finding, or required words?
+        - Answer "yes" if STORY REPLY THAT JUST PLAYED itself actually states the main finding, fix, or required words/phrase (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person.
+        - Answer "no" ONLY if the character stalled ("stand by", "not decoded yet", "running scan now" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase ("there's a phrase you need to say" WITHOUT actually speaking the phrase itself!), or gave small talk without revealing THIS room's concrete breakthrough.
 
-        Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "delivered":
+        Output ONLY one JSON object — first write 1 short sentence in "why" citing ONLY what STORY REPLY THAT JUST PLAYED actually said, THEN set "delivered":
         {"why":"one short sentence","delivered":"yes or no"}
         The form:
         """

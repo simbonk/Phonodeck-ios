@@ -914,7 +914,7 @@ enum ReadChecks {
                   && (salvagedMixed["between"] as? String)?.contains("Captain's work") == true,
                   "StoryEngine.salvageJSON must recover mixed/single-quoted fields without breaking on apostrophes: \(salvagedMixed)")
             let stayPrompt = TurnRouter.movePrompt(in: orbit, input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
-            check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room"}"#) && stayPrompt.contains("minor typos"),
+            check(stayPrompt.contains(#"{"why":"one short sentence","move":"stay, walk_inside, or leave_room"}"#) && stayPrompt.contains("minor typos"),
                   "TurnRouter.movePrompt must use think-first why + stay-first schema and cover spoken voice-mode room travel")
             check(TurnRouter.isTrivialStaySpeech(input: "I say: \"Yes\"", parts: (did: "", said: "Yes"))
                   && TurnRouter.isTrivialStaySpeech(input: "I say: \"Engage\"", parts: (did: "", said: "Engage"))
@@ -2656,6 +2656,31 @@ enum ReadChecks {
                             let detailG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: true, showReach: false).joined(separator: "\n")
                             check(!talkG.contains("; wearing ") && detailG.contains("; wearing "),
                                   "GridCheck.grounding must omit repeated bystander outfits on talk turns while keeping them on detailed turns")
+                        }
+
+                        // v34: Stay-first unbiased movePrompt with clear walk_inside enum, polite finale orders,
+                        // strict verifyDeliveryPrompt against withheld phrases, and parseMove backward compatibility.
+                        check(TurnRouter.parseMove(#"{"why":"Sitting down.","move":"walk_inside"}"#) == .inRoom
+                              && TurnRouter.parseMove(#"{"why":"Legacy.","move":"in_room"}"#) == .inRoom
+                              && TurnRouter.parseMove(#"{"why":"Chatting.","move":"stay"}"#) == .stay
+                              && TurnRouter.parseMove(#"{"why":"Heading out.","move":"leave_room"}"#) == .leaveRoom,
+                              "TurnRouter.parseMove must support stay, walk_inside, legacy in_room, and leave_room")
+                        if let orbit34 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
+                            let mp34 = TurnRouter.movePrompt(in: orbit34, input: "I say: \"Can you take us out?\"", parts: (did: "", said: "Can you take us out?"))
+                            let stayIdx = mp34.range(of: "- \"stay\" (DEFAULT)")?.lowerBound
+                            let leaveIdx = mp34.range(of: "- \"leave_room\":")?.lowerBound
+                            check(stayIdx != nil && leaveIdx != nil && stayIdx! < leaveIdx!
+                                  && mp34.contains("Can you take us out?")
+                                  && mp34.contains("\"walk_inside\""),
+                                  "TurnRouter.movePrompt must list stay (DEFAULT) before leave_room, use walk_inside, and treat ship helm orders as stay")
+                            let fp34 = CaseBoard.finaleCommandPrompt(objective: "Order the Ardent underway", input: "I say: \"Can you take us out?\"", lastReply: "", ready: true)
+                            check(fp34.contains("Can you take us out?"),
+                                  "CaseBoard.finaleCommandPrompt must recognize polite captain/leader departure questions as final execution orders")
+                            let clue34 = CaseClue(id: "c34", title: "Interlock", hook: "", detail: "She gives you Brandt's phrase: 'I relieve you.'", sourceKind: .person, sourceName: "Dubois", room: "Main Engineering", gateKind: .collaborate)
+                            let vd34 = CaseBoard.verifyDeliveryPrompt(clue: clue34, reply: "You need the words.")
+                            check(vd34.contains("Check STRICTLY what is written in STORY REPLY THAT JUST PLAYED")
+                                  && vd34.contains("WITHOUT actually speaking the phrase itself"),
+                                  "CaseBoard.verifyDeliveryPrompt must verify strictly against actual reply text and reject withheld/teased phrases")
                         }
                     }
                 }

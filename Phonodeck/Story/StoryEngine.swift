@@ -1823,7 +1823,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v33"
+    static let build = "build 2026-12-07-ai-polish-v34"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2702,7 +2702,7 @@ final class StoryEngine {
         let recentBlock = recentGM.isEmpty ? "" : "\nRECENT STORY:\n" + String(recentGM.suffix(650))
 
         let prompt = """
-        You direct scene changes in an interactive audio story. The router ALREADY detected that the player appears to be leaving \(a.location). Decide the exact destination room.
+        You direct scene changes in an interactive audio story. Decide honestly whether the player is actually leaving \(a.location) for a specific destination right now, or staying in \(a.location).
 
         CURRENT SCENE: \(a.location)
         PEOPLE HERE IN \(a.location): \(peopleHereLine)
@@ -2711,13 +2711,13 @@ final class StoryEngine {
         THE PLAYER NOW SAYS: \(clip(input, 360))
 
         QUESTION: Where does the next moment take place?
-        - "return": The player goes to ANY place in CONNECTED & VISITED PLACES—including heading back inside, returning to PREVIOUS ROOM or STARTING ROOM ("back inside to where I started"), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay"). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
-        - "new": The player leaves \(a.location) right now for a brand-new place NOT in CONNECTED & VISITED PLACES (e.g. a ship's galley, street, corner café, tavern, town square). Give it a short, natural name (1-4 words), pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": If the player is NOT actually leaving \(a.location) yet (e.g. merely approaching someone in PEOPLE HERE, politely asking "Would you like to step outside?" without leaving, OR giving an in-place tactical/execution command that names NO destination room like "Go in blind, execute the masked pull right now!" — NEVER invent a room like "Commander's Quarters" when no destination was named!). If the player says they head/walk/step back inside or out to another place, NEVER choose "stay"!
+        - "stay" (DEFAULT if no destination was named): The player is NOT physically walking out of \(a.location) right now—talking, greeting ("I wanted to meet the crew"), joking ("Open sesame?"), thanking someone, asking/answering questions, politely asking ("Would you like to step outside?"), OR giving ship/helm/tactical commands ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"). NEVER invent a room name when the player did not name a destination!
+        - "return": The player explicitly goes/walks/heads/returns to a place in CONNECTED & VISITED PLACES—including heading back inside, returning to PREVIOUS ROOM or STARTING ROOM, OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay"). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
+        - "new": ONLY if the player explicitly names or clearly requests walking out of \(a.location) to a specific place NOT in CONNECTED & VISITED PLACES. Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no"). NEVER pick "new" unless the player explicitly asked to go to that new place!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" stating the destination room, THEN fill in the fields:
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill in the fields:
         {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":[],"together":"no"}
         The form:
         """
@@ -8438,7 +8438,7 @@ final class StoryEngine {
 
     private func continuitySlips(_ a: Adventure, reply: String) -> [String] {
         var out: [String] = []
-        let firsts = a.cast.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }
+        let firsts = a.cast.map { Cards.first($0.name) }
         for person in a.cast {
             let prefix = person.name + " uses "
             guard let fact = a.facts.first(where: { $0.hasPrefix(prefix) }),
@@ -8448,7 +8448,8 @@ final class StoryEngine {
                 out.append("\(person.name) is \(right), never \(used). The last reply got this wrong; use \(right) for \(person.name) from now on.")
             }
         }
-        if let c = a.clock {
+        // Skip Earth daytime "no stars or moon" sky checks aboard a starship/space vessel where stars are visible at 8 AM.
+        if a.spatialFrame != .shipboard, let c = a.clock {
             let cues = Continuity.dayParts(in: reply)
             if let lo = cues.min(), let hi = cues.max() {
                 let names = cues.sorted().map { Continuity.parts[$0] }.joined(separator: " and ")
@@ -9370,7 +9371,11 @@ extension StoryEngine {
         let m1 = await ask("How big is this room, in metres?", q1, JSONGrammar.roomShell(types: RoomBuilder.types), 280)
         guard !Task.isCancelled else { return }
         var type = str(m1, "type").lowercased()
-        let namedType = RoomBuilder.type(for: placeName)
+        let aiSaidIndoors = (cleanHint?.indoors == true) || (str(m1, "where").lowercased() == "indoors")
+        let rawNamedType = RoomBuilder.type(for: placeName)
+        // Respect the AI's indoors decision: never override an indoor compartment (e.g. a starship's
+        // "Control Deck") into an outdoor sailing-ship deck with a wooden mast and barrels.
+        let namedType = (aiSaidIndoors && RoomBuilder.outdoor.contains(rawNamedType)) ? "other" : rawNamedType
         if let ch = cleanHint, RoomBuilder.types.contains(ch.roomType), ch.roomType != "other" {
             type = (ch.roomType == "dining room" && namedType == "restaurant") ? "restaurant" : ch.roomType
         } else if RoomBuilder.types.contains(type), type != "other" {
@@ -9378,7 +9383,8 @@ extension StoryEngine {
         } else if namedType != "other" {
             type = namedType
         } else {
-            type = RoomBuilder.type(for: placeName + " " + about)
+            let fallbackType = RoomBuilder.type(for: placeName + " " + about)
+            type = (aiSaidIndoors && RoomBuilder.outdoor.contains(fallbackType)) ? "other" : fallbackType
         }
         // Respect the reconciled AI scene-transition indoors/outdoors decision when provided;
         // otherwise check open-air carefully for unclassified places.
