@@ -77,25 +77,32 @@ struct VoiceCast {
             let low = hint.lowercased()
             let wantsUK = low.range(of: #"\b(british|english|scottish|irish|london|yorkshire|durham|geordie|northumbrian|northern|sunderland|darlington|cockney|posh|uk)\b"#, options: .regularExpression) != nil
             let wantsDeep = low.range(of: #"\b(deep|low|rough|gravel|gruff|clipped|steady|measured|baritone|calm|dry|serious|weathered)\b"#, options: .regularExpression) != nil
-            let pool: [String]
+            let primaryPool: [String]
+            let overflowPool: [String]
             switch gender {
             case .female:
-                pool = wantsUK ? (femaleUK + femaleUS) : (femaleUS + femaleUK)
+                primaryPool = wantsUK ? femaleUK : femaleUS
+                overflowPool = wantsUK ? [] : femaleUK
             case .male:
                 if wantsUK {
-                    pool = wantsDeep ? (maleUKDeep + maleUSDeep) : (maleUKLight + maleUSLight)
+                    // Preserve authentic British accents (bm_*) even when cast size exceeds the 3 UK male voices.
+                    primaryPool = wantsDeep ? maleUKDeep : maleUKLight
+                    overflowPool = []
                 } else {
-                    pool = wantsDeep ? (maleUSDeep + maleUKDeep) : (maleUSLight + maleUKLight)
+                    primaryPool = wantsDeep ? maleUSDeep : maleUSLight
+                    overflowPool = wantsDeep ? maleUKDeep : maleUKLight
                 }
             case .neutral:
-                pool = (index % 2 == 0) ? (femaleUS + maleUSLight) : (maleUSLight + femaleUS)
+                primaryPool = (index % 2 == 0) ? (femaleUS + maleUSLight) : (maleUSLight + femaleUS)
+                overflowPool = []
             }
-            if let free = pool.first(where: { !usedKokoro.contains($0) }) {
+            let searchPool = primaryPool + overflowPool
+            if let free = searchPool.first(where: { !usedKokoro.contains($0) }) {
                 usedKokoro.insert(free)
                 return free
             }
-            let nonNarrator = pool.filter { $0 != narratorKokoro }
-            let fallback = nonNarrator.isEmpty ? pool : nonNarrator
+            let nonNarrator = primaryPool.filter { $0 != narratorKokoro }
+            let fallback = nonNarrator.isEmpty ? searchPool : nonNarrator
             return fallback[index % max(1, fallback.count)]
         }
 

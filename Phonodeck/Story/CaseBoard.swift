@@ -840,15 +840,38 @@ struct CaseBoard: Codable, Hashable {
 
     /// Background check (0 ms player wait) verifying that an NPC actually shared a newly unlocked
     /// discovery aloud rather than stalling with "please stand by / running scan now".
+    /// True when a clue's detail explicitly specifies a verbatim phrase, codeword, or password
+    /// that must actually be spoken aloud (rather than a general finding/plan).
+    static func requiresVerbatimPhrase(_ detail: String) -> Bool {
+        let low = detail.lowercased()
+        if low.range(of: #"\b(phrase|codeword|code\s+word|passphrase|password|countersign|words? to say)\b"#, options: .regularExpression) != nil {
+            return true
+        }
+        if detail.range(of: #"(?<!\w)['"“‘][^'"”’]{3,60}['"”’](?!\w)"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
     static func verifyDeliveryPrompt(clue: CaseClue, reply: String) -> String {
+        let needsPhrase = requiresVerbatimPhrase(clue.detail)
+        let askWhat = needsPhrase
+            ? "Did the reply actually reveal the concrete breakthrough, key finding, or required words?"
+            : "Did the reply actually share THIS room's main finding, plan, or fix?"
+        let yesClause = needsPhrase
+            ? "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED itself actually states the main finding, fix, or required words/phrase (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—AND ALSO answer \"yes\" if after sharing THIS room's breakthrough they naturally warn that another room/person still needs to provide the NEXT piece (pointing to the next room is a normal handoff, NOT an incomplete discovery!)."
+            : "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED actually conveys THIS room's core finding, fix, or scan result (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—EVEN IF they also note that another room/person still needs to provide the NEXT piece (e.g. \"still need Dr. Sato's bio-telemetry lock\" or \"now head to X\" is a normal handoff to the next step, NOT an incomplete discovery!)."
+        let noClause = needsPhrase
+            ? "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase (\"there's a phrase you need to say\" WITHOUT actually speaking the phrase itself!), or gave small talk without revealing THIS room's concrete breakthrough."
+            : "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without giving any results yet), withheld the finding completely, or gave pure small talk without sharing THIS room's main finding/fix."
         return """
         DISCOVERY EXPECTED IN REPLY: \(Fovea.clip(clue.detail, 260))
         STORY REPLY THAT JUST PLAYED:
         \(StoryEngine.replyWindow(reply, max: 3200))
 
-        QUESTION: Check STRICTLY what is written in STORY REPLY THAT JUST PLAYED (never copy facts from DISCOVERY EXPECTED IN REPLY unless they actually appear in STORY REPLY THAT JUST PLAYED!). Did the reply actually reveal the concrete breakthrough, key finding, or required words?
-        - Answer "yes" if STORY REPLY THAT JUST PLAYED itself actually states the main finding, fix, or required words/phrase (even in different words, with numbers spelled out like "two hundred" for "200", or after an opening like "running scan now..." that then reports actual results)—AND ALSO answer "yes" if after sharing THIS room's breakthrough they naturally point you to the NEXT room/person.
-        - Answer "no" ONLY if the character stalled ("stand by", "not decoded yet", "running scan now" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase ("there's a phrase you need to say" WITHOUT actually speaking the phrase itself!), or gave small talk without revealing THIS room's concrete breakthrough.
+        QUESTION: Check STRICTLY what is written in STORY REPLY THAT JUST PLAYED (never copy facts from DISCOVERY EXPECTED IN REPLY unless they actually appear in STORY REPLY THAT JUST PLAYED!). \(askWhat)
+        \(yesClause)
+        \(noClause)
 
         Output ONLY one JSON object — first write 1 short sentence in "why" citing ONLY what STORY REPLY THAT JUST PLAYED actually said, THEN set "delivered":
         {"why":"one short sentence","delivered":"yes or no"}

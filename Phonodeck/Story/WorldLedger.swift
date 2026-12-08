@@ -485,9 +485,9 @@ struct WorldLedger: Codable, Hashable, Sendable {
             let clean = item.fact.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else { continue }
             if item.isKnown(by: target) {
-                known.append(Fovea.clip(clean, 95))
+                known.append(Fovea.clip(clean, 115))
             } else if item.secret {
-                unknown.append(Fovea.clip(clean, 85))
+                unknown.append(Fovea.clip(clean, 120))
             }
         }
         var lines: [String] = []

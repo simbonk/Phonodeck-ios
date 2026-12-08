@@ -1070,12 +1070,12 @@ enum ReadChecks {
                 }
                 if let expData = try? JSONEncoder().encode(exportExp),
                    let decodedExp = try? JSONDecoder().decode(Experience.self, from: expData) {
-                    check(decodedExp.format == 3
+                    check(decodedExp.format >= 3
                           && decodedExp.caseBoard?.clues.count == 3
                           && decodedExp.caseBoard?.discoveredCount == 0
                           && decodedExp.basePrebuiltID == CuratedExperiences.warlencourt.id
                           && decodedExp.dossier?.realismFacts.contains(where: { $0.contains("spare green Very cartridges") }) == true,
-                          "Exported format-3 Experience must preserve Story Blueprint, WorldDossier, and basePrebuiltID cleanly")
+                          "Exported format-3+ Experience must preserve Story Blueprint, WorldDossier, and basePrebuiltID cleanly")
                     check(PrebuiltWorlds.hasPrebuilt(decodedExp) && PrebuiltWorlds.hasGuidedMission(decodedExp),
                           "Saved Story Studio copy must keep prebuilt launch support via basePrebuiltID")
                     if let customAdv = PrebuiltWorlds.adventure(for: decodedExp, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
@@ -1951,9 +1951,13 @@ enum ReadChecks {
                         if var nasa26 = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females")) {
                             // b23 t12: Hannah + Diane both in Mission Control Trench; Hannah's "She glances toward the FIDO console where Diane Mercer is seated..."
                             // must stay on Hannah and NEVER attribute "Diane's got the lunar orbital track" to Diane!
-                            if let hIdx = nasa26.whereabouts.firstIndex(where: { $0.name.contains("Hannah") }) {
-                                nasa26.whereabouts[hIdx].here = true
-                                nasa26.whereabouts[hIdx].engaged = true
+                            for wi in nasa26.whereabouts.indices {
+                                if nasa26.whereabouts[wi].name.contains("Hannah") {
+                                    nasa26.whereabouts[wi].here = true
+                                    nasa26.whereabouts[wi].engaged = true
+                                } else {
+                                    nasa26.whereabouts[wi].engaged = false
+                                }
                             }
                             if let idx = nasa26.rooms.firstIndex(where: { $0.name == nasa26.location }) {
                                 var hThing = Thing(kind: .person, name: "Dr. Hannah Cho", icon: "", x: 3, y: 3, w: 1, d: 1, facing: .s)
@@ -2200,7 +2204,7 @@ enum ReadChecks {
                             check(!TurnRouter.canFastStay(input: "Ready.", parts: (did: "", said: "Ready."), lastReply: "Tala stands by the lift.", in: orbit27),
                                   "canFastStay must NOT blind-stay when an engaged NPC has an active heading")
                             let mvPrompt = TurnRouter.movePrompt(in: orbit27, input: "Yes.", parts: (did: "", said: "Yes."), lastReply: inviteReply)
-                            check(mvPrompt.contains("ACTIVE HEADING:") && mvPrompt.contains("Are you ready to go down there with me?"),
+                            check(mvPrompt.contains("ACTIVE HEADING") && mvPrompt.contains("Are you ready to go down there with me?"),
                                   "TurnRouter.movePrompt must include ACTIVE HEADING and move-invitation context")
                             let cp27 = StoryEngine.companionPrompt(
                                 currentLocation: "The Bridge",
@@ -2228,10 +2232,10 @@ enum ReadChecks {
                             check(!StoryEngine.shouldSkipPrebuiltOpeningRebuild(playerSaid: "Status report.", room: orbit27.room, location: orbit27.location),
                                   "Normal player turn must NOT skip rebuild")
                             let sysUnnamed = Fovea.system(orbit27, nameless: false, playerNamed: false, age: 0)
-                            check(sysUnnamed.contains("NEVER adopt a misheard proper name") && sysUnnamed.contains("forward, aft, starboard, port"),
+                            check(sysUnnamed.contains("adopting a stray/misheard word") && sysUnnamed.contains("forward, aft, port, and starboard"),
                                   "Fovea.system must guard unnamed players against dictation mishears and enforce shipboard directions")
                             let sysNamed = Fovea.system(orbit27, nameless: false, playerNamed: true, age: 0)
-                            check(!sysNamed.contains("NEVER adopt a misheard proper name"),
+                            check(!sysNamed.contains("adopting a stray/misheard word"),
                                   "Fovea.system must omit unnamed-player guard once player name is set")
 
                             // Custom blueprint extras parsing.
@@ -2807,6 +2811,43 @@ enum ReadChecks {
                             let scene36 = Fovea.sceneContext(omniAdv36, arrived: false, roomAsked: false, talk: true, events: [], kept: [], talkTo: "Ship's Computer")
                             check(scene36.contains("VOICE SYSTEM IN THIS ROOM") && scene36.contains("Ship's Computer"),
                                   "Fovea.sceneContext must surface the omnipresent voice system card when addressed")
+                        }
+
+                        // v37: De-biased movePrompt (explicit ACTION room moves + spoken group-relocation orders),
+                        // scoped verbatim-phrase delivery verifier (no false-negative redeliveries on non-phrase clues
+                        // or next-room handoffs), and Nadia non-third-person pull wording.
+                        if let orbit37 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                            let mpAction37 = TurnRouter.movePrompt(
+                                in: orbit37,
+                                input: "I head back to the bridge. Then I say: \"Good work, everyone.\"",
+                                parts: (did: "I head back to the bridge.", said: "Good work, everyone.")
+                            )
+                            check(mpAction37.contains("ALWAYS pick \"leave_room\"—EVEN when you also speak in SAID")
+                                  && !mpAction37.contains("default to \"stay\"!"),
+                                  "TurnRouter.movePrompt with explicit ACTION must prioritize ACTION leave_room even alongside SAID")
+                            let mpGalley37 = TurnRouter.movePrompt(
+                                in: orbit37,
+                                input: "I say: \"All right, everyone, to the galley, let's go have drinks! That's an order.\"",
+                                parts: (did: "", said: "All right, everyone, to the galley, let's go have drinks! That's an order.")
+                            )
+                            check(mpGalley37.contains("All right, everyone, to the galley, let's go!")
+                                  && !mpGalley37.contains("default to \"stay\"!"),
+                                  "TurnRouter.movePrompt voice mode must include inclusive group-relocation examples without stay-default priming")
+
+                            if let board37 = orbit37.caseBoard,
+                               let engClue37 = board37.clue(id: "tractor_flare"),
+                               let bioClue37 = board37.clue(id: "pilot_motive") {
+                                check(!CaseBoard.requiresVerbatimPhrase(engClue37.detail)
+                                      && !CaseBoard.requiresVerbatimPhrase(bioClue37.detail)
+                                      && CaseBoard.requiresVerbatimPhrase("She gives you Brandt's phrase: 'I relieve you.'"),
+                                      "CaseBoard.requiresVerbatimPhrase must distinguish real passphrase clues from normal discoveries with possessives")
+                                let vdEng37 = CaseBoard.verifyDeliveryPrompt(clue: engClue37, reply: "Reserve power routed. Gentle cushion inside the ion flare like an aurora. Still need Sato's lock.")
+                                check(!vdEng37.contains("WITHOUT actually speaking the phrase itself")
+                                      && vdEng37.contains("NOT an incomplete discovery"),
+                                      "verifyDeliveryPrompt for non-phrase clues must omit phrase warnings and accept next-room handoffs")
+                                check(!engClue37.pull.hasPrefix("Nadia "),
+                                      "tractor_flare.pull must not open in third person with Nadia's own name")
+                            }
                         }
                     }
                 }

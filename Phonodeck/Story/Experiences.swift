@@ -122,7 +122,7 @@ enum CuratedExperiences {
                     detail: "Working together at the console, you reroute reserve power and lock in a hidden fix: timing a gentle deflector cushion inside the storm's natural upper-atmosphere ion flare so anyone below sees only a faint aurora! Nadia starts charging the capacitors and links control to The Bridge, warning she still needs Dr. Emil Sato's exact glider bio-telemetry lock from Sensor Bay before pulling blind.",
                     sourceKind: .person, sourceName: "Chief Engineer Nadia Koval", room: "Engineering Deck", gateKind: .collaborate,
                     trigger: "Help Nadia reroute power, check or work the deflector console, or ask how to disguise or steady the pull unseen",
-                    pull: "Nadia stays here keeping the aurora capacitors charged and piped to The Bridge—head next to Dr. Emil Sato in Sensor Bay (back via The Bridge, port door) to get the bio-scans and glider lock, with no need to hike back down to Engineering afterward.",
+                    pull: "Stay here keeping the aurora capacitors charged and piped to The Bridge—send the Captain next to Dr. Emil Sato in Sensor Bay (back via The Bridge, port door) to get the bio-scans and glider lock, with no need to hike back down to Engineering afterward.",
                     objectKeywords: ["deflector", "console", "relay", "core", "power"],
                     nextPoles: ["pilot_motive"]
                 ),
