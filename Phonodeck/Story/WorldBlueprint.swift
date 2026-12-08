@@ -1047,6 +1047,11 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
            - Place the player (`playerZone`, `playerX`, `playerY`, `playerFacing`, `playerDoing`) on the starting room, and place EVERY NPC in `people` with exact `name`, `zone`, `x`, `y`, `facing`, `doing`, and `holding` props. Putting a person on the same `(x, y)` as a chair/seat seats them automatically!
         4. Global Clock & Sequential Spoiler-Free Events (`blueprint.clock` & `blueprint.events`):
            - Set `startDate`, `startMinute` (e.g. `1275` for 9:15 PM), and `spatialFrame` (`"compass"` or `"shipboard"`).
+           - **How Story Poles and Timed Events work together:** Story Poles (`caseBoard`) are the **player-paced main spine** (nothing advances until the player visits and engages). Timed `events` are **world-driven atmosphere and gentle pressure** that keep ticking as the player chats.
+           - **Comfortable clock pacing (IMPORTANT):** Every voice turn advances the world clock by roughly **1–2 minutes**, and a natural conversational playthrough spends **5–8 turns per Story Pole/room** (including banter and moving between rooms). Therefore:
+             - Never set a tight 15–25 minute hard deadline on a 3–4 pole adventure! Give a comfortable **40–55 minute** total deadline (roughly 12–15 minutes per pole) — OR skip a start-to-finish deadline and **gate the countdown behind a late pole** (e.g., `requiresFlag: "pole_3"`, `offsetMinutes: 12`, `isPrimaryDeadline: true`) so the ticking clock kicks in for the final act instead of punishing early exploration.
+             - Space ambient flavor events cleanly (~8–15 minutes apart) so they don't pile up on consecutive turns.
+           - **Write room-agnostic timed events:** Timed `events` fire at their scheduled minute **regardless of which room the player is currently in**. Write `whatHappens` so it works from ANY room (e.g. a shipwide intercom hail, deck-wide replicator chime, distant station bell, shudder through the hull, or message over comms) rather than assuming the player is standing in front of one specific room's viewscreen or watching a specific NPC.
            - **Nobody knows future surprise events in advance:** Characters NEVER see unfired non-deadline `events` until the exact turn they fire. Only set `isPrimaryDeadline: true` on at most one publicly known mission countdown (with `cancelIfFlag: "mission_resolved"`).
            - **Chain events sequentially** using `requiresFlag` + `setsFlag` + `offsetMinutes`:
              - Time-based from start: omit `requiresFlag` and set `offsetMinutes` (e.g. `10` = 10 min after opening).
@@ -1054,7 +1059,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
         5. Dynamic Alliances (`blueprint.relationships`): 2–6 edges (`stance`: `"allied"`, `"warm"`, `"neutral"`, `"wary"`, `"rival"`, `trust`: `-2` to `+2`).
         6. Who Knows What (`blueprint.knowledge`): 2–5 concrete facts with exact `knownBy` character names (`secret: true` stops NPCs in other rooms from telepathically knowing).
         7. Standing Rules / Triggers (`blueprint.triggers`): 0–5 deterministic triggers (`when`: `"approaches_exit"`, `"enters_room"`, `"mentions_topic"`, `"takes_item"`, or `"on_first_meet"`). Use `blocksExit: true` + `lacksItem` / `unlessFlag` for guards who physically block a doorway, and `setsFlag` to unlock downstream triggers or sequential events!
-        8. Story Poles (`caseBoard`, Guided Adventures only): 2–4 `clues` arranged as A→B→C→D beats (`hook`, `trigger`, `detail`, `pull`) plus `finalePrompt`.
+        8. Story Poles (`caseBoard`, Guided Adventures only): 2–4 `clues` arranged as A→B→C→D beats (`hook`, `trigger`, `detail`, `pull`) plus `finalePrompt`. Keep `readyThreshold` aligned with the beats the player truly needs, and make sure every pole's room and `sourceKind` (`"person"`, `"object"`, or `"item"`) is clearly reachable.
 
         EXACT JSON SCHEMA (`format: 4`):
         ```json
@@ -1237,8 +1242,8 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
               {
                 "id": "evt_deadline",
                 "title": "Midnight express departs",
-                "offsetMinutes": 25,
-                "whatHappens": "The final whistle blows and the midnight express pulls out of Platform 4.",
+                "offsetMinutes": 45,
+                "whatHappens": "The final steam whistle echoes across every platform and carriage as the midnight express pulls out.",
                 "cancelIfFlag": "mission_resolved",
                 "isPrimaryDeadline": true
               }

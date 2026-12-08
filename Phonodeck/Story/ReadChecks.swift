@@ -2682,6 +2682,9 @@ enum ReadChecks {
                                   && vd34.contains("WITHOUT actually speaking the phrase itself"),
                                   "CaseBoard.verifyDeliveryPrompt must verify strictly against actual reply text and reject withheld/teased phrases")
                         }
+                        let prompt34 = WorldBlueprint.authoringPrompt(pitch: "Starship commissioning day")
+                        check(prompt34.contains("1–2 minutes") && prompt34.contains("40–55 minute") && prompt34.contains("room-agnostic"),
+                              "WorldBlueprint.authoringPrompt must explain 1-2 min/turn clock pacing, comfortable 40-55m deadlines, and room-agnostic timed events")
                     }
                 }
             }
