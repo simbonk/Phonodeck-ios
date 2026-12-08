@@ -697,6 +697,19 @@ struct StoryWizardSheet: View {
     let currentDraft: Experience
     let onLoaded: (Experience, String) -> Void
 
+    enum WizardStep: Int, CaseIterable, Identifiable {
+        case prompt = 0
+        case paste = 1
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .prompt: return "1. Get Prompt"
+            case .paste: return "2. Paste & Import"
+            }
+        }
+    }
+
+    @State private var step: WizardStep = .prompt
     @State private var pitch = ""
     @State private var pastedJSON = ""
     @State private var copiedPrompt = false
@@ -705,96 +718,134 @@ struct StoryWizardSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Step 1: Authoring Guidelines
-                    VStack(alignment: .leading, spacing: 6) {
-                        Caps(text: "1. Best Workflow", color: Theme.accent)
-                        Text("Copy the AI Skeleton Prompt below, paste it into your favorite LLM (Claude, Gemini, ChatGPT) with your pitch, then paste the JSON right back here to inspect and hone every bucket in Story Studio.")
-                            .font(.callout)
-                            .foregroundStyle(Theme.fg)
-                        VStack(alignment: .leading, spacing: 4) {
-                            bullet("Global Clock & Events: set a start date/time and optional timed beats (leave empty for cozy hangouts).")
-                            bullet("Alliances & Secrets: define how characters feel about each other and who knows what—so rooms stay honest.")
-                            bullet("Standing Rules & Guards: attach deterministic triggers (e.g. a guard blocking a door unless you hold a pass).")
-                            bullet("Share & Swap: export your finished story as a portable `.phonodeck` file to trade with friends.")
-                        }
-                        .padding(10)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+            VStack(spacing: 0) {
+                Picker("Step", selection: $step) {
+                    ForEach(WizardStep.allCases) { s in
+                        Text(s.title).tag(s)
                     }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.bg)
 
-                    // Step 2: Pitch + Copy AI Prompt
-                    VStack(alignment: .leading, spacing: 8) {
-                        Caps(text: "2. Generate an AI Skeleton", color: Theme.accent)
-                        TextField("Optional 2–3 sentence pitch (setting, cast, timed events, guards)...", text: $pitch, axis: .vertical)
-                            .font(.callout)
-                            .lineLimit(3...6)
-                            .padding(10)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch step {
+                        case .prompt:
+                            Text("Describe your story idea, copy the ready-made prompt, and paste it into Claude, Gemini, or ChatGPT. Then switch to Step 2 to paste the reply back in.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.dim)
 
-                        Button {
-                            let prompt = WorldBlueprint.authoringPrompt(pitch: pitch, existing: currentDraft)
-                            #if canImport(UIKit)
-                            UIPasteboard.general.string = prompt
-                            #endif
-                            withAnimation(.easeOut(duration: 0.2)) { copiedPrompt = true }
-                        } label: {
-                            Label(copiedPrompt ? "Copied AI Prompt + Schema!" : "Copy AI Authoring Prompt & Schema",
-                                  systemImage: copiedPrompt ? "checkmark.circle.fill" : "doc.on.doc")
-                                .font(.subheadline.bold())
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                        .foregroundStyle(Theme.onAccent)
-                    }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Your Story Pitch (optional)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.dim)
+                                TextField("e.g. First morning commanding a Nebula-class starship, 2370 — the computer refuses to recognize you…", text: $pitch, axis: .vertical)
+                                    .font(.callout)
+                                    .lineLimit(3...6)
+                                    .padding(12)
+                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+                            }
 
-                    // Step 3: Paste JSON or Import .phonodeck File
-                    VStack(alignment: .leading, spacing: 8) {
-                        Caps(text: "3. Import Skeleton or .phonodeck File", color: Theme.accent)
-                        TextField("Paste JSON from your LLM here (markdown ```json fences are fine)...", text: $pastedJSON, axis: .vertical)
-                            .font(.caption.monospaced())
-                            .lineLimit(5...12)
-                            .padding(10)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                            Button {
+                                let prompt = WorldBlueprint.authoringPrompt(pitch: pitch, existing: currentDraft)
+                                #if canImport(UIKit)
+                                UIPasteboard.general.string = prompt
+                                #endif
+                                withAnimation(.easeOut(duration: 0.2)) { copiedPrompt = true }
+                            } label: {
+                                Label(copiedPrompt ? "Copied Prompt!" : "Copy AI Prompt",
+                                      systemImage: copiedPrompt ? "checkmark.circle.fill" : "doc.on.doc")
+                                    .font(.subheadline.bold())
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.accent)
+                            .foregroundStyle(Theme.onAccent)
 
-                        if !errorMessage.isEmpty {
-                            Text(errorMessage)
+                            if copiedPrompt {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.18)) { step = .paste }
+                                } label: {
+                                    Label("Next: Paste Reply →", systemImage: "arrow.right.circle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+
+                            Text("Includes rooms, cast pronouns, story beats, timed events, and an era-appropriate ship/facility computer voice when it fits your setting.")
                                 .font(.caption)
-                                .foregroundStyle(.red)
-                        }
+                                .foregroundStyle(Theme.dim)
 
-                        HStack(spacing: 10) {
+                        case .paste:
+                            Text("Paste the JSON reply from your AI, or import a saved `.phonodeck` file directly.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.dim)
+
+                            HStack(spacing: 10) {
+                                #if canImport(UIKit)
+                                Button {
+                                    if let clip = UIPasteboard.general.string, !clip.isEmpty {
+                                        pastedJSON = clip
+                                        errorMessage = ""
+                                    }
+                                } label: {
+                                    Label("Paste Clipboard", systemImage: "doc.on.clipboard")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.bordered)
+                                #endif
+
+                                Button {
+                                    pickingFile = true
+                                } label: {
+                                    Label("Import File", systemImage: "folder")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+
+                            TextField("Paste JSON here (```json fences are fine)…", text: $pastedJSON, axis: .vertical)
+                                .font(.caption.monospaced())
+                                .lineLimit(6...10)
+                                .padding(10)
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+
+                            if !errorMessage.isEmpty {
+                                Text(errorMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+
                             Button {
                                 importText(pastedJSON)
                             } label: {
-                                Label("Load Pasted JSON", systemImage: "square.and.arrow.down")
-                                    .font(.subheadline.weight(.semibold))
+                                Label("Load Story into Studio", systemImage: "square.and.arrow.down")
+                                    .font(.subheadline.bold())
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
+                                    .padding(.vertical, 8)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.accent)
+                            .foregroundStyle(Theme.onAccent)
                             .disabled(pastedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                            Button {
-                                pickingFile = true
-                            } label: {
-                                Label("Import File", systemImage: "folder")
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.vertical, 6)
-                            }
-                            .buttonStyle(.bordered)
                         }
                     }
+                    .padding(16)
                 }
-                .padding(16)
             }
             .background(Theme.bg)
-            .navigationTitle("AI Blueprint Wizard")
+            .navigationTitle("Create with AI")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -821,19 +872,12 @@ struct StoryWizardSheet: View {
         }
     }
 
-    private func bullet(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Text("•").font(.caption.bold()).foregroundStyle(Theme.accent)
-            Text(text).font(.caption).foregroundStyle(Theme.dim)
-        }
-    }
-
     private func importText(_ raw: String) {
         errorMessage = ""
         switch WorldBlueprint.decodeExperienceJSON(raw) {
         case .success(let exp):
             let bp = exp.blueprint ?? WorldBlueprint()
-            let summary = "Loaded \"\(exp.title)\": \(bp.rooms.count) rooms, \(exp.dossier?.characters.count ?? 0) cast, \(exp.caseBoard?.clues.count ?? 0) poles, \(bp.events.count) events, \(bp.triggers.count) rules"
+            let summary = "Loaded \"\(exp.title)\": \(bp.rooms.count) rooms, \(exp.dossier?.characters.count ?? 0) cast, \(exp.caseBoard?.clues.count ?? 0) beats, \(bp.events.count) events, \(bp.triggers.count) rules"
             onLoaded(exp, summary)
             dismiss()
         case .failure(let err):

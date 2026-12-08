@@ -172,17 +172,25 @@ struct RootView: View {
             } else {
                 TabView(selection: $app.tab) {
                     PhonodeckHome()
-                        .tabItem { Label("Phonodeck", systemImage: "waveform") }
+                        .tabItem { Label("Stories", systemImage: "waveform") }
                         .tag(AppModel.Tab.phonodeck)
+                        .toolbarBackground(Theme.bg, for: .tabBar)
+                        .toolbarBackground(.visible, for: .tabBar)
                     ChatView()
-                        .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                        .tabItem { Label("Free Chat", systemImage: "bubble.left.and.bubble.right") }
                         .tag(AppModel.Tab.chat)
+                        .toolbarBackground(Theme.bg, for: .tabBar)
+                        .toolbarBackground(.visible, for: .tabBar)
                     ModelsView()
-                        .tabItem { Label("Models", systemImage: "arrow.down.circle") }
+                        .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
                         .tag(AppModel.Tab.models)
+                        .toolbarBackground(Theme.bg, for: .tabBar)
+                        .toolbarBackground(.visible, for: .tabBar)
                     SettingsView()
                         .tabItem { Label("Settings", systemImage: "gearshape") }
                         .tag(AppModel.Tab.settings)
+                        .toolbarBackground(Theme.bg, for: .tabBar)
+                        .toolbarBackground(.visible, for: .tabBar)
                 }
             }
         }

@@ -2763,6 +2763,51 @@ enum ReadChecks {
                         check(arriveObjPrompt35.contains("PLAYER JUST WALKED INTO THIS ROOM")
                               && arriveObjPrompt35.contains("I'll proceed to the ready room"),
                               "CaseBoard.collaborationPrompt must frame arrivedNow for solo object poles so departure remarks do not auto-unlock unseen objects")
+
+                        // v36: Era-aware omnipresent Computer / AI character (audible in every room, own VoiceCast voice,
+                        // never placed physically on a floorplan, addressable via TurnRouter in any room).
+                        let prompt36 = WorldBlueprint.authoringPrompt(pitch: "Starship bridge 2370")
+                        check(prompt36.contains("\"omnipresent\": true") && prompt36.contains("Every room"),
+                              "WorldBlueprint.authoringPrompt must instruct authors to add an era-appropriate omnipresent computer character")
+                        var omniExp36 = Experience()
+                        omniExp36.title = "Ardent Test"
+                        omniExp36.dossier = WorldDossier(characters: [
+                            WorldDossier.CharacterSheet(name: "Commander Ines Halvorsen", role: "First Officer", pronouns: "she/her", room: "Bridge"),
+                            WorldDossier.CharacterSheet(name: "Ship's Computer", role: "Computer", pronouns: "she/her", room: "Every room", omnipresent: true, voice: "Crisp synthetic alto")
+                        ])
+                        omniExp36.blueprint = WorldBlueprint(
+                            rooms: [
+                                RoomSpec(name: "Bridge", type: "bridge", width: 8, depth: 8, isStartingRoom: true),
+                                RoomSpec(name: "Ready Room", type: "office", width: 6, depth: 6, isStartingRoom: false)
+                            ]
+                        )
+                        if let omniAdv36 = PrebuiltWorlds.adventure(for: omniExp36, player: pBlank35) {
+                            check(omniAdv36.omnipresentCast.count == 1
+                                  && omniAdv36.omnipresentCast[0].name == "Ship's Computer"
+                                  && !omniAdv36.rooms.contains(where: { $0.named("Ship's Computer") != nil })
+                                  && !omniAdv36.whereabouts.contains(where: { $0.name == "Ship's Computer" }),
+                                  "Omnipresent computer character must be in omnipresentCast without a physical body on any room grid or whereabouts")
+                            let whoPrompt36 = TurnRouter.whoPrompt(in: omniAdv36, input: "I say: \"Computer, status report.\"", parts: (did: "", said: "Computer, status report."))
+                            check(whoPrompt36.contains("ALWAYS AVAILABLE BY VOICE") && whoPrompt36.contains("Ship's Computer"),
+                                  "TurnRouter.whoPrompt must list omnipresent voice systems in every room")
+                            let resolvedComp36 = TurnRouter.resolvePerson("Computer", in: omniAdv36, includeElsewhere: false)
+                            check(resolvedComp36 == "Ship's Computer",
+                                  "TurnRouter.resolvePerson must resolve omnipresent Computer in every room")
+                            let compCast36 = VoiceCast.build(
+                                cast: omniAdv36.cast,
+                                facts: omniAdv36.facts,
+                                narratorKokoro: "am_michael",
+                                narratorAppleID: nil,
+                                defaultSpeaker: "Commander Ines Halvorsen"
+                            )
+                            let inesVoice36 = compCast36.character(named: "Commander Ines Halvorsen")?.kokoroVoice
+                            let compVoice36 = compCast36.character(named: "Ship's Computer")?.kokoroVoice
+                            check(compVoice36 != nil && compVoice36 != "am_michael" && compVoice36 != inesVoice36,
+                                  "Omnipresent Ship's Computer must receive its own distinct VoiceCast voice separate from narrator and crew")
+                            let scene36 = Fovea.sceneContext(omniAdv36, arrived: false, roomAsked: false, talk: true, events: [], kept: [], talkTo: "Ship's Computer")
+                            check(scene36.contains("VOICE SYSTEM IN THIS ROOM") && scene36.contains("Ship's Computer"),
+                                  "Fovea.sceneContext must surface the omnipresent voice system card when addressed")
+                        }
                     }
                 }
             }

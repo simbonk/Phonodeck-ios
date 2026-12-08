@@ -158,8 +158,8 @@ enum CastMap {
             syncLegacyFlags(&a.whereabouts[i], playerLocation: a.location)
         }
 
-        // 2. Ensure every non-player cast member has a Whereabout entry.
-        for c in a.cast where !c.isPlayer {
+        // 2. Ensure every non-player physical cast member has a Whereabout entry.
+        for c in a.cast where !c.isPlayer && !c.omnipresent {
             let f = Cards.first(c.name).lowercased()
             guard !f.isEmpty, f != meFirst, f != "you" else { continue }
             if !a.whereabouts.contains(where: { matches($0, name: c.name, in: a) }) {

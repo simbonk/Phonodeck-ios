@@ -8,7 +8,9 @@ struct PhonodeckHome: View {
     @State private var curator = false
     @State private var curatorStart: Experience?
     @State private var importing = false
+    @State private var showingCreateOptions = false
     @State private var showContinue = true
+    @State private var showFinished = true
     /// The finished story the next part (Continue) is being set up from.
     @State private var continuing: Adventure?
     /// The story waiting on "Delete it?": nothing is deleted by one tap.
@@ -42,6 +44,23 @@ struct PhonodeckHome: View {
                 openWizardInitially: target.openWizard
             )
         }
+        .confirmationDialog("Create a World", isPresented: $showingCreateOptions, titleVisibility: .visible) {
+            Button("Describe it to AI (Prompt / Paste JSON)") {
+                var blank = Experience()
+                blank.id = UUID()
+                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: true)
+            }
+            Button("Import a .phonodeck File") {
+                importing = true
+            }
+            Button("Start Blank in Story Studio") {
+                var blank = Experience()
+                blank.id = UUID()
+                blank.simulator = false
+                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: false)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
         .confirmationDialog("Delete \"\(deleting?.title ?? "this story")\"? This can't be undone.",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
@@ -67,19 +86,36 @@ struct PhonodeckHome: View {
         curator = true
     }
 
+    private func isComplete(_ a: Adventure) -> Bool {
+        a.ended || a.caseBoard?.resolved == true
+    }
+
+    /// Assigns "Run 1", "Run 2", … chronologically whenever 2+ saved adventures share a title.
+    private var runNumbers: [UUID: Int] {
+        let grouped = Dictionary(grouping: app.library.adventures) { storyTitle($0).lowercased() }
+        var map: [UUID: Int] = [:]
+        for (_, items) in grouped where items.count >= 2 {
+            let ordered = items.sorted { $0.created < $1.created }
+            for (idx, item) in ordered.enumerated() {
+                map[item.id] = idx + 1
+            }
+        }
+        return map
+    }
+
     private var home: some View {
-        ScrollView {
+        let runs = runNumbers
+        let inProgress = app.library.adventures.filter { !isComplete($0) }
+        let finished = app.library.adventures.filter { isComplete($0) }
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center) {
-                    Text("PHONODECK")
-                        .font(.system(size: 30, weight: .bold))
-                        .tracking(4)
-                        .foregroundStyle(Theme.accent)
-                        .shadow(color: Theme.accent.opacity(0.5), radius: 8)
-                    Spacer()
-                    importMenu
-                }
-                .padding(.top, 12)
+                Text("PHONODECK")
+                    .font(.system(size: 30, weight: .bold))
+                    .tracking(4)
+                    .foregroundStyle(Theme.accent)
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 8)
+                    .padding(.top, 12)
                 Text("Your story, your vibe. Everything is remembered, and it all happens on this device.")
                     .font(.subheadline).foregroundStyle(Theme.dim)
 
@@ -101,64 +137,72 @@ struct PhonodeckHome: View {
                 .opacity(app.store.hasLanguageModel ? 1 : 0.5)
                 .padding(.top, 8)
 
-                HStack(spacing: 10) {
-                    Button {
-                        var blank = Experience()
-                        blank.id = UUID()
-                        studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: false)
-                    } label: {
-                        Label("Build a World", systemImage: "paintbrush.pointed.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.4)))
-                            .foregroundStyle(Theme.fg)
+                Button {
+                    showingCreateOptions = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Create a World")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.fg)
+                            Text("Describe it to AI, import a file, or start blank")
+                                .font(.caption)
+                                .foregroundStyle(Theme.dim)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.dim)
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        var blank = Experience()
-                        blank.id = UUID()
-                        studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: true)
-                    } label: {
-                        Label("AI Wizard / Import", systemImage: "wand.and.stars")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
-                            .foregroundStyle(Theme.fg)
-                    }
-                    .buttonStyle(.plain)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.4)))
                 }
+                .buttonStyle(.plain)
 
-                let inProgress = app.library.adventures.filter { !$0.ended }
                 if !inProgress.isEmpty {
                     BigCard {
                         withAnimation { showContinue.toggle() }
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Your experiences").font(.title3.bold())
-                                Text("\(inProgress.count) in progress").font(.subheadline).foregroundStyle(Theme.dim)
+                                Text("In progress").font(.title3.bold())
+                                Text("\(inProgress.count) \(inProgress.count == 1 ? "story" : "stories")").font(.subheadline).foregroundStyle(Theme.dim)
                             }
                             Spacer()
                             Image(systemName: showContinue ? "chevron.up" : "chevron.down").foregroundStyle(Theme.dim)
                         }
                     }
                     if showContinue {
-                        ForEach(inProgress) { a in adventureRow(a) }
+                        ForEach(inProgress) { a in adventureRow(a, runNumber: runs[a.id]) }
                     }
                 }
 
-                let finished = app.library.adventures.filter(\.ended)
                 if !finished.isEmpty {
-                    Caps(text: "Finished", color: Theme.dim).padding(.top, 14)
-                    ForEach(finished) { a in adventureRow(a) }
+                    BigCard {
+                        withAnimation { showFinished.toggle() }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Finished").font(.title3.bold())
+                                Text("\(finished.count) \(finished.count == 1 ? "story" : "stories")").font(.subheadline).foregroundStyle(Theme.dim)
+                            }
+                            Spacer()
+                            Image(systemName: showFinished ? "chevron.up" : "chevron.down").foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .padding(.top, 4)
+                    if showFinished {
+                        ForEach(finished) { a in adventureRow(a, runNumber: runs[a.id]) }
+                    }
                 }
             }
             .padding(20)
+            .padding(.bottom, 32)
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
@@ -169,23 +213,10 @@ struct PhonodeckHome: View {
         }
     }
 
-    /// Importing a shared experience is occasional, so it sits behind a small button by the title.
-    private var importMenu: some View {
-        Menu {
-            Section("Experiences travel as small .phonodeck files. Share one from a story's ••• menu. Ones shared with you appear in the set-up.") {
-                Button { importing = true } label: { Label("Import an experience file", systemImage: "square.and.arrow.down") }
-            }
-        } label: {
-            Image(systemName: "square.and.arrow.down")
-                .font(.title3)
-                .foregroundStyle(Theme.accent)
-                .frame(width: 44, height: 44)
-        }
-        .accessibilityLabel("Import an experience")
-    }
-
-    private func adventureRow(_ a: Adventure) -> some View {
-        HStack(spacing: 8) {
+    private func adventureRow(_ a: Adventure, runNumber: Int?) -> some View {
+        let done = isComplete(a)
+        let turns = a.playerTurns
+        return HStack(spacing: 8) {
             Button {
                 app.engine.open(a)
             } label: {
@@ -193,21 +224,29 @@ struct PhonodeckHome: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(a.report?.title ?? a.title).font(.headline).foregroundStyle(Theme.fg)
                             .multilineTextAlignment(.leading)
+                        if let runNumber {
+                            Text("Run \(runNumber)")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.fg.opacity(0.08), in: Capsule())
+                                .foregroundStyle(Theme.dim)
+                                .fixedSize()
+                        }
                         Spacer(minLength: 4)
                         Text(a.updated.formatted(.dateTime.month(.abbreviated).day()))
                             .font(.caption).foregroundStyle(Theme.dim)
                     }
-                    if let line = subtitle(a) {
+                    if let line = subtitle(a, turns: turns) {
                         Text(line).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                     chainLines(a)
                     HStack(alignment: .center, spacing: 6) {
                         if let board = a.caseBoard {
-                            let done = board.resolved
-                            let ready = board.isReadyForFinale && !a.ended && !done
-                            let labelText = done ? "Guided · Complete" : (ready ? "Guided · Ready" : "Guided · \(board.discoveredCount)/\(board.clues.count)")
-                            let iconName = done ? "trophy.fill" : (ready ? "checkmark.seal.fill" : "map.fill")
-                            let tint: Color = (done || ready) ? .green : Theme.accent
+                            let boardDone = board.resolved
+                            let ready = board.isReadyForFinale && !a.ended && !boardDone
+                            let labelText = boardDone ? "Guided · Complete" : (ready ? "Guided · Ready" : "Guided · \(board.discoveredCount)/\(board.clues.count)")
+                            let iconName = boardDone ? "trophy.fill" : (ready ? "checkmark.seal.fill" : "map.fill")
+                            let tint: Color = (boardDone || ready) ? .green : Theme.accent
                             Label(labelText, systemImage: iconName)
                                 .font(.caption2.bold())
                                 .lineLimit(1)
@@ -225,15 +264,8 @@ struct PhonodeckHome: View {
                                 .foregroundStyle(Theme.dim)
                                 .fixedSize()
                         }
-                        if !a.setup.feeling.isEmpty {
-                            Text(a.setup.feeling).font(.caption2.bold()).lineLimit(1)
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Theme.accent.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Theme.accent)
-                                .layoutPriority(-1)
-                        }
                         Spacer(minLength: 4)
-                        Label(timeText(a), systemImage: a.ended ? "clock" : "hourglass")
+                        Label(timeText(a), systemImage: done ? "clock" : "hourglass")
                             .labelStyle(.titleAndIcon)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Theme.dim)
@@ -254,7 +286,7 @@ struct PhonodeckHome: View {
                 } label: {
                     Label("Open in Story Studio", systemImage: "paintbrush.pointed")
                 }
-                if app.store.hasLanguageModel && a.ended {
+                if app.store.hasLanguageModel && done {
                     Button { continuing = a } label: { Label("Continue the story", systemImage: "arrow.right.circle") }
                 }
                 if let url = app.library.exportFile(a) {
@@ -262,26 +294,35 @@ struct PhonodeckHome: View {
                 }
                 Button(role: .destructive) { deleting = a } label: { Label("Delete", systemImage: "trash") }
             } label: {
-                Image(systemName: "ellipsis").frame(width: 36, height: 44)
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.fg)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
             }
+            .accessibilityLabel("Story options")
         }
     }
 
-    /// Where the story is now.
-    private func subtitle(_ a: Adventure) -> String? {
-        a.location.isEmpty ? nil : a.location
+    /// Where the story is now, plus turn count to tell runs apart cleanly.
+    private func subtitle(_ a: Adventure, turns: Int) -> String? {
+        let bits = [
+            a.location.isEmpty ? nil : a.location,
+            turns > 0 ? "\(turns) \(turns == 1 ? "turn" : "turns")" : nil
+        ].compactMap { $0 }
+        return bits.isEmpty ? nil : bits.joined(separator: " · ")
     }
 
-    /// Bottom right of a card: minutes left for a story in progress, minutes played for a finished one.
+    /// Bottom right of a card: minutes played (plus date on finished runs).
     private func timeText(_ a: Adventure) -> String {
         let played = Int((a.elapsed / 60).rounded())
-        // The date tells apart stories with the same title (a curated world played twice).
-        if a.ended { return a.created.formatted(.dateTime.month(.abbreviated).day()) + " · \(max(1, played)) min" }
-        return "\(max(0, Int(a.elapsed / 60))) min played"
+        if isComplete(a) { return "\(max(1, played)) min" }
+        return "\(max(0, played)) min played"
     }
 
     private func timeSpoken(_ a: Adventure) -> String {
-        a.ended ? "Played on " + a.created.formatted(.dateTime.month(.wide).day()) + " for \(max(1, Int((a.elapsed / 60).rounded()))) minutes"
+        isComplete(a) ? "Played on " + a.created.formatted(.dateTime.month(.wide).day()) + " for \(max(1, Int((a.elapsed / 60).rounded()))) minutes"
             : timeText(a).replacingOccurrences(of: "min", with: "minutes")
     }
 

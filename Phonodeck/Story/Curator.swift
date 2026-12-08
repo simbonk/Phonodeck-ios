@@ -14,6 +14,8 @@ struct CuratorView: View {
     @State private var renderFresh = false
     @State private var describe = ""
     @State private var studioTarget: StudioTarget?
+    @State private var showingCreateOptions = false
+    @State private var importingFile = false
 
     private var hasPrebuilt: Bool { preset.map { PrebuiltWorlds.hasPrebuilt($0) } ?? false }
     private var usePrebuilt: Bool { hasPrebuilt && !renderFresh }
@@ -23,10 +25,27 @@ struct CuratorView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Caps(text: "Choose a world", color: Theme.dim)
-                        Text("Pick a story or build your own")
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(Theme.fg)
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Caps(text: "Choose a world", color: Theme.dim)
+                                Text("Pick a story or create your own")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundStyle(Theme.fg)
+                            }
+                            Spacer(minLength: 8)
+                            Button {
+                                dismiss()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.fg)
+                                    .frame(width: 36, height: 36)
+                                    .background(Theme.panel, in: Circle())
+                                    .overlay(Circle().stroke(Theme.line))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close")
+                        }
 
                         buildYourOwnRow
 
@@ -62,6 +81,7 @@ struct CuratorView: View {
                         }
                     }
                     .padding(20)
+                    .padding(.bottom, preset != nil ? 12 : 24)
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
                 }
@@ -74,10 +94,39 @@ struct CuratorView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Theme.bg)
-            .safeAreaInset(edge: .bottom) { navBar }
+            .safeAreaInset(edge: .bottom) {
+                if preset != nil { navBar }
+            }
             .toolbar(.hidden, for: .navigationBar)
         }
         .onAppear(perform: setUp)
+        .confirmationDialog("Create a World", isPresented: $showingCreateOptions, titleVisibility: .visible) {
+            Button("Describe it to AI (Prompt / Paste JSON)") {
+                var blank = Experience()
+                blank.id = UUID()
+                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: true)
+            }
+            Button("Import a .phonodeck File") {
+                importingFile = true
+            }
+            Button("Start Blank in Story Studio") {
+                var blank = Experience()
+                blank.id = UUID()
+                blank.simulator = false
+                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: false)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.phonodeckExperience, .json]) { result in
+            if case .success(let url) = result {
+                app.importFile(url)
+                if let latest = app.library.imported.first {
+                    preset = latest
+                    describe = latest.describe
+                    renderFresh = !PrebuiltWorlds.hasPrebuilt(latest)
+                }
+            }
+        }
         .sheet(item: $studioTarget) { target in
             StoryStudioView(
                 experience: target.experience,
@@ -96,47 +145,26 @@ struct CuratorView: View {
         }
     }
 
-    // MARK: - Build Your Own Entry (Unified Story Studio)
+    // MARK: - Build Your Own Entry (Single Unified Create Entry)
 
     private var buildYourOwnRow: some View {
-        HStack(spacing: 8) {
-            BigCard(primary: preset == nil, glow: true) {
-                var blank = Experience()
-                blank.id = UUID()
-                blank.simulator = false
-                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: false)
-            } label: {
+        BigCard(primary: preset == nil, glow: true) {
+            showingCreateOptions = true
+        } label: {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("✦ Build a new world")
+                    Text("✦ Create a World")
                         .font(.headline.bold())
-                    Text("Open Story Studio to draft with AI or craft your cast, clock, secrets, and guards.")
+                    Text("Describe an idea to AI, import a .phonodeck file, or start blank in Story Studio.")
                         .font(.caption)
                         .opacity(0.85)
                 }
+                Spacer(minLength: 4)
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .opacity(0.9)
             }
-
-            Button {
-                var blank = Experience()
-                blank.id = UUID()
-                studioTarget = StudioTarget(experience: blank, isUserDraft: false, openWizard: true)
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "wand.and.stars")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
-                    Text("AI / Import")
-                        .font(.caption2.bold())
-                        .foregroundStyle(Theme.fg)
-                }
-                .frame(width: 82)
-                .frame(maxHeight: .infinity)
-                .padding(.vertical, 12)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.4)))
-            }
-            .buttonStyle(.plain)
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Selected World Drawer (Clean & Uncluttered)
@@ -145,13 +173,13 @@ struct CuratorView: View {
         let isSavedDraft = app.library.imported.contains { $0.id == p.id }
         let roomsCount = p.blueprint?.rooms.count ?? 0
         let chars = p.dossier?.characters.count ?? 0
-        let poles = p.caseBoard?.clues.count ?? 0
+        let beats = p.caseBoard?.clues.count ?? 0
         let events = p.blueprint?.events.count ?? 0
         let rules = p.blueprint?.triggers.count ?? 0
         let summaryBits = [
             roomsCount > 0 ? "\(roomsCount) rooms" : nil,
             chars > 0 ? "\(chars) cast" : nil,
-            poles > 0 ? "\(poles) poles" : nil,
+            beats > 0 ? "\(beats) beats" : nil,
             events > 0 ? "\(events) events" : nil,
             rules > 0 ? "\(rules) rules" : nil
         ].compactMap { $0 }.joined(separator: " · ")
@@ -174,8 +202,8 @@ struct CuratorView: View {
 
             if PrebuiltWorlds.hasPrebuilt(p) {
                 Picker("Start mode", selection: $renderFresh) {
-                    Text("Fast Start (~3s)").tag(false)
-                    Text("Fresh AI Render").tag(true)
+                    Text("Instant Start").tag(false)
+                    Text("Fresh AI Build").tag(true)
                 }
                 .pickerStyle(.segmented)
             }
@@ -197,7 +225,6 @@ struct CuratorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
             }
 
-            // Single unified Studio entry (replaces both old Studio button and redundant Blueprint button).
             Button {
                 studioTarget = StudioTarget(experience: p, isUserDraft: isSavedDraft, openWizard: false)
             } label: {
@@ -208,7 +235,7 @@ struct CuratorView: View {
                         Text("Inspect or Edit in Story Studio")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.fg)
-                        Text(summaryBits.isEmpty ? "View or edit cast, world clock, alliances, secrets, plot & share .phonodeck" : "\(summaryBits) · Edit, fork, or share .phonodeck")
+                        Text(summaryBits.isEmpty ? "Edit cast, rooms, story beats, clock & share .phonodeck" : "\(summaryBits) · Edit, fork, or share .phonodeck")
                             .font(.caption)
                             .foregroundStyle(Theme.dim)
                     }
@@ -262,6 +289,9 @@ struct CuratorView: View {
             ForEach(list) { p in
                 let sel = preset?.id == p.id
                 let isGuided = !p.simulator
+                let isSlowBuild = !PrebuiltWorlds.hasPrebuilt(p)
+                let premise = p.describe.trimmingCharacters(in: .whitespacesAndNewlines)
+                let summaryText = premise.isEmpty ? p.feeling : premise
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
                         if sel {
@@ -270,7 +300,7 @@ struct CuratorView: View {
                         } else {
                             preset = p
                             describe = p.describe
-                            renderFresh = !PrebuiltWorlds.hasPrebuilt(p)
+                            renderFresh = isSlowBuild
                         }
                     }
                 } label: {
@@ -289,23 +319,21 @@ struct CuratorView: View {
                                 )
                                 .foregroundStyle(sel ? Theme.onAccent : (isGuided ? Theme.accent : Theme.dim))
                             Spacer(minLength: 4)
-                            if PrebuiltWorlds.hasPrebuilt(p) {
-                                Text("Fast ~3s")
-                                    .font(.caption2)
-                                    .opacity(sel ? 0.85 : 0.65)
-                            } else if !p.author.isEmpty {
-                                Text("by \(p.author)")
-                                    .font(.caption2)
-                                    .opacity(sel ? 0.85 : 0.65)
-                                    .lineLimit(1)
-                            }
+                            Text(isSlowBuild ? "AI Build · ~\(p.minutes) min" : "~\(p.minutes) min")
+                                .font(.caption2.monospacedDigit())
+                                .opacity(sel ? 0.85 : 0.7)
+                                .lineLimit(1)
                         }
                         Text(p.title).font(.subheadline.weight(.semibold))
-                        if !p.feeling.isEmpty {
-                            Text(p.feeling).font(.caption).opacity(0.78).lineLimit(2)
+                        if !summaryText.isEmpty {
+                            Text(summaryText)
+                                .font(.caption)
+                                .opacity(0.8)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
                     .padding(12)
                     .foregroundStyle(sel ? Theme.onAccent : Theme.fg)
                     .background(sel ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
@@ -324,25 +352,29 @@ struct CuratorView: View {
 
     private var navBar: some View {
         HStack(spacing: 10) {
-            Button("Close", role: .cancel) { dismiss() }
-            Spacer()
-            if preset != nil {
-                Button {
-                    launchSelected()
-                } label: {
-                    Text(usePrebuilt ? "Enter World →" : "Build & Enter →")
-                        .bold()
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(Theme.onAccent)
+            if let p = preset {
+                Text(p.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.fg)
+                    .lineLimit(1)
             }
+            Spacer()
+            Button {
+                launchSelected()
+            } label: {
+                Text(usePrebuilt ? "Enter World →" : "Build & Enter →")
+                    .bold()
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .foregroundStyle(Theme.onAccent)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
+        .background(Theme.bg.opacity(0.96))
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func launchSelected() {

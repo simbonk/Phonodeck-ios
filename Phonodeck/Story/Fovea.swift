@@ -638,6 +638,34 @@ enum Fovea {
             }
         }
 
+        // 4c. Omnipresent voice system(s) (e.g. ship's computer or station AI available in every room):
+        //     full persona card when addressed directly, compact 1-line anchor otherwise so it never interrupts casually.
+        if !a.omnipresentCast.isEmpty {
+            let addressedLower = Set(([talkTo ?? "", also] + commsSpeakers).map { $0.lowercased() }.filter { !$0.isEmpty })
+            var activeLines: [String] = []
+            var standbyNames: [String] = []
+            for comp in a.omnipresentCast {
+                let pr = Cards.pronoun(comp.name, in: a)
+                if addressedLower.contains(comp.name.lowercased()) {
+                    var line = comp.name
+                    if !comp.role.isEmpty { line += " (\(comp.role))" }
+                    if !pr.isEmpty { line += ", \(pr)" }
+                    line += " [voice system audible in every room—no physical body]:"
+                    if !comp.desc.isEmpty { line += " " + clip(comp.desc, 140) }
+                    if !comp.voice.isEmpty { line += " Voice: " + clip(comp.voice, 110) + "." }
+                    if !comp.wants.isEmpty { line += " Focus: " + clip(comp.wants, 110) + "." }
+                    activeLines.append("- " + line)
+                } else {
+                    standbyNames.append(pr.isEmpty ? comp.name : "\(comp.name) (\(pr))")
+                }
+            }
+            if !activeLines.isEmpty {
+                sections.append("## VOICE SYSTEM IN THIS ROOM (AUDIBLE EVERYWHERE — ANSWER DIRECTLY IN ITS OWN VOICE)\n" + activeLines.joined(separator: "\n"))
+            } else if !standbyNames.isEmpty {
+                sections.append("Ambient voice system available in every room (speaks ONLY if addressed or triggered): " + standbyNames.joined(separator: "; ") + ".")
+            }
+        }
+
         // 5. Guided Inquiry Mode ground truth (exact outfits, sightlines, ties, object cards, or recalled dialogue).
         let cleanInquiry = inquirySections.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if !cleanInquiry.isEmpty {

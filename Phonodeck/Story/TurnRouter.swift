@@ -152,7 +152,7 @@ enum TurnRouter {
         let hasWhereabouts = !a.whereabouts.isEmpty
         let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() })
         let pool: [LoreEntry] = a.cast.filter { c in
-            !c.isPlayer && (includeElsewhere || !hasWhereabouts || hereNames.contains(c.name.lowercased()))
+            !c.isPlayer && (c.omnipresent || includeElsewhere || !hasWhereabouts || hereNames.contains(c.name.lowercased()))
         }
         guard !pool.isEmpty else { return nil }
 
@@ -434,6 +434,7 @@ enum TurnRouter {
             return "- \(labelFor(w.name, in: a))" + (spot.isEmpty ? "" : ": \(Fovea.clip(spot, 50))")
         }
         let elsewhereNames = a.whereabouts.filter { $0.here == false }.map { labelFor($0.name, in: a) }
+        let omnipresentNames = a.omnipresentCast.map { labelFor($0.name, in: a) }
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
@@ -447,6 +448,9 @@ enum TurnRouter {
         PEOPLE HERE:
         \(inRoomLines.isEmpty ? "- (nobody)" : inRoomLines.joined(separator: "\n"))
         """
+        if !omnipresentNames.isEmpty {
+            prompt += "\nALWAYS AVAILABLE BY VOICE (audible in every room): " + omnipresentNames.joined(separator: "; ")
+        }
         if !elsewhereNames.isEmpty {
             prompt += "\nELSEWHERE: " + elsewhereNames.joined(separator: "; ")
         }
@@ -456,13 +460,16 @@ enum TurnRouter {
         let commsRule = (CastMap.hasComms(in: a) && !elsewhereNames.isEmpty)
             ? " If the player hails or speaks to someone in ELSEWHERE over ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"I radio Nadia\", \"Tala, report to engineering\"), put THAT person's exact name in \"to\"."
             : ""
+        let omniRule = !omnipresentNames.isEmpty
+            ? " If the player directly addresses a voice system in ALWAYS AVAILABLE BY VOICE (e.g. \"Computer, status report\" or \"Computer, locate Halvorsen\"), put THAT exact name in \"to\"."
+            : ""
         prompt += """
 
         ACTION: \(actionLine)
         SAID: \(saidLine)
 
         RULES:
-        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying to that person. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule) If the player is broadcasting over an open radio/weather channel or speaking directly to an external outsider, craft, flyer, pilot, or voice NOT listed in PEOPLE HERE or ELSEWHERE (including continuing an external broadcast from JUST SAID BEFORE THIS, e.g. "Attention flyer...", "take your craft down now..."), ALWAYS set "to": "nobody" — NEVER redirect an external broadcast onto someone in PEOPLE HERE!
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people, or "nobody"). Keep WAS TALKING WITH if they are simply replying to that person. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule)\(omniRule) If the player is broadcasting over an open radio/weather channel or speaking directly to an external outsider, craft, flyer, pilot, or voice NOT listed in PEOPLE HERE or ELSEWHERE (including continuing an external broadcast from JUST SAID BEFORE THIS, e.g. "Attention flyer...", "take your craft down now..."), ALWAYS set "to": "nobody" — NEVER redirect an external broadcast onto someone in PEOPLE HERE!
         - "about": exact name from PEOPLE HERE or ELSEWHERE ONLY if the player stays talking to "to" and asks them ABOUT a different named cast member (e.g. "what is that lady over there wearing?"). NEVER put the same person as "to" into "about", and NEVER map an unnamed outsider, stranger, pilot, or object onto a cast member—use "none" instead.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":

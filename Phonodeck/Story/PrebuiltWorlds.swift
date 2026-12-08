@@ -170,7 +170,8 @@ enum PrebuiltWorlds {
                 wears: sheet.wears,
                 voice: sheet.voice,
                 habit: sheet.habit,
-                depths: depths
+                depths: depths,
+                omnipresent: sheet.isOmnipresent
             ))
         }
         for room in compiledRooms {
@@ -215,8 +216,9 @@ enum PrebuiltWorlds {
                 ))
             }
         }
-        // Any cast card not yet placed in a room defaults to the starting room.
-        for c in castEntries where placedW.insert(c.name.lowercased()).inserted {
+        // Any physical cast card not yet placed in a room defaults to the starting room
+        // (omnipresent voice systems like a ship's computer have no physical room body).
+        for c in castEntries where !c.omnipresent && placedW.insert(c.name.lowercased()).inserted {
             let engaged = !engagedFirst
             if engaged { engagedFirst = true }
             whereabouts.append(Whereabout(
@@ -440,9 +442,10 @@ enum PrebuiltWorlds {
         wears: String,
         voice: String,
         habit: String,
-        depths: [String]
+        depths: [String],
+        omnipresent: Bool = false
     ) -> LoreEntry {
-        var c = LoreEntry(name: name, kind: .person, desc: desc, role: role, known: false, wants: wants)
+        var c = LoreEntry(name: name, kind: .person, desc: desc, role: role, known: false, wants: wants, omnipresent: omnipresent)
         c.privateLife = privateLife
         c.ties = ties
         c.looks = looks
@@ -595,6 +598,7 @@ enum PrebuiltWorlds {
                     a.coreFacts.removeAll { $0.hasPrefix(prefix) }
                     a.coreFacts.insert(pronFact, at: 0)
                 }
+                if sheet.isOmnipresent { a.lore[li].omnipresent = true }
                 if !sheet.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].role = sheet.role }
                 if !sheet.looks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].looks = sheet.looks }
                 if !sheet.wears.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { a.lore[li].wears = sheet.wears }

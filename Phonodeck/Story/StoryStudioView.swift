@@ -50,32 +50,31 @@ struct StoryStudioView: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case basics = "Basics"
-        case rooms = "Rooms"
-        case cast = "Cast"
-        case world = "World"
+        case placesPeople = "People"
         case plot = "Plot"
-        case realism = "Realism"
+        case details = "Details"
         var id: String { rawValue }
+    }
 
-        var icon: String {
-            switch self {
-            case .basics: return "doc.text"
-            case .rooms: return "square.split.2x2"
-            case .cast: return "person.2"
-            case .world: return "clock.badge.checkmark"
-            case .plot: return "flag"
-            case .realism: return "books.vertical"
-            }
-        }
+    enum PlacesSubTab: String, CaseIterable, Identifiable {
+        case rooms = "Rooms"
+        case cast = "Characters"
+        var id: String { rawValue }
+    }
+
+    enum DetailsSubTab: String, CaseIterable, Identifiable {
+        case clock = "Clock & Rules"
+        case facts = "Voice & Facts"
+        var id: String { rawValue }
     }
 
     private static let feelingChips = [
-        "Warm, nostalgic comfort",
-        "Tense, high-stakes teamwork",
-        "Mysterious, atmospheric noir",
-        "Cozy, bookish & unhurried",
-        "Hopeful sci-fi discovery",
-        "Gritty, deeply human camaraderie"
+        "Warm & nostalgic",
+        "High-stakes teamwork",
+        "Atmospheric noir",
+        "Cozy & unhurried",
+        "Hopeful sci-fi",
+        "Human camaraderie"
     ]
     private static let vibeChips = ["Cozy", "Tense", "Mysterious", "Whimsical", "Gritty", "Romantic", "Funny", "Epic", "Wholesome"]
     private static let playChips = ["Lots of dialogue", "Exploration", "Puzzles & clues", "Forgiving", "High stakes", "Short punchy replies"]
@@ -83,14 +82,20 @@ struct StoryStudioView: View {
 
     @State private var draft: Experience
     @State private var tab: Tab = .basics
+    @State private var placesSubTab: PlacesSubTab = .rooms
+    @State private var detailsSubTab: DetailsSubTab = .clock
     @State private var newFactText = ""
     @State private var statusBanner = ""
     @State private var expandedCharIDs: Set<UUID> = []
     @State private var expandedPoleIDs: Set<String> = []
     @State private var showingWizard = false
     @State private var showStyleSection = false
+    @State private var quickPitch = ""
     @State private var draftingWithAI = false
+    @State private var aiDraftStatus = ""
     @State private var aiDraftError = ""
+    @State private var aiDraftTask: Task<Void, Never>?
+    @State private var hasSavedDraft: Bool
 
     /// True when editing a user-owned saved draft (updates in place on Save); false when opening a
     /// built-in curated preset or a fresh blank world.
@@ -101,6 +106,10 @@ struct StoryStudioView: View {
     var onSave: ((Experience) -> Void)? = nil
     /// Called when the writer taps "Play World →". If nil, launches directly via `app.engine.create`.
     var onPlay: ((Experience, Bool) -> Void)? = nil
+
+    private var isBuiltInTemplate: Bool {
+        CuratedExperiences.all.contains { $0.id == draft.id }
+    }
 
     init(
         experience: Experience,
@@ -118,6 +127,7 @@ struct StoryStudioView: View {
         }
         copy.blueprint = bp
         _draft = State(initialValue: copy)
+        _hasSavedDraft = State(initialValue: isUserDraft)
         self.isUserDraft = isUserDraft
         self.openWizardInitially = openWizardInitially
         self.onSave = onSave
@@ -134,36 +144,32 @@ struct StoryStudioView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Tab.allCases) { t in
-                            let selected = tab == t
-                            Button {
-                                withAnimation(.easeOut(duration: 0.15)) { tab = t }
-                            } label: {
-                                Label(t.rawValue, systemImage: t.icon)
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(selected ? Theme.accent : Theme.panel, in: Capsule())
-                                    .overlay(Capsule().stroke(selected ? Theme.accent : Theme.line))
-                                    .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                Picker("Studio section", selection: $tab) {
+                    ForEach(Tab.allCases) { t in
+                        Text(t.rawValue).tag(t)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.bg)
 
                 if !statusBanner.isEmpty {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
+                        Image(systemName: "info.circle.fill")
                             .foregroundStyle(Theme.accent)
                         Text(statusBanner)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.fg)
                         Spacer()
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) { statusBanner = "" }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.bold())
+                                .foregroundStyle(Theme.dim)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -173,12 +179,32 @@ struct StoryStudioView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         switch tab {
-                        case .basics: basicsTab
-                        case .rooms: StoryRoomsTabView(draft: $draft)
-                        case .cast: castTab
-                        case .world: StoryWorldTabView(draft: $draft)
-                        case .plot: plotTab
-                        case .realism: realismTab
+                        case .basics:
+                            basicsTab
+                        case .placesPeople:
+                            Picker("People & Places", selection: $placesSubTab) {
+                                ForEach(PlacesSubTab.allCases) { sub in
+                                    Text(sub.rawValue).tag(sub)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            switch placesSubTab {
+                            case .rooms: StoryRoomsTabView(draft: $draft)
+                            case .cast: castTab
+                            }
+                        case .plot:
+                            plotTab
+                        case .details:
+                            Picker("World Details", selection: $detailsSubTab) {
+                                ForEach(DetailsSubTab.allCases) { sub in
+                                    Text(sub.rawValue).tag(sub)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            switch detailsSubTab {
+                            case .clock: StoryWorldTabView(draft: $draft)
+                            case .facts: realismTab
+                            }
                         }
                     }
                     .padding(16)
@@ -188,17 +214,20 @@ struct StoryStudioView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
             .background(Theme.bg)
-            .navigationTitle(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Build Your World" : draft.title)
+            .navigationTitle(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Story Studio" : draft.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close") {
+                        aiDraftTask?.cancel()
+                        dismiss()
+                    }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
                         showingWizard = true
                     } label: {
-                        Label("AI Wizard", systemImage: "wand.and.stars")
+                        Label("Create with AI", systemImage: "wand.and.stars")
                     }
                     if let url = app.library.exportFile(cleanedForExport()) {
                         ShareLink(item: url) {
@@ -213,7 +242,12 @@ struct StoryStudioView: View {
                     if next.dossier == nil { next.dossier = WorldDossier() }
                     if next.blueprint == nil { next.blueprint = WorldBlueprint() }
                     draft = next
-                    tab = !(next.blueprint?.rooms.isEmpty ?? true) ? .rooms : .world
+                    if !(next.blueprint?.rooms.isEmpty ?? true) {
+                        tab = .placesPeople
+                        placesSubTab = .rooms
+                    } else {
+                        tab = .basics
+                    }
                     withAnimation(.easeOut(duration: 0.2)) {
                         statusBanner = summary
                     }
@@ -223,6 +257,9 @@ struct StoryStudioView: View {
                 if openWizardInitially {
                     showingWizard = true
                 }
+            }
+            .onDisappear {
+                aiDraftTask?.cancel()
             }
             .safeAreaInset(edge: .bottom) { footerBar }
         }
@@ -234,7 +271,7 @@ struct StoryStudioView: View {
         VStack(alignment: .leading, spacing: 12) {
             aiQuickDraftCard
 
-            sectionHeader("Story Identity", subtitle: "Give your world a title and choose Guided Mission vs. Open World.")
+            sectionHeader("Story Identity", subtitle: "Give your world a title and choose Guided Adventure vs. Open Experience.")
             labeledField("Title", text: $draft.title, placeholder: "e.g. Midnight on the Orient Platform")
             labeledField("Author", text: $draft.author, placeholder: "Your name or pen name (shown when shared)")
 
@@ -254,10 +291,10 @@ struct StoryStudioView: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Guided Adventure (Mission, Poles & Climax)")
+                    Text("Guided Adventure (Mission, Beats & Climax)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.fg)
-                    Text(draft.simulator ? "Open Experience — pure atmosphere and freeform conversation, no mission pushes." : "Multi-room guided plot with clues, nudges, and an ending.")
+                    Text(draft.simulator ? "Open Experience — pure atmosphere and freeform conversation, no mission pushes." : "Multi-room guided plot with story beats, clues, and an ending.")
                         .font(.caption)
                         .foregroundStyle(Theme.dim)
                 }
@@ -268,14 +305,8 @@ struct StoryStudioView: View {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
 
             VStack(alignment: .leading, spacing: 6) {
-                labeledField("Core Feeling", text: $draft.feeling, placeholder: "e.g. Warm, nostalgic comfort or tense sci-fi command")
-                FlowLayout(spacing: 6) {
-                    ForEach(Self.feelingChips, id: \.self) { chip in
-                        Chip(text: chip, selected: draft.feeling.caseInsensitiveCompare(chip) == .orderedSame) {
-                            draft.feeling = chip
-                        }
-                    }
-                }
+                labeledField("Mood / Feeling", text: $draft.feeling, placeholder: "e.g. Warm & nostalgic, Hopeful sci-fi")
+                chipToggleRow(Self.feelingChips, binding: $draft.feeling)
             }
 
             labeledField("World & Era", text: $draft.world, placeholder: "e.g. Vienna Westbahnhof, October 1928")
@@ -335,49 +366,63 @@ struct StoryStudioView: View {
     private var aiQuickDraftCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "wand.and.stars")
+                Image(systemName: "sparkles")
                     .foregroundStyle(Theme.accent)
-                Text("Let AI Fill Your Story Buckets")
+                Text("Quick AI Draft")
                     .font(.subheadline.bold())
                     .foregroundStyle(Theme.fg)
-            }
-            Text("Type a quick pitch below and draft locally on-device, OR copy the full prompt for Claude/Gemini/ChatGPT and paste the JSON skeleton right back in.")
-                .font(.caption)
-                .foregroundStyle(Theme.dim)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Button {
+                Spacer()
+                Button("Use Claude / ChatGPT") {
                     showingWizard = true
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+            }
+
+            TextField("Type a 1–2 sentence story idea (setting, cast, mood)…", text: $quickPitch, axis: .vertical)
+                .font(.callout)
+                .lineLimit(2...4)
+                .padding(10)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                .disabled(draftingWithAI)
+
+            if draftingWithAI {
+                HStack(spacing: 8) {
+                    HoloCore(size: 18)
+                    Text(aiDraftStatus.isEmpty ? "Drafting your world on-device…" : aiDraftStatus)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.fg)
+                    Spacer()
+                    Button("Cancel", role: .cancel) {
+                        aiDraftTask?.cancel()
+                        aiDraftTask = nil
+                        draftingWithAI = false
+                        aiDraftStatus = ""
+                    }
+                    .font(.caption.bold())
+                    .buttonStyle(.bordered)
+                }
+                .padding(.top, 2)
+            } else {
+                Button {
+                    aiDraftTask = Task { await draftLocallyWithAI() }
                 } label: {
-                    Label("Prompt / Paste JSON", systemImage: "doc.on.doc")
+                    Label("Draft On-Device", systemImage: "sparkles")
                         .font(.caption.bold())
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 7)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
                 .foregroundStyle(Theme.onAccent)
+                .disabled(!app.store.hasLanguageModel)
+            }
 
-                Button {
-                    Task { await draftLocallyWithAI() }
-                } label: {
-                    if draftingWithAI {
-                        HStack(spacing: 6) {
-                            HoloCore(size: 16)
-                            Text("Drafting…").font(.caption.bold())
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                    } else {
-                        Label("Draft On-Device", systemImage: "sparkles")
-                            .font(.caption.bold())
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(draftingWithAI || !app.store.hasLanguageModel)
+            if !app.store.hasLanguageModel {
+                Text("Download a storyteller in the Downloads tab to draft on-device, or tap \"Use Claude / ChatGPT\" above.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.dim)
             }
 
             if !aiDraftError.isEmpty {
@@ -412,21 +457,28 @@ struct StoryStudioView: View {
         }
     }
 
-    /// Uses the on-device LLM to fill blank/partial Studio buckets from whatever pitch or feeling
+    /// Uses the on-device LLM to fill blank/partial Studio fields from whatever pitch or mood
     /// the author typed, keeping the prompt compact and explicitly showing the exact JSON schema.
     private func draftLocallyWithAI() async {
         guard !draftingWithAI, app.store.hasLanguageModel else { return }
         draftingWithAI = true
         aiDraftError = ""
-        defer { draftingWithAI = false }
+        aiDraftStatus = "Drafting setting, cast & rooms…"
+        defer {
+            draftingWithAI = false
+            aiDraftStatus = ""
+            aiDraftTask = nil
+        }
 
         let modeStr = draft.simulator ? "open-ended cozy hangout (no plot or ticking clock)" : "guided multi-room adventure with a clear mission"
+        let trimmedPitch = quickPitch.trimmingCharacters(in: .whitespacesAndNewlines)
         let seedLines = [
+            trimmedPitch.isEmpty ? nil : "Story Idea: \(trimmedPitch)",
             draft.title.isEmpty ? nil : "Title: \(draft.title)",
             draft.feeling.isEmpty ? nil : "Feeling: \(draft.feeling)",
             draft.world.isEmpty ? nil : "World/Era: \(draft.world)",
             draft.who.isEmpty ? nil : "Player Role: \(draft.who)",
-            draft.describe.isEmpty ? nil : "Pitch: \(draft.describe)",
+            draft.describe.isEmpty ? nil : "Premise: \(draft.describe)",
             draft.goal.isEmpty ? nil : "Goal: \(draft.goal)"
         ].compactMap { $0 }
         let seedBlock = seedLines.isEmpty
@@ -470,11 +522,13 @@ struct StoryStudioView: View {
                 prompt: prompt,
                 options: .init(maxTokens: 780, temperature: 0.65, repetitionPenalty: 1.08)
             )
+            guard !Task.isCancelled else { return }
+            aiDraftStatus = "Applying draft to Story Studio…"
             let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
             let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
             let m = JSONExtract.plainKeys(obj)
             guard !m.isEmpty else {
-                aiDraftError = "The on-device model returned an incomplete draft. Try tapping Draft On-Device again, or use Prompt / Paste JSON."
+                aiDraftError = "The on-device model returned an incomplete draft. Try tapping Draft On-Device again, or use Claude / ChatGPT above."
                 return
             }
 
@@ -651,7 +705,7 @@ struct StoryStudioView: View {
 
     private var realismTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionHeader("Paint Realism for the Phonodeck", subtitle: "Give the storyteller concrete period vocabulary, historical or technical facts, and director notes so replies stay authentic instead of generic.")
+            sectionHeader("Era Voice & World Facts", subtitle: "Give the storyteller authentic period speech, tone notes, and concrete world facts so characters sound grounded in this setting.")
 
             labeledEditor(
                 "Period Voice & Vocabulary (injected every turn)",
@@ -828,14 +882,35 @@ struct StoryStudioView: View {
                 }
             )
         }
+        let omniBinding = Binding<Bool>(
+            get: {
+                let list = draft.dossier?.characters ?? []
+                return list.indices.contains(idx) ? list[idx].isOmnipresent : false
+            },
+            set: { val in
+                var d = draft.dossier ?? WorldDossier()
+                if d.characters.indices.contains(idx) {
+                    d.characters[idx].omnipresent = val
+                    if val && d.characters[idx].room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        d.characters[idx].room = "Every room"
+                    }
+                    draft.dossier = d
+                }
+            }
+        )
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
             labeledField("Name", text: bind(\.name), placeholder: "e.g. Corporal Alfie Briggs")
             labeledField("Role", text: bind(\.role), placeholder: "e.g. Section Corporal at Periscope Post")
             labeledField("Pronouns", text: bind(\.pronouns), placeholder: "he/him, she/her, or they/them")
-            labeledField("Starting Room", text: bind(\.room), placeholder: "e.g. Snag Trench Fire-Bay")
-            labeledField("Looks", text: bind(\.looks), placeholder: "Age, build, expression, distinctive details")
-            labeledField("Uniform / Wears", text: bind(\.wears), placeholder: "Exact kit, uniform, insignia, gear")
+            Toggle("Voice available in every room (e.g. Ship's Computer)", isOn: omniBinding)
+                .font(.caption.weight(.semibold))
+                .tint(Theme.accent)
+            if !omniBinding.wrappedValue {
+                labeledField("Starting Room", text: bind(\.room), placeholder: "e.g. Snag Trench Fire-Bay")
+                labeledField("Looks", text: bind(\.looks), placeholder: "Age, build, expression, distinctive details")
+                labeledField("Uniform / Wears", text: bind(\.wears), placeholder: "Exact kit, uniform, insignia, gear")
+            }
             labeledField("Voice & Accent", text: bind(\.voice), placeholder: "e.g. Dry gravelly Northern English Sunderland accent")
             labeledField("Habit", text: bind(\.habit), placeholder: "Small physical tell or mannerism")
             labeledField("Wants", text: bind(\.wants), placeholder: "What drives them in this scene")
@@ -861,15 +936,19 @@ struct StoryStudioView: View {
         }
     }
 
-    // MARK: - Tab 4: Story Poles Blueprint
+    // MARK: - Tab 3: Plot & Story Beats
 
     private var plotTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Story Poles & Climax", subtitle: "Shape each room's surface hook, hidden breakthrough, unlock trigger, and next-step pull—then playtest to hone the feel.")
+            sectionHeader("Story Beats & Climax", subtitle: "Shape each room's opening hook, unlock trigger, hidden breakthrough, and next-step lead—then playtest to hone the feel.")
 
             if draft.caseBoard == nil {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("This experience is currently open-ended with no Story Poles.")
+                    Text(
+                        draft.simulator
+                            ? "Open Experience mode is on — freeform play with no scripted plot. Switch to Guided Adventure to add story beats."
+                            : "Guided Adventure is on — add your first story beat below (or switch to Open Experience in Basics)."
+                    )
                         .font(.callout)
                         .foregroundStyle(Theme.dim)
                     Button {
@@ -895,7 +974,7 @@ struct StoryStudioView: View {
                             signpost: ""
                         )
                     } label: {
-                        Label("Add a Story Poles Mission", systemImage: "map.fill")
+                        Label(draft.simulator ? "Switch to Guided & Add Story Beat" : "Add First Story Beat", systemImage: "flag.fill")
                             .font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -910,7 +989,7 @@ struct StoryStudioView: View {
                 labeledField("Signpost (where to start)", text: boardBinding(\.signpost), placeholder: "e.g. Start with Captain Halstead, then north to Fire-Bay, then east to Sap")
                 labeledEditor("Finale Prompt (climax resolution)", text: boardBinding(\.finalePrompt), placeholder: "How the mission resolves once all leads come together", lines: 2...6)
 
-                Caps(text: "Plot Points (\(board.clues.count))", color: Theme.accent).padding(.top, 4)
+                Caps(text: "Story Beats (\(board.clues.count))", color: Theme.accent).padding(.top, 4)
 
                 ForEach(board.clues) { clue in
                     let isOpen = expandedPoleIDs.contains(clue.id)
@@ -961,7 +1040,7 @@ struct StoryStudioView: View {
                     }
                     b.clues.append(CaseClue(
                         id: newID,
-                        title: "Plot Point \(n)",
+                        title: "Story Beat \(n)",
                         hook: "",
                         detail: "",
                         sourceKind: .person,
@@ -975,7 +1054,7 @@ struct StoryStudioView: View {
                     draft.caseBoard = b
                     expandedPoleIDs.insert(newID)
                 } label: {
-                    Label("Add Story Pole", systemImage: "plus.circle")
+                    Label("Add Story Beat", systemImage: "plus.circle")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
@@ -1014,11 +1093,11 @@ struct StoryStudioView: View {
             Divider()
             labeledField("Title", text: bind(\.title), placeholder: "e.g. Snag Trench Fire-Bay: The Shuttered Lamp")
             labeledField("Room", text: bind(\.room), placeholder: "Exact room name")
-            labeledField("Specialist Character", text: bind(\.sourceName), placeholder: "Character who delivers this beat")
-            labeledEditor("Stage A · Surface Hook (what's visible on arrival)", text: bind(\.hook), placeholder: "What the player sees/hears before solving the beat", lines: 2...5)
-            labeledEditor("Stage C · Hidden Breakthrough (revealed on unlock)", text: bind(\.detail), placeholder: "Exact concrete discovery spoken aloud", lines: 2...6)
-            labeledField("Stage B · Unlock Trigger", text: bind(\.trigger), placeholder: "What the player asks or does to unlock it")
-            labeledEditor("Stage D · Next-Step Pull", text: bind(\.pull), placeholder: "Where the character points the player next", lines: 2...4)
+            labeledField("Character or Object", text: bind(\.sourceName), placeholder: "Character or item that delivers this beat")
+            labeledEditor("Opening Hook (visible on arrival)", text: bind(\.hook), placeholder: "What the player sees/hears before solving the beat", lines: 2...5)
+            labeledField("Unlock Trigger", text: bind(\.trigger), placeholder: "What the player asks or does to unlock it")
+            labeledEditor("Breakthrough (revealed on unlock)", text: bind(\.detail), placeholder: "Exact concrete discovery spoken aloud", lines: 2...6)
+            labeledEditor("Next-Step Lead", text: bind(\.pull), placeholder: "Where the character points the player next", lines: 2...4)
 
             HStack {
                 Spacer()
@@ -1029,7 +1108,7 @@ struct StoryStudioView: View {
                     draft.caseBoard = b
                     expandedPoleIDs.remove(removed.id)
                 } label: {
-                    Label("Remove Pole", systemImage: "trash")
+                    Label("Remove Beat", systemImage: "trash")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
@@ -1039,42 +1118,71 @@ struct StoryStudioView: View {
 
     // MARK: - Footer & Helpers
 
-    private var canPlay: Bool {
-        app.store.hasLanguageModel &&
-        (!draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-         !draft.describe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-         !draft.world.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    private var playBlockerReason: String? {
+        if !app.store.hasLanguageModel {
+            return "Download a storyteller in the Downloads tab to play."
+        }
+        let hasBasics = !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !draft.describe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !draft.world.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasBasics {
+            return "Add a title or short premise in Basics to play."
+        }
+        return nil
+    }
+
+    private var canPlay: Bool { playBlockerReason == nil }
+
+    private var saveButtonLabel: String {
+        if hasSavedDraft { return "Save" }
+        if isBuiltInTemplate { return "Save Copy" }
+        return "Save Draft"
     }
 
     private var footerBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                saveDraftCopy()
-            } label: {
-                Label(isUserDraft ? "Save" : "Save Copy", systemImage: "square.and.arrow.down")
-                    .font(.subheadline.weight(.semibold))
+        VStack(spacing: 6) {
+            if let reason = playBlockerReason {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.dim)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .buttonStyle(.bordered)
+            HStack(spacing: 10) {
+                Button {
+                    saveDraftCopy()
+                } label: {
+                    Label(saveButtonLabel, systemImage: "square.and.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
 
-            Spacer()
+                Spacer()
 
-            Button {
-                playCurrentDraft()
-            } label: {
-                Text("Play World →")
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(canPlay ? Theme.accent : Theme.panel, in: Capsule())
-                    .overlay(Capsule().stroke(canPlay ? Theme.accent : Theme.line))
-                    .foregroundStyle(canPlay ? Theme.onAccent : Theme.dim)
+                Button {
+                    if let reason = playBlockerReason {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            statusBanner = reason
+                            if app.store.hasLanguageModel { tab = .basics }
+                        }
+                    } else {
+                        playCurrentDraft()
+                    }
+                } label: {
+                    Text("Play World →")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(canPlay ? Theme.accent : Theme.panel, in: Capsule())
+                        .overlay(Capsule().stroke(canPlay ? Theme.accent : Theme.line))
+                        .foregroundStyle(canPlay ? Theme.onAccent : Theme.dim)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .disabled(!canPlay)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .background(Theme.bg.opacity(0.96))
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func playCurrentDraft() {
@@ -1118,7 +1226,7 @@ struct StoryStudioView: View {
 
     private func saveDraftCopy() {
         var copy = cleanedForUse()
-        if !isUserDraft {
+        if !hasSavedDraft {
             if copy.basePrebuiltID == nil && PrebuiltWorlds.hasPrebuilt(copy.id) {
                 copy.basePrebuiltID = copy.id
             }
@@ -1129,11 +1237,12 @@ struct StoryStudioView: View {
         }
         let saved = app.library.saveExperience(copy)
         draft = saved
+        hasSavedDraft = true
         if draft.dossier == nil { draft.dossier = WorldDossier() }
         if draft.blueprint == nil { draft.blueprint = WorldBlueprint() }
         onSave?(saved)
         withAnimation(.easeOut(duration: 0.2)) {
-            statusBanner = isUserDraft ? "Saved \"\(saved.title)\"" : "Saved \"\(saved.title)\" to Your Stories"
+            statusBanner = "Saved \"\(saved.title)\""
         }
     }
 

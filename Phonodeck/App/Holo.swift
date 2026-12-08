@@ -209,13 +209,24 @@ struct Chip: View {
 
     var body: some View {
         Button(action: action) {
-            Text(text)
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
-                .background(selected ? Theme.accent : Theme.panel, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: suggested && !selected ? [4, 3] : [])))
+            HStack(spacing: 5) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.bold())
+                }
+                Text(text)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
+            .background(selected ? Theme.accent : Theme.panel, in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    selected ? Theme.accent : Theme.accent.opacity(0.32),
+                    style: StrokeStyle(lineWidth: selected ? 1.5 : 1, dash: suggested && !selected ? [4, 3] : [])
+                )
+            )
         }
         .buttonStyle(.plain)
     }

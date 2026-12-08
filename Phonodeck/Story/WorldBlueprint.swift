@@ -849,6 +849,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
                 $0.name.caseInsensitiveCompare(clean) == .orderedSame
                     || Cards.first($0.name).caseInsensitiveCompare(Cards.first(clean)) == .orderedSame
             }
+            if sheet?.isOmnipresent == true { return }
             var npc = Thing(kind: .person, name: sheet?.name.isEmpty == false ? sheet!.name : clean, icon: "")
             npc.wearing = sheet?.wears ?? ""
             npc.doing = doing.isEmpty ? (sheet?.wants ?? "") : doing
@@ -867,7 +868,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         for p in people {
             addNPC(name: p.name, zone: p.zone, facing: p.facing, doing: p.doing, holding: p.holding, x: p.x, y: p.y)
         }
-        for sheet in castSheets where sheet.room.caseInsensitiveCompare(room.name) == .orderedSame {
+        for sheet in castSheets where !sheet.isOmnipresent && sheet.room.caseInsensitiveCompare(room.name) == .orderedSame {
             addNPC(name: sheet.name, zone: "the centre", facing: includePlayer ? "you" : "the door", doing: sheet.wants, holding: [], x: nil, y: nil)
         }
 
@@ -1037,6 +1038,7 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
            - Match the real-world scale of the setting (typically 3–8 characters).
            - NEVER leave a normally busy opening room eerily empty with just one NPC! A starship bridge, tavern, train platform, hospital ER, courtroom, or command center should open with a realistic number of people (typically 2–4 in the opening room: 1–2 primary leads plus 1–2 supporting watch officers, staff, or patrons at their real stations doing quiet ongoing work). Conversely, an intentionally solitary setting (a lighthouse study, a locked cellar) can have 1–2 people.
            - **REQUIRED pronouns on EVERY character (and default `playerPronouns`):** Always set explicit `"pronouns"` (`"he/him"`, `"she/her"`, or `"they/them"`) on EVERY character in `dossier.characters`, and keep their `looks`, `habit`, `backstory`, and `ties` 100% consistent with those pronouns so voice casting and narration never guess or flip gender. Also set top-level `"playerPronouns"` (use `"they/them"` for an open-identity protagonist, or `"he/him"` / `"she/her"` if the story casts a specific protagonist; if the player sets their own pronouns in Phonodeck Settings, the engine overrides this automatically).
+           - **Era-appropriate Ship / Facility Computer character (`"omnipresent": true`):** Depending on the year and setting, if this world naturally has a voice-interactive computer or AI (e.g., a sci-fi starship, orbital station, cyberpunk building, or modern smart facility—NEVER historical settings like 1916 trenches or 1928 Vienna), include it as its own character in `dossier.characters` with `"omnipresent": true`, `"room": "Every room"`, explicit `"pronouns"` (e.g. `"she/her"`), and a distinct `"voice"` (e.g. `"Crisp, calm, measured synthetic alto"`). That gives the computer its own dedicated voice and lets the player speak to it from ANY room! Do NOT place omnipresent AI characters in `blueprint.rooms[].people` (they have no physical body on a room floorplan).
            - Give every character concrete looks, clothes, voice quality, one physical habit, private backstory, and exact starting `room`.
         3. PREBUILT ROOMS WITH ACCURATE, DETAILED LAYOUTS (`blueprint.rooms` — REQUIRED for instant ~3s launch!):
            - Include EVERY room in the story (mark the opening room `isStartingRoom: true`) with exact `name` matching `dossier.characters[].room` and `caseBoard.clues[].room`.

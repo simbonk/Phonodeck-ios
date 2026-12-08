@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-07-ai-polish-v35"
+    static let build = "build 2026-12-07-ai-polish-v36"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2546,14 +2546,16 @@ final class StoryEngine {
             }
             return input.localizedCaseInsensitiveContains(Cards.first(name))
         }
+        let omnipresentNames = a.omnipresentCast.map(\.name)
+        let mentionsOmnipresent = a.omnipresentCast.contains { Cards.mentions($0, in: input) }
         if let pureCommsTarget {
             decision.commsTo = pureCommsTarget
-        } else if herePeople.count == 1 && elsewherePeople.isEmpty {
+        } else if herePeople.count == 1 && elsewherePeople.isEmpty && omnipresentNames.isEmpty {
             decision.to = herePeople[0]
-        } else if herePeople.isEmpty && !TurnRouter.hasCommsCue(input) && !mentionsAwayPerson {
-            // Alone in the room with no comms cue and nobody elsewhere named: skip Q2 in 0 ms.
+        } else if herePeople.isEmpty && !TurnRouter.hasCommsCue(input) && !mentionsAwayPerson && !mentionsOmnipresent {
+            // Alone in the room with no comms cue, nobody elsewhere named, and no omnipresent voice addressed: skip Q2 in 0 ms.
             decision.to = ""
-        } else if !herePeople.isEmpty || !elsewherePeople.isEmpty {
+        } else if !herePeople.isEmpty || !elsewherePeople.isEmpty || !omnipresentNames.isEmpty {
             let whoPrompt = TurnRouter.whoPrompt(in: a, input: input, parts: parts, lastReply: lastReply)
             let w0 = Date()
             let whoRaw = (try? await llm.complete(
@@ -2563,7 +2565,7 @@ final class StoryEngine {
                     maxTokens: 100,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
-                    grammar: JSONGrammar.whoCheck(people: herePeople, allPeople: allPeople)
+                    grammar: JSONGrammar.whoCheck(people: herePeople + omnipresentNames, allPeople: allPeople + omnipresentNames)
                 )
             )) ?? ""
             noteQ("turn", "Who are you talking to?", whoRaw, since: w0)
@@ -4433,8 +4435,11 @@ final class StoryEngine {
             // the previous reply didn't ask you a spoken question, nudge them to show real curiosity.
             // Skip during mission climax, early-action warning, or fresh mission lead briefings so
             // briefings stay crisp and finales resolve completely instead of stopping to chat.
-            let someoneHere = !partnerNow.isEmpty || a.whereabouts.contains(where: { $0.here != false })
-            let aloneNoVoice = !someoneHere && commsSpeakersThisTurn.isEmpty && returnersThisTurn.isEmpty
+            let addressingOmnipresent = a.omnipresentCast.contains {
+                $0.name.caseInsensitiveCompare(read?.to ?? "") == .orderedSame
+            }
+            let someoneHere = (!partnerNow.isEmpty && !addressingOmnipresent) || a.whereabouts.contains(where: { $0.here != false })
+            let aloneNoVoice = !someoneHere && !addressingOmnipresent && commsSpeakersThisTurn.isEmpty && returnersThisTurn.isEmpty
             if aloneNoVoice {
                 let hasLocalObjectPole: Bool = {
                     guard let next = a.caseBoard?.nextClue, !next.discovered, next.sourceKind != .person else { return false }
@@ -8335,7 +8340,7 @@ final class StoryEngine {
         guard !quotesWithCtx.isEmpty else { return [] }
         let commsNames = Set(commsSpeakersThisTurn.map { $0.lowercased() })
         let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNames)
-        let present = a.cast.filter { !$0.isPlayer && hereNames.contains($0.name.lowercased()) }
+        let present = a.cast.filter { !$0.isPlayer && ($0.omnipresent || hereNames.contains($0.name.lowercased())) }
         let people = present.isEmpty ? a.cast.filter { !$0.isPlayer } : present
         guard people.count >= 2 else {
             let only = people.first?.name ?? defaultSpeaker

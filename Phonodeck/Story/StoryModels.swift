@@ -16,6 +16,9 @@ struct WorldDossier: Codable, Hashable, Sendable {
         var role: String = ""
         var pronouns: String = ""
         var room: String = ""
+        /// True for a ship/station/building computer or voice AI available in every room
+        /// with its own voice (no physical body on a room floorplan).
+        var omnipresent: Bool = false
         var looks: String = ""
         var wears: String = ""
         var voice: String = ""
@@ -24,12 +27,20 @@ struct WorldDossier: Codable, Hashable, Sendable {
         var backstory: String = ""
         var ties: String = ""
 
+        /// True when explicitly marked `omnipresent` or assigned to "Every room" / "Everywhere".
+        var isOmnipresent: Bool {
+            if omnipresent { return true }
+            let r = room.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return r == "everywhere" || r == "every room" || r == "all rooms" || r == "shipwide" || r == "stationwide" || r == "buildingwide"
+        }
+
         init(
             id: UUID = UUID(),
             name: String = "",
             role: String = "",
             pronouns: String = "",
             room: String = "",
+            omnipresent: Bool = false,
             looks: String = "",
             wears: String = "",
             voice: String = "",
@@ -43,6 +54,7 @@ struct WorldDossier: Codable, Hashable, Sendable {
             self.role = role
             self.pronouns = pronouns
             self.room = room
+            self.omnipresent = omnipresent
             self.looks = looks
             self.wears = wears
             self.voice = voice
@@ -52,14 +64,16 @@ struct WorldDossier: Codable, Hashable, Sendable {
             self.ties = ties
         }
         enum CodingKeys: String, CodingKey {
-            case id, name, role, pronouns, room, looks, wears, voice, habit, wants, backstory, ties
+            case id, name, role, pronouns, room, omnipresent, looks, wears, voice, habit, wants, backstory, ties
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             func s(_ k: CodingKeys) -> String { (try? c.decodeIfPresent(String.self, forKey: k)) ?? "" }
             id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
-            name = s(.name); role = s(.role); pronouns = s(.pronouns); room = s(.room); looks = s(.looks); wears = s(.wears)
+            name = s(.name); role = s(.role); pronouns = s(.pronouns); room = s(.room)
+            omnipresent = (try? c.decodeIfPresent(Bool.self, forKey: .omnipresent)) ?? false
+            looks = s(.looks); wears = s(.wears)
             voice = s(.voice); habit = s(.habit); wants = s(.wants); backstory = s(.backstory); ties = s(.ties)
         }
     }
@@ -279,16 +293,19 @@ struct LoreEntry: Codable, Hashable, Identifiable {
     var voice = ""
     var habit = ""
     var isPlayer = false
+    /// True for a ship/station/building computer or voice AI available in every room
+    /// with its own voice (no physical body on a room floorplan).
+    var omnipresent = false
     /// The player wrote or edited this entry; their words always win.
     var byPlayer = false
     /// The turn it was last updated in play.
     var updatedTurn: Int?
 
-    init(name: String, kind: Kind, desc: String = "", role: String = "", known: Bool = true, wants: String = "", isPlayer: Bool = false) {
-        self.name = name; self.kind = kind; self.desc = desc; self.role = role; self.known = known; self.wants = wants; self.isPlayer = isPlayer
+    init(name: String, kind: Kind, desc: String = "", role: String = "", known: Bool = true, wants: String = "", isPlayer: Bool = false, omnipresent: Bool = false) {
+        self.name = name; self.kind = kind; self.desc = desc; self.role = role; self.known = known; self.wants = wants; self.isPlayer = isPlayer; self.omnipresent = omnipresent
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, kind, desc, role, known, wants, privateLife, ties, depths, said, looks, wears, voice, habit, isPlayer, byPlayer, updatedTurn }
+    enum CodingKeys: String, CodingKey { case id, name, kind, desc, role, known, wants, privateLife, ties, depths, said, looks, wears, voice, habit, isPlayer, omnipresent, byPlayer, updatedTurn }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
@@ -307,6 +324,7 @@ struct LoreEntry: Codable, Hashable, Identifiable {
         voice = (try? c.decodeIfPresent(String.self, forKey: .voice)) ?? ""
         habit = (try? c.decodeIfPresent(String.self, forKey: .habit)) ?? ""
         isPlayer = (try? c.decodeIfPresent(Bool.self, forKey: .isPlayer)) ?? false
+        omnipresent = (try? c.decodeIfPresent(Bool.self, forKey: .omnipresent)) ?? false
         byPlayer = (try? c.decodeIfPresent(Bool.self, forKey: .byPlayer)) ?? false
         updatedTurn = try? c.decodeIfPresent(Int.self, forKey: .updatedTurn)
     }
@@ -566,6 +584,8 @@ struct Adventure: Codable, Identifiable, Hashable {
     var isShort: Bool { minutes <= 15 }
     /// The people of the story, besides the player.
     var cast: [LoreEntry] { lore.filter { $0.kind == .person && !$0.isPlayer } }
+    /// Omnipresent voice-only characters (e.g. a ship's computer or station AI available in every room).
+    var omnipresentCast: [LoreEntry] { cast.filter(\.omnipresent) }
 
     init(setup: Experience, title: String, minutes: Int) {
         self.setup = setup; self.title = title; self.minutes = minutes

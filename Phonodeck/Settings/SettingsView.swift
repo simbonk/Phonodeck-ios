@@ -88,7 +88,7 @@ struct SettingsView: View {
 
         Section {
             Toggle("Two-step turns (Do, then say)", isOn: $doThenSay)
-            LabeledContent("Hands-free send phrase") {
+            LabeledContent("Send phrase") {
                 HStack(spacing: 8) {
                     TextField("make it so", text: $sendPhrase)
                         .multilineTextAlignment(.trailing)
@@ -110,31 +110,29 @@ struct SettingsView: View {
         }
 
         Section {
-            Picker("Turn routing", selection: Binding(
-                get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
-                set: { turnRoutingMode = $0.rawValue }
-            )) {
-                ForEach(TurnRouter.RoutingMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
+            DisclosureGroup("Developer tools") {
+                Picker("Turn routing", selection: Binding(
+                    get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
+                    set: { turnRoutingMode = $0.rawValue }
+                )) {
+                    ForEach(TurnRouter.RoutingMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
-            }
-            NavigationLink {
-                TestRunView()
-            } label: {
-                HStack {
-                    Text("Overnight playtests")
-                    Spacer()
-                    if TestRunner.shared.isRunning {
-                        Text("Running…").font(.caption).foregroundStyle(Theme.accent)
-                    } else if GeminiJudge.isActive {
-                        Text("Gemini on").font(.caption).foregroundStyle(.secondary)
+                NavigationLink {
+                    TestRunView()
+                } label: {
+                    HStack {
+                        Text("Overnight playtests")
+                        Spacer()
+                        if TestRunner.shared.isRunning {
+                            Text("Running…").font(.caption).foregroundStyle(Theme.accent)
+                        } else if GeminiJudge.isActive {
+                            Text("Gemini on").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
-        } header: {
-            Text("Advanced & Playtesting")
-        } footer: {
-            Text("Automatic (recommended) uses step-by-step questions on MLX models for accurate movement, targeting, and items, and a single pass on GGUF models for speed. Overnight playtests run automated sessions across Phonodeck's worlds and generate a morning report.")
         }
     }
 
