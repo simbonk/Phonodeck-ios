@@ -439,8 +439,8 @@ enum ReadChecks {
             // Adaptive routing mode selection (Individual recommended default, Auto MLX/GGUF split, Combined).
             check(!TurnRouter.usesCombined(mode: .individual, isGGUF: false) && !TurnRouter.usesCombined(mode: .individual, isGGUF: true),
                   "TurnRouter.usesCombined(.individual) must always be false")
-            check(!TurnRouter.usesCombined(mode: .auto, isGGUF: false) && TurnRouter.usesCombined(mode: .auto, isGGUF: true),
-                  "TurnRouter.usesCombined(.auto) must use individual for MLX and combined for GGUF")
+            check(!TurnRouter.usesCombined(mode: .auto, isGGUF: false) && !TurnRouter.usesCombined(mode: .auto, isGGUF: true),
+                  "TurnRouter.usesCombined(.auto) must default to step-by-step for both MLX and GGUF for reliable room moves")
             check(TurnRouter.usesCombined(mode: .combined, isGGUF: false),
                   "TurnRouter.usesCombined(.combined) must be true")
             let combinedDec = TurnRouter.parseDecision(
@@ -3021,6 +3021,34 @@ enum ReadChecks {
                                   && cp40.contains("voice dictation")
                                   && cp40.contains("\"Sir?\""),
                                   "collaborationPrompt must include the preceding NPC line, voice-dictation typo awareness, and bare-greeting guard")
+                        }
+
+                        // v41: Realistic GGUF mmap & Kokoro memory estimates in DeviceFit (so Gemma 4 E4B GGUF
+                        // fits beside Kokoro on 12 GB iPhones) and step-by-step default + de-biased routePrompt.
+                        do {
+                            let e4bGGUF41 = ModelEntry(
+                                id: "unsloth/gemma-4-E4B-it-GGUF",
+                                name: "Gemma 4 E4B GGUF",
+                                blurb: "Test GGUF",
+                                kind: .language,
+                                approxGB: 4.06,
+                                paramsB: 4.5,
+                                ggufFile: "gemma-4-E4B-it-Q3_K_M.gguf"
+                            )
+                            let e4bMLX41 = ModelEntry(
+                                id: "mlx-community/gemma-4-e4b-it-4bit",
+                                name: "Gemma 4 E4B MLX",
+                                blurb: "Test MLX",
+                                kind: .language,
+                                approxGB: 4.06,
+                                paramsB: 4.5
+                            )
+                            let kokoro41 = ModelCatalog.voice[0]
+                            let ggufNeed41 = DeviceFit.need(for: e4bGGUF41, facts: nil)
+                            let mlxNeed41 = DeviceFit.need(for: e4bMLX41, facts: nil)
+                            let kokoroNeed41 = DeviceFit.need(for: kokoro41, facts: nil)
+                            check(ggufNeed41 < mlxNeed41 && (ggufNeed41 + kokoroNeed41) < 5.65,
+                                  "GGUF mmap overhead + Kokoro must stay under 5.65 GB for 4.06 GB E4B GGUF (got gguf=\(ggufNeed41), kokoro=\(kokoroNeed41))")
                         }
                     }
                 }

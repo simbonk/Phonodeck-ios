@@ -179,7 +179,7 @@ private struct ThinkingModels: View {
                         .font(.footnote).foregroundStyle(Theme.dim)
                     Text("• Custom MLX fine-tunes can drift on multi-field prompts; leave Turn routing on Automatic or Step-by-step in Settings.")
                         .font(.footnote).foregroundStyle(Theme.dim)
-                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively, so Automatic routing uses a single pass for slightly faster turns.")
+                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively on every step, and use Automatic step-by-step routing by default so room moves and item tracking stay accurate.")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
             }

@@ -11,10 +11,10 @@ import Foundation
 /// Specialists (`planRoomArrangement`, `decideSceneTransition`, `Inquiry`, `ItemAction`,
 /// `CastEvent`, `NameEvent`, `TimeWeather`) run ONLY when requested (0 ms otherwise).
 /// How Phonodeck routes each player turn before writing the reply.
-/// - `auto` (Recommended): Uses isolated single-purpose questions on MLX (which ignores GBNF grammars)
-///   and the 1-call Unified Director on GGUF (which enforces strict JSON grammars via llama.cpp).
+/// - `auto` (Recommended): Uses focused step-by-step questions (`Did you move?`, `Who?`, `Special?`)
+///   on both MLX and GGUF for maximum movement and targeting accuracy (GGUF also enforces GBNF grammar per step).
 /// - `individual`: Always use focused single-purpose questions (`Did you move?`, `Who?`, `Special?`).
-/// - `combined`: Always use the 1-call Unified Director.
+/// - `combined`: Always use the 1-call Unified Director (faster, less accurate on some models).
 enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
     case auto = "auto"
     case individual = "individual"
@@ -27,8 +27,8 @@ enum TurnRoutingMode: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .auto: "Automatic (Recommended)"
-        case .individual: "Step-by-step (MLX)"
-        case .combined: "Single pass (Fast / GGUF)"
+        case .individual: "Step-by-step (Most accurate)"
+        case .combined: "Single pass (Faster)"
         }
     }
 }
@@ -45,9 +45,8 @@ enum TurnRouter {
 
     static func usesCombined(mode: TurnRoutingMode? = nil, isGGUF: Bool) -> Bool {
         switch mode ?? routingMode {
-        case .individual: return false
+        case .individual, .auto: return false
         case .combined: return true
-        case .auto: return isGGUF
         }
     }
 
@@ -777,9 +776,9 @@ enum TurnRouter {
             ? " Or if hailing someone in ELSEWHERE over ship/radio comms (e.g. \"Bridge to Nadia\"), put their exact name in \"to\"."
             : ""
         prompt += """
-        FIELDS (check ACTION first, think briefly in "why", then decide in this exact order):
+        FIELDS (check ACTION first, think briefly in "why", then decide in this exact order — if ACTION says you are walking/heading to another room or exit, ALWAYS pick "leave_room", NEVER "stay"!):
         1. move:
-           - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken group moves where YOU go too ("Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto"), OR answering affirmatively ("Yes", "I'm ready", "Let's go", "Lead the way") when JUST SAID BEFORE THIS explicitly invited YOU to go to another room right now (e.g. "Are you ready to head down there with me?").
+           - "leave_room": YOU physically leave \(place)—including heading/going back inside or back to where you started (\(prevPlace.isEmpty ? "a previous room" : prevPlace)), going outside, stepping through a door/lift, heading to ANY other listed or unlisted room/deck/galley/shop/street (even if also ordering a drink or sitting down there), going to see someone in ELSEWHERE, spoken departures ("I'm off to the ready room", "I'll head to engineering", "Let's go to the bridge", "Everyone to the galley", even with minor voice typos like "goto"), OR answering affirmatively ("Yes", "I'm ready", "Let's go", "Lead the way") when JUST SAID BEFORE THIS explicitly invited YOU to go to another room right now (e.g. "Are you ready to head down there with me?").
            - "in_room": YOU physically stand up, sit down, walk across \(place), or approach a person in PEOPLE HERE or a seat/table/bar ALREADY INSIDE \(place) without leaving \(place).
            - "stay": NO physical walk or posture change by YOU—only talking/orders ("Engage", "Yes" when NOT accepting a move invitation), asking where to go, polite invitations without leaving yet, sending others without you, looking at a screen/readout/object right here, nodding/sipping, or operating controls right in front of you.
         2. to: exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, or speaking to right now (or "both", or "nobody"). Keep WAS TALKING WITH if they are simply replying.\(commsHint)
@@ -788,7 +787,7 @@ enum TurnRouter {
         5. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"] ("item" ONLY for physically picking up, setting down, or handing over a concrete portable object — NOT verbal commands or consoles).
 
         Output ONLY one JSON object:
-        {"why":"one short sentence","move":"stay, in_room, or leave_room","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
+        {"why":"one short sentence","move":"leave_room, in_room, or stay","to":"exact name, both, or nobody","about":"exact name or none","inquiry":"yes or no","extra":[]}
         The form:
         """
         return prompt

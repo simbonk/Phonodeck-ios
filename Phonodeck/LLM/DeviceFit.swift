@@ -308,14 +308,17 @@ enum DeviceFit {
 
     static func need(for entry: ModelEntry, facts: ModelFacts?) -> Double {
         let weights = weightsGB(entry, facts)
-        guard entry.kind == .language else { return weights * 1.25 + 0.25 }
+        guard entry.kind == .language else { return weights * 1.15 + 0.15 }
         var kv = 0.45
         if let f = facts, let l = f.layers, let h = f.kvHeads, let d = f.headDim {
             let layers = f.kvLayers ?? Double(l)
             kv = layers * Double(2 * h * d * 2 * contextTokens) / 1_000_000_000
         }
-        // Loading briefly needs more than the weights (MLX evaluates them in chunks, and the
-        // tokenizer and prompt cache sit beside them), hence the 10% and 0.6 GB of working room.
+        // MLX evaluates weights into separate Metal buffers and needs ~10% + 0.6 GB transient headroom.
+        // llama.cpp memory-maps GGUF files in place, so its runtime overhead is noticeably smaller.
+        if entry.isGGUF {
+            return weights * 1.03 + kv + 0.25
+        }
         return weights * 1.1 + kv + 0.6
     }
 
@@ -334,7 +337,7 @@ enum DeviceFit {
         let budget = modelBudgetGB
         let total = need + otherLoadedGB
         let ratio = total / max(budget, 0.1)
-        let verdict: Verdict = ratio < 0.75 ? .comfortable : ratio < 0.9 ? .tight : .tooBig
+        let verdict: Verdict = ratio < 0.75 ? .comfortable : ratio < 0.95 ? .tight : .tooBig
         let wps = wordsPerSecond(for: entry, facts: facts)
         var detail = String(format: "Needs about %.1f GB", need)
         if otherLoadedGB > 0.05 { detail += String(format: " (plus %.1f GB for the other model)", otherLoadedGB) }
