@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v38"
+    static let build = "build 2026-12-08-ai-polish-v39"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -4212,12 +4212,14 @@ final class StoryEngine {
                     step("Story pole [Stage C] → " + c.title)
                 }
                 // Detect when the player gives the final order/action:
-                // - Queued redeliveries never block a finale order once the player is ready.
+                // - When a local pole is still being redelivered on this turn (e.g. player answering an NPC's
+                //   stall question "Are we ready to begin?"), finish delivering that pole instead of hijacking
+                //   the turn into an early Finale!
                 // - If ready (or already warned once about unchecked rooms): play out the complete finale.
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 if newlyHooked.isEmpty,
-                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, isCommsSummon: commsSummonedThisTurn, input: input) {
+                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, pendingRedeliveryCount: redelivered.count, isCommsSummon: commsSummonedThisTurn, input: input) {
                     let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(

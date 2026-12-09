@@ -672,9 +672,10 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Deterministic gate for running the commit/finale check.
-    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, isCommsSummon: Bool = false, input: String) -> Bool {
+    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, pendingRedeliveryCount: Int = 0, isCommsSummon: Bool = false, input: String) -> Bool {
         guard !board.resolved else { return false }
         guard newlyUnlockedCount == 0 else { return false }
+        guard pendingRedeliveryCount == 0 else { return false }
         guard !isCommsSummon else { return false }
         if arrivedNow && !board.isReadyForFinale { return false }
         if arrivedNow && !spokeOnArrival { return false }

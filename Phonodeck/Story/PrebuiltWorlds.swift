@@ -341,6 +341,23 @@ enum PrebuiltWorlds {
         if sheCount > 0 && heCount == 0 { return "she/her" }
         if heCount >= 2 && heCount >= sheCount * 2 { return "he/him" }
         if sheCount >= 2 && sheCount >= heCount * 2 { return "she/her" }
+        if heCount == 0 && sheCount == 0 {
+            let maleCues: Set<String> = ["beard", "bearded", "moustache", "mustache", "goatee", "baritone", "tenor", "bass", "man", "boy", "gentleman"]
+            let femaleCues: Set<String> = ["woman", "girl", "lady", "soprano", "alto", "mezzo"]
+            var mCue = 0
+            var fCue = 0
+            for raw in ownTexts where !raw.isEmpty {
+                let tokens = raw.lowercased()
+                    .components(separatedBy: CharacterSet.letters.inverted)
+                    .filter { !$0.isEmpty }
+                for w in tokens {
+                    if maleCues.contains(w) { mCue += 1 }
+                    else if femaleCues.contains(w) { fCue += 1 }
+                }
+            }
+            if mCue > 0 && fCue == 0 { return "he/him" }
+            if fCue > 0 && mCue == 0 { return "she/her" }
+        }
         return nil
     }
 

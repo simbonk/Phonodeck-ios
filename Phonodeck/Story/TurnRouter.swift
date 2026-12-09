@@ -1100,10 +1100,14 @@ enum TurnRouter {
         groundedBlob += a.rooms.flatMap(\.doors).map(\.leadsTo)
         groundedBlob += a.places
         groundedBlob += a.cast.map { $0.name + " " + $0.role }
-        groundedBlob += (a.room?.objects ?? []).map(\.name)
+        groundedBlob += a.rooms.flatMap(\.objects).map(\.name)
+        groundedBlob += a.rooms.flatMap(\.people).flatMap(\.holding)
         groundedBlob += Cards.props(a)
         groundedBlob += a.carrying
         groundedBlob += a.facts
+        if let board = a.caseBoard {
+            groundedBlob += board.clues.flatMap { [$0.title, $0.room, $0.sourceName] }
+        }
         if let desc = Cards.placeCard(a)?.desc { groundedBlob.append(desc) }
         let groundedWords = Continuity.wordSet(groundedBlob.joined(separator: " "))
 
@@ -1113,12 +1117,19 @@ enum TurnRouter {
             "mine", "ours", "some", "more", "most", "much", "very", "just", "only", "also",
             "even", "still", "right", "left", "near", "next", "soon", "once", "now", "please",
             "okay", "sure", "well", "good", "fine", "quick", "quickly", "fast", "immediately",
-            "goto", "head", "walk", "step", "come", "going", "send", "sent", "fetch", "retrieve",
-            "bring", "grab", "pick", "board", "beam", "transport", "summon", "check", "report",
-            "status", "help", "work", "look", "find", "take", "give", "make", "tell", "talk",
-            "speak", "meet", "join", "wait", "stay", "keep", "need", "want", "have", "will",
-            "would", "could", "should", "must", "about", "after", "before", "around", "through",
-            "under", "above", "below", "inside", "outside", "presses", "says", "said", "asks",
+            "goto", "head", "heading", "walk", "walking", "step", "come", "going", "send", "sent",
+            "fetch", "retrieve", "bring", "grab", "pick", "picking", "board", "beam", "transport",
+            "summon", "check", "report", "status", "help", "work", "look", "looking", "find",
+            "take", "taking", "give", "make", "tell", "talk", "speak", "meet", "join", "wait",
+            "stay", "keep", "need", "want", "have", "will", "would", "could", "should", "must",
+            "play", "playing", "read", "reading", "open", "opening", "close", "listen", "watch",
+            "examine", "inspect", "activate", "press", "push", "pull", "turn", "hold", "carry",
+            "thank", "thanks", "hello", "morning", "evening", "afternoon", "sorry", "excuse",
+            "alright", "great", "wonderful", "perfect", "certainly", "course", "ready", "start",
+            "begin", "continue", "finish", "done", "away", "straight", "directly", "first",
+            "second", "later", "minute", "minutes", "moment", "time", "really", "actually",
+            "about", "after", "before", "around", "through", "under", "above", "below",
+            "inside", "outside", "presses", "says", "said", "asks", "hand", "hands", "pocket",
             "captain", "commander", "chief", "officer", "doctor", "helmsman", "engineer",
             "someone", "anyone", "everyone", "somebody", "anybody", "nobody", "something",
             "anything", "nothing", "thing", "things", "place", "room", "deck", "door", "lift"
@@ -1152,8 +1163,8 @@ enum TurnRouter {
         PLAYER REQUEST: \(Fovea.clip(input, 240))
 
         RULES:
-        - "plausible": ordinary everyday rooms, facilities, or portable items that naturally exist in this setting even if not drawn yet (e.g. a galley, kitchen, medbay, bathroom, bottle of water, coffee, towel, wrench).
-        - "contradicts": places, people, factions, vehicles, or impossible things that do NOT exist here or contradict PREMISE / ESTABLISHED FACTS (e.g. an alien warship or ambassador when there is only a primitive glider; a helicopter in 1894; a secret person who doesn't exist).
+        - "plausible": ordinary everyday rooms, facilities, or portable items that naturally exist in this setting even if not drawn yet (e.g. a galley, kitchen, medbay, bathroom, bottle of water, coffee, towel, wrench), as well as any action on an item or room that already exists here.
+        - "contradicts": ONLY places, people, factions, vehicles, or impossible things that genuinely do NOT exist in this world or contradict PREMISE / ESTABLISHED FACTS (e.g. an alien warship or ambassador when there is only a primitive glider; a helicopter in 1894; a secret person who doesn't exist). Never mark an action on an existing prop or known room as "contradicts".
         - If "contradicts", write ONE short plain sentence in "pushback" stating what is actually true in this world.
         - If "plausible" and the player asked someone to fetch/bring an everyday item, write the short item name in "fetch_item" (e.g. "bottle of water"); otherwise "".
 

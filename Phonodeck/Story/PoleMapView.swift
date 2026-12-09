@@ -1,5 +1,66 @@
 import SwiftUI
 
+/// Compact single-row step wizard (`✓ — ✓ — ③ — 4 — 5  Main Engineering`) shared by `WorldLedgerView`
+/// (minimized default state) and standalone `PoleMapView`.
+struct PoleWizardRow: View {
+    let board: CaseBoard
+
+    private var totalPoints: Int { board.clues.count + 1 }
+    private var completedPoints: Int { board.discoveredCount + (board.resolved ? 1 : 0) }
+
+    var currentLabel: String {
+        if board.resolved { return "Complete" }
+        if board.isReadyForFinale { return "Finale ready" }
+        if let next = board.nextClue {
+            return next.room.isEmpty ? next.title : next.room
+        }
+        return "Story Progress"
+    }
+
+    var accessibilitySummary: String {
+        "Story progress: \(completedPoints) of \(totalPoints), \(currentLabel)."
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
+                    let isNext = board.nextClue?.id == clue.id
+                    dot(number: idx + 1, done: clue.discovered, active: isNext && !clue.discovered)
+                    Rectangle()
+                        .fill(clue.discovered ? Color.green.opacity(0.6) : Theme.line)
+                        .frame(width: 8, height: 1.5)
+                }
+                dot(number: totalPoints, done: board.resolved, active: board.isReadyForFinale && !board.resolved)
+            }
+            Text(currentLabel)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(board.resolved ? .green : Theme.fg)
+                .lineLimit(1)
+        }
+    }
+
+    private func dot(number: Int, done: Bool, active: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(done ? Color.green.opacity(0.22) : (active ? Theme.accent.opacity(0.24) : Theme.fg.opacity(0.08)))
+                .frame(width: 18, height: 18)
+            if done {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.green)
+            } else {
+                Text("\(number)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(active ? Theme.accent : Theme.dim)
+            }
+        }
+        .overlay(
+            Circle().strokeBorder(done ? Color.green.opacity(0.55) : (active ? Theme.accent.opacity(0.7) : Theme.line), lineWidth: 1)
+        )
+    }
+}
+
 /// Simple, readable 4-Plot-Point Storyboard for both players (spoiler-free) and story writers
 /// (plain-text view of each Plot Point, what's Hidden to discover, and what Triggers moving to the next).
 struct PoleMapView: View {
@@ -9,6 +70,7 @@ struct PoleMapView: View {
     var shareURL: URL? = nil
     var defaultAuthorMode: Bool = false
     var defaultCollapsed: Bool = false
+    var embedded: Bool = false
 
     @State private var showAuthorMap: Bool = false
     @State private var expanded: Bool = true
@@ -19,7 +81,8 @@ struct PoleMapView: View {
         connectedRooms: [String] = [],
         shareURL: URL? = nil,
         defaultAuthorMode: Bool = false,
-        defaultCollapsed: Bool = false
+        defaultCollapsed: Bool = false,
+        embedded: Bool = false
     ) {
         self.board = board
         self.currentRoom = currentRoom
@@ -27,13 +90,14 @@ struct PoleMapView: View {
         self.shareURL = shareURL
         self.defaultAuthorMode = defaultAuthorMode
         self.defaultCollapsed = defaultCollapsed
+        self.embedded = embedded
         _showAuthorMap = State(initialValue: defaultAuthorMode)
-        _expanded = State(initialValue: !defaultCollapsed)
+        _expanded = State(initialValue: embedded ? true : !defaultCollapsed)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !expanded {
+        let content = VStack(alignment: .leading, spacing: 10) {
+            if !expanded && !embedded {
                 compactWizardBar
             } else {
                 header
@@ -69,10 +133,15 @@ struct PoleMapView: View {
                 }
             }
         }
-        .padding(expanded ? 12 : 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        if embedded {
+            content
+        } else {
+            content
+                .padding(expanded ? 12 : 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        }
     }
 
     // MARK: - Header, Compact Wizard & Status
@@ -80,34 +149,13 @@ struct PoleMapView: View {
     private var totalPoints: Int { board.clues.count + 1 }
     private var completedPoints: Int { board.discoveredCount + (board.resolved ? 1 : 0) }
 
-    private var currentWizardLabel: String {
-        if board.resolved { return "Complete" }
-        if board.isReadyForFinale { return "Finale ready" }
-        if let next = board.nextClue {
-            return next.room.isEmpty ? next.title : next.room
-        }
-        return "Story Progress"
-    }
-
     private var compactWizardBar: some View {
-        Button {
+        let wizard = PoleWizardRow(board: board)
+        return Button {
             withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
         } label: {
             HStack(spacing: 8) {
-                HStack(spacing: 0) {
-                    ForEach(Array(board.clues.enumerated()), id: \.element.id) { idx, clue in
-                        let isNext = board.nextClue?.id == clue.id
-                        wizardDot(number: idx + 1, done: clue.discovered, active: isNext && !clue.discovered)
-                        Rectangle()
-                            .fill(clue.discovered ? Color.green.opacity(0.6) : Theme.line)
-                            .frame(width: 8, height: 1.5)
-                    }
-                    wizardDot(number: totalPoints, done: board.resolved, active: board.isReadyForFinale && !board.resolved)
-                }
-                Text(currentWizardLabel)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(board.resolved ? .green : Theme.fg)
-                    .lineLimit(1)
+                wizard
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down")
                     .font(.caption2.weight(.semibold))
@@ -116,27 +164,7 @@ struct PoleMapView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Story progress: \(completedPoints) of \(totalPoints), \(currentWizardLabel). Tap to expand.")
-    }
-
-    private func wizardDot(number: Int, done: Bool, active: Bool) -> some View {
-        ZStack {
-            Circle()
-                .fill(done ? Color.green.opacity(0.22) : (active ? Theme.accent.opacity(0.24) : Theme.fg.opacity(0.08)))
-                .frame(width: 18, height: 18)
-            if done {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.green)
-            } else {
-                Text("\(number)")
-                    .font(.system(size: 9, weight: .bold).monospacedDigit())
-                    .foregroundStyle(active ? Theme.accent : Theme.dim)
-            }
-        }
-        .overlay(
-            Circle().strokeBorder(done ? Color.green.opacity(0.55) : (active ? Theme.accent.opacity(0.7) : Theme.line), lineWidth: 1)
-        )
+        .accessibilityLabel("\(wizard.accessibilitySummary) Tap to expand.")
     }
 
     private var header: some View {
@@ -164,7 +192,7 @@ struct PoleMapView: View {
                     .foregroundStyle(showAuthorMap ? Theme.accent : Theme.dim)
             }
             .buttonStyle(.plain)
-            if defaultCollapsed {
+            if defaultCollapsed && !embedded {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded = false }
                 } label: {

@@ -646,9 +646,11 @@ struct WorldLedger: Codable, Hashable, Sendable {
 /// Supports optional live Director Controls (push global clock forward, toggle triggers) during playtesting.
 struct WorldLedgerView: View {
     let adventure: Adventure
+    var shareURL: URL? = nil
     var onAdvanceClock: ((Int) -> Void)? = nil
     var onToggleTrigger: ((String) -> Void)? = nil
 
+    @State private var expanded = false
     @State private var showDetails = false
     @State private var revealUpcomingEvents = false
 
@@ -690,6 +692,20 @@ struct WorldLedgerView: View {
         return nil
     }
 
+    /// Excludes situation rows that simply mirror a `CaseBoard` Story Pole so plot points are never displayed twice.
+    private var nonDuplicateSituation: [WorldLedger.SituationItem] {
+        guard let board = adventure.caseBoard else { return adventure.ledger.situation }
+        let poleIDs = Set(board.clues.map { $0.id.lowercased() })
+        let poleTitles = Set(board.clues.map { $0.title.lowercased() })
+        return adventure.ledger.situation.filter { item in
+            !poleIDs.contains(item.id.lowercased()) && !poleTitles.contains(item.label.lowercased())
+        }
+    }
+
+    private var connectedRooms: [String] {
+        adventure.rooms.map(\.name).filter { $0.caseInsensitiveCompare(adventure.location) != .orderedSame }
+    }
+
     private var hasExpandableWorldState: Bool {
         !adventure.ledger.events.isEmpty
             || !adventure.ledger.relationships.isEmpty
@@ -698,69 +714,75 @@ struct WorldLedgerView: View {
     }
 
     var shouldShow: Bool {
-        !adventure.ledger.isEmpty || !activeCommitments.isEmpty || !propCustody.isEmpty || onAdvanceClock != nil
+        adventure.caseBoard != nil || !adventure.ledger.isEmpty || !activeCommitments.isEmpty || !propCustody.isEmpty || onAdvanceClock != nil
     }
 
     var body: some View {
         if shouldShow {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Label("Director's Ledger", systemImage: "clock.badge.checkmark")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Theme.accent)
-                    Spacer()
-                    if let clockLabel {
-                        Text(clockLabel)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Theme.dim)
-                            .lineLimit(1)
-                    }
-                }
+                if !expanded {
+                    minimizedBar
+                } else {
+                    expandedHeader
 
-                if let c = adventure.ledger.countdown, c.isActive {
-                    let rem = c.remaining(at: adventure.clock) ?? 0
-                    let urgent = rem <= 5
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: rem <= 0 ? "exclamationmark.triangle.fill" : "timer")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(rem <= 0 ? .red : (urgent ? .orange : Theme.accent))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(c.remainingText(at: adventure.clock) ?? "Active")
-                                .font(.caption.bold().monospacedDigit())
-                                .foregroundStyle(rem <= 0 ? .red : (urgent ? .orange : Theme.fg))
-                            Text("Until \(c.label) · due \(Continuity.clockText(c.dueAt))")
-                                .font(.caption2)
-                                .foregroundStyle(Theme.dim)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(8)
-                    .background((rem <= 0 ? Color.red : (urgent ? Color.orange : Theme.accent)).opacity(0.10),
-                                in: RoundedRectangle(cornerRadius: 8))
-                }
-
-                if !adventure.ledger.situation.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(adventure.ledger.situation) { item in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Image(systemName: item.settled ? "checkmark.circle.fill" : "circle.dashed")
+                    if let c = adventure.ledger.countdown, c.isActive {
+                        let rem = c.remaining(at: adventure.clock) ?? 0
+                        let urgent = rem <= 5
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: rem <= 0 ? "exclamationmark.triangle.fill" : "timer")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(rem <= 0 ? .red : (urgent ? .orange : Theme.accent))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.remainingText(at: adventure.clock) ?? "Active")
+                                    .font(.caption.bold().monospacedDigit())
+                                    .foregroundStyle(rem <= 0 ? .red : (urgent ? .orange : Theme.fg))
+                                Text("Until \(c.label) · due \(Continuity.clockText(c.dueAt))")
                                     .font(.caption2)
-                                    .foregroundStyle(item.settled ? .green : Theme.dim)
-                                Text(item.label + ":")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Theme.fg)
-                                Text(item.status)
-                                    .font(.caption)
-                                    .foregroundStyle(item.settled ? Theme.fg : Theme.dim)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                    .foregroundStyle(Theme.dim)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .background((rem <= 0 ? Color.red : (urgent ? Color.orange : Theme.accent)).opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    if let board = adventure.caseBoard {
+                        PoleMapView(
+                            board: board,
+                            currentRoom: adventure.location,
+                            connectedRooms: connectedRooms,
+                            shareURL: shareURL,
+                            defaultAuthorMode: false,
+                            defaultCollapsed: false,
+                            embedded: true
+                        )
+                    }
+
+                    if !nonDuplicateSituation.isEmpty {
+                        if adventure.caseBoard != nil { Divider() }
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(nonDuplicateSituation) { item in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Image(systemName: item.settled ? "checkmark.circle.fill" : "circle.dashed")
+                                        .font(.caption2)
+                                        .foregroundStyle(item.settled ? .green : Theme.dim)
+                                    Text(item.label + ":")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.fg)
+                                    Text(item.status)
+                                        .font(.caption)
+                                        .foregroundStyle(item.settled ? Theme.fg : Theme.dim)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                     }
-                }
 
-                if let onAdvanceClock, adventure.clock != nil {
-                    HStack(spacing: 6) {
-                        Text("Push clock:")
+                    if let onAdvanceClock, adventure.clock != nil {
+                        if adventure.caseBoard != nil || !nonDuplicateSituation.isEmpty { Divider() }
+                        HStack(spacing: 6) {
+                            Text("Push clock:")
                             .font(.caption2.bold())
                             .foregroundStyle(Theme.dim)
                         ForEach([(5, "+5m"), (15, "+15m"), (60, "+1h"), (480, "+8h")], id: \.0) { mins, label in
@@ -914,12 +936,77 @@ struct WorldLedgerView: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
+                }
             }
-            .padding(12)
+            .padding(expanded ? 12 : 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
         }
+    }
+
+    private var minimizedBar: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
+        } label: {
+            HStack(spacing: 8) {
+                if let board = adventure.caseBoard {
+                    PoleWizardRow(board: board)
+                } else {
+                    Label("Director's Ledger", systemImage: "clock.badge.checkmark")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.accent)
+                    if let clockLabel {
+                        Text(clockLabel)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let c = adventure.ledger.countdown, c.isActive {
+                    let rem = c.remaining(at: adventure.clock) ?? 0
+                    let urgent = rem <= 5
+                    Label(rem <= 0 ? "0m" : "\(rem)m", systemImage: rem <= 0 ? "exclamationmark.triangle.fill" : "timer")
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(rem <= 0 ? .red : (urgent ? .orange : Theme.dim))
+                }
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            adventure.caseBoard.map { "\(PoleWizardRow(board: $0).accessibilitySummary) Tap to open Director's Ledger." }
+                ?? "Director's Ledger. Tap to expand."
+        )
+    }
+
+    private var expandedHeader: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { expanded = false }
+        } label: {
+            HStack(spacing: 8) {
+                Label("Director's Ledger", systemImage: "clock.badge.checkmark")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.accent)
+                Spacer()
+                if let clockLabel {
+                    Text(clockLabel)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.dim)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.up")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Collapse Director's Ledger")
     }
 
     @ViewBuilder

@@ -110,12 +110,10 @@ struct WorldView: View {
     private func world(_ a: Adventure) -> some View {
         WorldLedgerView(
             adventure: a,
+            shareURL: app.library.exportFile(a),
             onAdvanceClock: { mins in app.engine.advanceWorldClock(by: mins) },
             onToggleTrigger: { id in app.engine.toggleTrigger(id: id) }
         )
-        if let board = a.caseBoard {
-            caseBoardPanel(board, in: a)
-        }
         CastMapView(adventure: a, selectedRoomID: $selectedRoomID)
         RoomMapView(selectedRoom: $selectedRoomID)
         if !a.frames.isEmpty { turnGuide(a) }
@@ -126,19 +124,6 @@ struct WorldView: View {
         }
         .buttonStyle(.bordered)
         .padding(.top, 4)
-    }
-
-    /// Spoiler-free mission tracker & opt-in Author Map for guided adventures.
-    private func caseBoardPanel(_ board: CaseBoard, in a: Adventure) -> some View {
-        let others = a.rooms.map(\.name).filter { $0.caseInsensitiveCompare(a.location) != .orderedSame }
-        return PoleMapView(
-            board: board,
-            currentRoom: a.location,
-            connectedRooms: others,
-            shareURL: app.library.exportFile(a),
-            defaultAuthorMode: false,
-            defaultCollapsed: true
-        )
     }
 
     private func title(_ k: LoreEntry.Kind) -> String {

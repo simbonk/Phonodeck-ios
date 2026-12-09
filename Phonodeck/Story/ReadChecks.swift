@@ -2924,6 +2924,43 @@ enum ReadChecks {
                             check(!sInQ38 && sSegs38.count == 2 && sSegs38[0].isDialogue && !sSegs38[1].isDialogue,
                                   "Streaming VoiceCast.segment must reset dangling inQuote across newline boundaries")
                         }
+
+                        // v39: Block premature Finale during undelivered local pole redelivery, skip bogus
+                        // plausibility checks on known room props/rooms, infer gender from beard/baritone/woman
+                        // cues when pronoun words are omitted, and enforce WorldBlueprint authoring guardrails.
+                        if var orbit39 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                            if var b39 = orbit39.caseBoard {
+                                for c in b39.clues { _ = b39.discover(id: c.id) }
+                                check(!CaseBoard.shouldCheckCommit(board: b39, arrivedNow: false, spokeOnArrival: false, newlyUnlockedCount: 0, pendingRedeliveryCount: 1, input: "I say: \"I would be honoured if we begin Chief!\""),
+                                      "shouldCheckCommit must not hijack a turn that is redelivering an undelivered local pole into a premature Finale")
+                                check(CaseBoard.shouldCheckCommit(board: b39, arrivedNow: false, spokeOnArrival: false, newlyUnlockedCount: 0, pendingRedeliveryCount: 0, input: "I say: \"Engage!\""),
+                                      "shouldCheckCommit must still run once no local pole redelivery is pending")
+                            }
+                            if var firstRoom = orbit39.rooms.first {
+                                firstRoom.things.append(Thing(kind: .object, name: "farewell data chip", icon: "small", x: 1, y: 1))
+                                orbit39.rooms[0] = firstRoom
+                            }
+                            check(!TurnRouter.needsPlausibilityCheck(input: "I pick up the data chip and play it.", in: orbit39),
+                                  "needsPlausibilityCheck must skip interacting with a known room prop ('data chip')")
+                            check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"Very well thank you. I will head to engineering.\"", in: orbit39),
+                                  "needsPlausibilityCheck must skip polite room transitions to known rooms")
+                            check(TurnRouter.needsPlausibilityCheck(input: "I say: \"Head to the alien cruiser and fetch the ambassador.\"", in: orbit39),
+                                  "needsPlausibilityCheck must still trigger on ungrounded alien cruiser / ambassador")
+
+                            check(PrebuiltWorlds.inferPronouns(ownTexts: ["Stout Tellarite with a broad snout, bristly beard and small sharp eyes"]) == "he/him",
+                                  "inferPronouns must infer he/him from unambiguous physical/vocal cues like beard")
+                            check(PrebuiltWorlds.inferPronouns(ownTexts: ["A tall woman in her mid-forties with close-cropped silver-blonde hair"]) == "she/her",
+                                  "inferPronouns must infer she/her from unambiguous physical/vocal cues like woman")
+                            check(PrebuiltWorlds.inferPronouns(explicit: "they/them", ownTexts: ["Stout Tellarite with a bristly beard"]) == "they/them",
+                                  "Explicit they/them must always win over physical cues")
+
+                            let ap39 = WorldBlueprint.authoringPrompt(pitch: "Starship first contact", existing: nil)
+                            check(ap39.contains("NPC's exact name")
+                                  && ap39.contains("NEVER create an unwinnable")
+                                  && ap39.contains("FULL count of required poles")
+                                  && ap39.contains("REQUIRED, NEVER OMIT"),
+                                  "WorldBlueprint.authoringPrompt must teach exact on_first_meet target, no blocksExit soft-locks, full readyThreshold, and required blueprint.rooms")
+                        }
                     }
                 }
             }
