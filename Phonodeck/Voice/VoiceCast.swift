@@ -400,35 +400,178 @@ struct VoiceCast {
         return nil
     }
 
+    /// Repairs common small-model quotation mark slips paragraph-by-paragraph so an unclosed quote
+    /// never bleeds across paragraph breaks, swallows narration, or inverts subsequent dialogue quotes:
+    /// - Collapses accidental doubled quotes (`""Hello"` → `"Hello"`, `"Hello""` → `"Hello"`).
+    /// - Ignores inch marks immediately following digits outside dialogue (`6" blade`, `5'10"`).
+    /// - Closes unclosed opening quotes (`"` or `“`) cleanly at the end of their paragraph.
+    /// - Inserts a missing opening quote when a paragraph contains an unmatched closing quote
+    ///   (e.g., `Good morning, Captain," Ines says.` → `"Good morning, Captain," Ines says.`).
+    static func repairQuotes(_ text: String) -> String {
+        guard text.contains("\"") || text.contains("“") || text.contains("”") else { return text }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.map { repairParagraphQuotes(String($0)) }.joined(separator: "\n")
+    }
+
+    private static func isInchMark(at idx: Int, in chars: [Character], inQuote: Bool) -> Bool {
+        !inQuote && chars[idx] == "\"" && idx > 0 && chars[idx - 1].isNumber
+    }
+
+    private static func repairParagraphQuotes(_ rawLine: String) -> String {
+        guard rawLine.contains("\"") || rawLine.contains("“") || rawLine.contains("”") else { return rawLine }
+        var line = rawLine.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
+        if line.trimmingCharacters(in: .whitespaces).isEmpty { return rawLine }
+        line = line.replacingOccurrences(of: #"(^|[\s(\[—–])""(?=\S)"#, with: "$1\"", options: .regularExpression)
+        line = line.replacingOccurrences(of: #"(?<=\S)""($|[\s)\].,!?;:—–])"#, with: "\"$1", options: .regularExpression)
+
+        var chars = Array(line)
+
+        func remainingDialogueQuoteCount(after startIdx: Int) -> Int {
+            var count = 0
+            for j in (startIdx + 1)..<chars.count {
+                let c = chars[j]
+                if c == "\"" || c == "“" || c == "”" {
+                    if c == "\"" && j > 0 && chars[j - 1].isNumber {
+                        let nextCh: Character? = j + 1 < chars.count ? chars[j + 1] : nil
+                        if nextCh == nil || nextCh!.isWhitespace || nextCh!.isLetter { continue }
+                    }
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        func openerInsertionIndex(before closeIdx: Int, minIdx: Int) -> Int {
+            var k = closeIdx - 1
+            while k > minIdx {
+                let c = chars[k]
+                if (c == "." || c == "!" || c == "?" || c == "…") && k + 1 < closeIdx && chars[k + 1].isWhitespace {
+                    var isAbbrev = false
+                    if c == "." {
+                        var w = k - 1
+                        while w >= minIdx && chars[w].isLetter { w -= 1 }
+                        let wordStart = w + 1
+                        let wordLen = k - wordStart
+                        if wordLen >= 1 && wordLen <= 4 && chars[wordStart].isUppercase {
+                            isAbbrev = true
+                        }
+                    }
+                    if !isAbbrev {
+                        var start = k + 1
+                        while start < closeIdx && chars[start].isWhitespace { start += 1 }
+                        if start < closeIdx { return start }
+                    }
+                }
+                k -= 1
+            }
+            var start = minIdx
+            while start < closeIdx && chars[start].isWhitespace { start += 1 }
+            return start
+        }
+
+        var inQuote = false
+        var openedWithCurly = false
+        var lastQuoteEnd = 0
+        var insertions: [(index: Int, char: Character)] = []
+
+        for i in chars.indices {
+            let ch = chars[i]
+            if ch == "“" {
+                inQuote = true
+                openedWithCurly = true
+            } else if ch == "”" {
+                if inQuote {
+                    inQuote = false
+                    openedWithCurly = false
+                    lastQuoteEnd = i + 1
+                } else {
+                    let insertAt = openerInsertionIndex(before: i, minIdx: lastQuoteEnd)
+                    if insertAt < i { insertions.append((insertAt, "“")) }
+                    lastQuoteEnd = i + 1
+                }
+            } else if ch == "\"" {
+                if isInchMark(at: i, in: chars, inQuote: inQuote) { continue }
+                if inQuote {
+                    inQuote = false
+                    openedWithCurly = false
+                    lastQuoteEnd = i + 1
+                } else {
+                    let prev: Character? = i > 0 ? chars[i - 1] : nil
+                    let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+                    let looksLikeClosing = prev != nil
+                        && !prev!.isWhitespace
+                        && !"([—–-".contains(prev!)
+                        && (next == nil || next!.isWhitespace || ".,!?;:)]—–".contains(next!))
+                    if looksLikeClosing && remainingDialogueQuoteCount(after: i) % 2 == 0 {
+                        let insertAt = openerInsertionIndex(before: i, minIdx: lastQuoteEnd)
+                        if insertAt < i { insertions.append((insertAt, "\"")) }
+                        lastQuoteEnd = i + 1
+                    } else {
+                        inQuote = true
+                        openedWithCurly = false
+                    }
+                }
+            }
+        }
+
+        for ins in insertions.sorted(by: { $0.index > $1.index }) {
+            chars.insert(ins.char, at: ins.index)
+        }
+        if inQuote {
+            chars.append(openedWithCurly ? "”" : "\"")
+        }
+        return String(chars)
+    }
+
+    /// Paragraph-aware span splitter so unclosed quotes never bleed across paragraph breaks and
+    /// next-paragraph narration is never mistaken for a post-quote dialogue tag on the previous quote.
+    private static func splitSpansWithParagraphs(_ text: String) -> [(text: String, isDialogue: Bool, paragraph: Int)] {
+        let repaired = repairQuotes(text)
+        let lines = repaired.split(separator: "\n", omittingEmptySubsequences: false)
+        var out: [(text: String, isDialogue: Bool, paragraph: Int)] = []
+        var paraIdx = 0
+        for rawLine in lines {
+            let line = String(rawLine)
+            guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let chars = Array(line)
+            var rawSpans: [(text: String, isDialogue: Bool)] = []
+            var buf = ""
+            var inQuote = false
+            for i in chars.indices {
+                let ch = chars[i]
+                if ch == "\"" {
+                    if isInchMark(at: i, in: chars, inQuote: inQuote) {
+                        buf.append(ch)
+                        continue
+                    }
+                    if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                    inQuote.toggle()
+                } else if ch == "“" {
+                    if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                    inQuote = true
+                } else if ch == "”" {
+                    if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
+                    inQuote = false
+                } else {
+                    buf.append(ch)
+                }
+            }
+            if !buf.isEmpty { rawSpans.append((buf, inQuote)) }
+            for span in rawSpans {
+                let piece = span.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !piece.isEmpty else { continue }
+                let isSpoken = span.isDialogue && piece.filter(\.isLetter).count >= 2
+                out.append((piece, isSpoken, paraIdx))
+            }
+            paraIdx += 1
+        }
+        return out
+    }
+
     /// Splits a full reply into ordered narration and spoken-quote spans.
     /// Every dialogue span with ≥2 letters corresponds 1-to-1 with `extractQuotes(_:)`.
     static func splitSpans(_ text: String) -> [(text: String, isDialogue: Bool)] {
-        var rawSpans: [(text: String, isDialogue: Bool)] = []
-        var buf = ""
-        var inQuote = false
-        for ch in text {
-            if ch == "\"" {
-                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
-                inQuote.toggle()
-            } else if ch == "“" {
-                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
-                inQuote = true
-            } else if ch == "”" {
-                if !buf.isEmpty { rawSpans.append((buf, inQuote)); buf = "" }
-                inQuote = false
-            } else {
-                buf.append(ch)
-            }
-        }
-        if !buf.isEmpty { rawSpans.append((buf, inQuote)) }
-        var out: [(text: String, isDialogue: Bool)] = []
-        for span in rawSpans {
-            let piece = span.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !piece.isEmpty else { continue }
-            let isSpoken = span.isDialogue && piece.filter(\.isLetter).count >= 2
-            out.append((piece, isSpoken))
-        }
-        return out
+        splitSpansWithParagraphs(text).map { ($0.text, $0.isDialogue) }
     }
 
     /// Extracts every spoken quote from `text`, in order, matching `segmentAttributed(_:quoteSpeakers:)`.
@@ -436,16 +579,17 @@ struct VoiceCast {
         splitSpans(text).filter(\.isDialogue).map(\.text)
     }
 
-    /// Returns each spoken quote paired with the immediately preceding and following narration
-    /// snippets so the batched LLM speaker pass sees mid-paragraph pronoun switches ("She turns...").
+    /// Returns each spoken quote paired with its immediately preceding narration and any same-paragraph
+    /// following narration so the batched LLM speaker pass sees mid-paragraph pronoun switches ("She turns...")
+    /// without next-paragraph action beats masquerading as post-quote dialogue tags.
     static func extractQuotesWithContext(_ text: String) -> [(quote: String, before: String, after: String)] {
-        let spans = splitSpans(text)
+        let spans = splitSpansWithParagraphs(text)
         var out: [(quote: String, before: String, after: String)] = []
         for idx in spans.indices where spans[idx].isDialogue {
             let before: String = (idx > 0 && !spans[idx - 1].isDialogue)
                 ? spans[idx - 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
                 : ""
-            let after: String = (idx + 1 < spans.count && !spans[idx + 1].isDialogue)
+            let after: String = (idx + 1 < spans.count && !spans[idx + 1].isDialogue && spans[idx + 1].paragraph == spans[idx].paragraph)
                 ? spans[idx + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
                 : ""
             out.append((spans[idx].text, before, after))
@@ -464,7 +608,7 @@ struct VoiceCast {
         guard !characters.isEmpty else {
             return [Segment(text: text, speaker: nil, isDialogue: false)]
         }
-        let spans = Self.splitSpans(text)
+        let spans = Self.splitSpansWithParagraphs(text)
         var out: [Segment] = []
         var qIdx = 0
         var lastResolved: CharacterVoice? = nil
@@ -477,10 +621,13 @@ struct VoiceCast {
                 let llmName = qIdx < quoteSpeakers.count ? quoteSpeakers[qIdx] : ""
                 qIdx += 1
                 var resolved: CharacterVoice? = nil
+                let hasSameParagraphAfter = idx + 1 < spans.count
+                    && !spans[idx + 1].isDialogue
+                    && spans[idx + 1].paragraph == span.paragraph
                 // Hard textual invariant: an explicit comma/lowercase post-quote dialogue tag immediately
-                // after the closing quote (`"Green light on final," Tala calls out`) beats an LLM slip,
-                // whereas a new capitalized sentence (`"Rough night." She laughs softly.`) belongs to the next beat.
-                if idx + 1 < spans.count, !spans[idx + 1].isDialogue {
+                // after the closing quote on the same paragraph (`"Green light on final," Tala calls out`)
+                // beats an LLM slip, whereas a new capitalized sentence or new paragraph belongs to the next beat.
+                if hasSameParagraphAfter {
                     let qTrim = span.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let aTrim = spans[idx + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let attachedTag = qTrim.last.map({ $0 == "," || $0 == "—" || $0 == "–" }) == true
@@ -502,7 +649,7 @@ struct VoiceCast {
                 if resolved == nil {
                     resolved = character(matching: llmName)
                 }
-                if resolved == nil, idx + 1 < spans.count, !spans[idx + 1].isDialogue,
+                if resolved == nil, hasSameParagraphAfter,
                    looksLikeDialogueTag(quote: span.text, after: spans[idx + 1].text) {
                     resolved = matchSpeaker(in: spans[idx + 1].text, isPostQuoteTag: true)
                 }
@@ -526,10 +673,27 @@ struct VoiceCast {
         }
 
         // First split the chunk into raw (text, isDialogue) spans while tracking quote toggles.
+        // A newline closes any dangling unclosed quote so it never bleeds into the next paragraph.
+        let chars = Array(chunk)
         var rawSpans: [(text: String, isDialogue: Bool)] = []
         var buf = ""
-        for ch in chunk {
-            if ch == "\"" {
+        for i in chars.indices {
+            let ch = chars[i]
+            if ch == "\n" {
+                if inQuote {
+                    if !buf.isEmpty {
+                        rawSpans.append((buf, true))
+                        buf = ""
+                    }
+                    inQuote = false
+                } else {
+                    buf.append(ch)
+                }
+            } else if ch == "\"" {
+                if Self.isInchMark(at: i, in: chars, inQuote: inQuote) {
+                    buf.append(ch)
+                    continue
+                }
                 if !buf.isEmpty {
                     rawSpans.append((buf, inQuote))
                     buf = ""

@@ -474,30 +474,20 @@ struct WorldLedger: Codable, Hashable, Sendable {
         return "Alliances here: \(parts.joined(separator: "; "))."
     }
 
-    /// Compact epistemic guard lines for the active speaker so NPCs never telepathically know other rooms' secrets.
+    /// Compact epistemic grounding for the active speaker: emits ONLY what this speaker actually knows,
+    /// completely foveating unknown secrets out of the prompt so small models never leak them via pink-elephant recall.
     func knowledgeGroundingLines(forSpeaker speaker: String, present: [String]) -> [String] {
         guard !knowledge.isEmpty else { return [] }
         let target = !speaker.isEmpty ? speaker : (present.first ?? "")
         guard !target.isEmpty else { return [] }
         var known: [String] = []
-        var unknown: [String] = []
         for item in knowledge {
             let clean = item.fact.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty else { continue }
-            if item.isKnown(by: target) {
-                known.append(Fovea.clip(clean, 115))
-            } else if item.secret {
-                unknown.append(Fovea.clip(clean, 120))
-            }
+            guard !clean.isEmpty, item.isKnown(by: target) else { continue }
+            known.append(Fovea.clip(clean, 115))
         }
-        var lines: [String] = []
-        if !known.isEmpty {
-            lines.append("\(Cards.first(target)) knows: \(known.prefix(3).joined(separator: "; ")).")
-        }
-        if !unknown.isEmpty {
-            lines.append("\(Cards.first(target)) DOES NOT KNOW YET (never pretend they know unless just told): \(unknown.prefix(3).joined(separator: "; ")).")
-        }
-        return lines
+        guard !known.isEmpty else { return [] }
+        return ["\(Cards.first(target)) knows: \(known.prefix(3).joined(separator: "; "))."]
     }
 
     /// Deterministically syncs situation gauges, world flags, knowledge, and countdown state with `CaseBoard` progress (0 LLM calls).

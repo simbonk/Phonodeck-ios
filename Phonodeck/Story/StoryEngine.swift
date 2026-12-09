@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v37"
+    static let build = "build 2026-12-08-ai-polish-v38"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -4654,6 +4654,7 @@ final class StoryEngine {
         reply = Self.endAtSentence(reply)
         if !nameTold(a), !a.cast.contains(where: \.known) { reply = Self.dropName(a.playerName, from: reply) }
         reply = Self.dropNameFromNarration(a.playerName, from: reply)
+        reply = VoiceCast.repairQuotes(reply)
         guard !reply.isEmpty, !Task.isCancelled else {
             streaming = ""
             adventure = snapshot
@@ -7678,12 +7679,10 @@ final class StoryEngine {
                 prefix.append(t[cut])
             }
             if prefix.count * 2 >= t.count {
-                let lastPara = prefix.components(separatedBy: "\n").last ?? prefix
-                if lastPara.filter({ $0 == "\"" }).count % 2 == 1 { prefix.append("\"") }
                 t = prefix
             }
         }
-        return t
+        return VoiceCast.repairQuotes(t)
     }
 
     /// The player asks something ("I ask how I got here", "what happened to my ship?").
@@ -8366,8 +8365,13 @@ final class StoryEngine {
         let peopleDesc = orderedPeople.map(descFor).joined(separator: "; ")
         let activeDesc = orderedPeople.first(where: { $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }).map(descFor) ?? ""
         let quoteLines = capped.enumerated().map { idx, item in
-            let pre = item.before.isEmpty ? "" : " [before: \"\(String(item.before.suffix(90)))\"]"
-            let post = item.after.isEmpty ? "" : " [after: \"\(clip(item.after, 60))\"]"
+            let beforeSnippet: String = {
+                guard !item.before.isEmpty else { return "" }
+                if item.before.count <= 160 { return item.before }
+                return String(item.before.prefix(70)) + " … " + String(item.before.suffix(90))
+            }()
+            let pre = beforeSnippet.isEmpty ? "" : " [before: \"\(beforeSnippet)\"]"
+            let post = item.after.isEmpty ? "" : " [after: \"\(clip(item.after, 70))\"]"
             return "\(idx + 1)\(pre): \"\(clip(item.quote, 120))\"\(post)"
         }.joined(separator: "\n")
         let exampleObj = "{\"why\":\"one short sentence\"," + capped.indices.map { "\"\($0 + 1)\":\"exact name from PEOPLE or Narrator\"" }.joined(separator: ",") + "}"

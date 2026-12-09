@@ -270,6 +270,8 @@ final class Narrator: NSObject {
         while let cut = Self.sentenceEnd(in: buffer) {
             let raw = String(buffer[..<cut])
             buffer = String(buffer[cut...])
+            let lineBreak = raw.hasPrefix("\n") || endedWithNewline
+            if lineBreak && inQuote { inQuote = false }
             let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
             if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
             endedWithNewline = raw.hasSuffix("\n")
@@ -289,6 +291,8 @@ final class Narrator: NSObject {
     func finish() {
         let raw = buffer
         buffer = ""
+        let lineBreak = raw.hasPrefix("\n") || endedWithNewline
+        if lineBreak && inQuote { inQuote = false }
         let paragraphBreak = raw.hasPrefix("\n\n") || (endedWithNewline && raw.hasPrefix("\n"))
         if paragraphBreak && !inQuote && !cast.defaultSpeakerName.isEmpty { currentSpeaker = nil }
         endedWithNewline = false

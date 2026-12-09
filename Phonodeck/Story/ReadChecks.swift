@@ -2147,18 +2147,26 @@ enum ReadChecks {
                                 let alerts = orbit27.ledger.drainEventAlerts()
                                 check(alerts.count == 1 && alerts[0].contains("SCHEDULED EVENT NOW"),
                                       "Fired scheduled event must queue SCHEDULED EVENT NOW director alert")
-                                // Epistemic knowledge: Tala on Bridge must NOT know Nadia's aurora rig or Emil's pilot identity yet!
+                                // Epistemic knowledge foveation: Tala on Bridge must see her own secret, NEVER receive a
+                                // pink-elephant DOES NOT KNOW YET block mentioning Nadia's aurora rig or Emil's pilot identity!
                                 let talaKnow = orbit27.ledger.knowledgeGroundingLines(forSpeaker: "Commander Tala Reyes", present: ["Commander Tala Reyes", "Helmsman Oren Pike"]).joined(separator: "\n")
-                                check(talaKnow.contains("DOES NOT KNOW YET") && talaKnow.contains("aurora") && talaKnow.contains("feverish child"),
-                                      "Tala epistemic guard must block telepathic knowledge of Nadia/Emil secrets: \(talaKnow)")
+                                check(talaKnow.contains("survey crew")
+                                      && !talaKnow.contains("DOES NOT KNOW YET")
+                                      && !talaKnow.contains("aurora")
+                                      && !talaKnow.contains("feverish child"),
+                                      "Tala epistemic grounding must foveate unknown secrets out of the prompt: \(talaKnow)")
                                 // Room-level propagation: when Nadia shares the aurora rig aloud with You & Tala, Tala learns it!
                                 let spread = orbit27.ledger.propagateKnowledge(
                                     spokenText: "Timing a gentle deflector cushion inside the storm's ion flare masks the rescue as a natural aurora.",
                                     speaker: "Chief Engineer Nadia Koval",
                                     presentPeople: ["Chief Engineer Nadia Koval", "Commander Tala Reyes"]
                                 )
-                                check(!spread.isEmpty && orbit27.ledger.knowledge.first(where: { $0.id == "k_aurora_rig" })?.isKnown(by: "Commander Tala Reyes") == true,
-                                      "Speaking a known secret aloud in a room must propagate it to present listeners")
+                                let talaKnowAfter = orbit27.ledger.knowledgeGroundingLines(forSpeaker: "Commander Tala Reyes", present: ["Commander Tala Reyes", "Helmsman Oren Pike"]).joined(separator: "\n")
+                                check(!spread.isEmpty
+                                      && orbit27.ledger.knowledge.first(where: { $0.id == "k_aurora_rig" })?.isKnown(by: "Commander Tala Reyes") == true
+                                      && talaKnowAfter.contains("aurora")
+                                      && !talaKnowAfter.contains("feverish child"),
+                                      "Speaking a known secret aloud in a room must propagate it into Tala's grounding without leaking Emil's secret: \(talaKnowAfter)")
                                 // Dynamic alliance shift.
                                 let shifted = orbit27.ledger.shiftRelationship(from: "Commander Tala Reyes", to: "Chief Engineer Nadia Koval", delta: 1, reason: "Backed her aurora plan")
                                 check(shifted != nil && orbit27.ledger.relationships.first(where: { $0.id == "rel_tala_nadia" })?.stance == .allied,
@@ -2848,6 +2856,73 @@ enum ReadChecks {
                                 check(!engClue37.pull.hasPrefix("Nadia "),
                                       "tractor_flare.pull must not open in third person with Nadia's own name")
                             }
+                        }
+
+                        // v38: Paragraph-level quote repair & paragraph-scoped VoiceCast attribution so
+                        // unclosed LLM quotes never swallow next-paragraph narration or invert subsequent dialogue.
+                        do {
+                            let ardentCast38 = [
+                                LoreEntry(name: "Commander Ines Halvorsen", kind: .person, role: "First Officer"),
+                                LoreEntry(name: "Lt. Cmdr. Saresh", kind: .person, role: "Operations Officer"),
+                            ]
+                            let ardentVC38 = VoiceCast.build(
+                                cast: ardentCast38,
+                                facts: ["Commander Ines Halvorsen uses she/her.", "Lt. Cmdr. Saresh uses he/him."],
+                                narratorKokoro: "am_michael",
+                                narratorAppleID: nil,
+                                defaultSpeaker: "Commander Ines Halvorsen"
+                            )
+                            let unclosedTurn38 = """
+                            "Status report, sir," Ines confirms, her voice clear and crisp. "Stardate 47412.6. We are currently orbiting Starbase 74, awaiting departure in twenty-five minutes. \n
+                            Saresh moves fluidly to take the lead, his steps silent on the deck plating.
+
+                            "Aye, sir. The bridge is fully manned and systems are nominal. \n
+                            He tilts his head slightly, looking at you with ageless eyes.
+
+                            "Commander Halvorsen admits Brandt left something on the Ready Room desk."
+                            """
+                            let repaired38 = VoiceCast.repairQuotes(unclosedTurn38)
+                            check(repaired38.contains("twenty-five minutes.\"") && repaired38.contains("systems are nominal.\""),
+                                  "VoiceCast.repairQuotes must close unclosed paragraph quotes cleanly before trailing spaces: \(repaired38)")
+                            let ctx38 = VoiceCast.extractQuotesWithContext(unclosedTurn38)
+                            check(ctx38.count == 4
+                                  && ctx38[0].after.contains("Ines confirms")
+                                  && ctx38[1].before.contains("Ines confirms")
+                                  && ctx38[1].after.isEmpty
+                                  && ctx38[2].quote.hasPrefix("Aye, sir.")
+                                  && ctx38[2].before.contains("Saresh moves fluidly")
+                                  && ctx38[2].after.isEmpty
+                                  && ctx38[3].quote.contains("Ready Room desk"),
+                                  "extractQuotesWithContext must isolate all 4 quotes and keep next-paragraph narration out of [after:]: \(ctx38)")
+                            let segs38 = ardentVC38.segmentAttributed(
+                                unclosedTurn38,
+                                quoteSpeakers: ["Commander Ines Halvorsen", "Commander Ines Halvorsen", "Lt. Cmdr. Saresh", "Lt. Cmdr. Saresh"]
+                            )
+                            let dial38 = segs38.filter(\.isDialogue)
+                            let narr38 = segs38.filter { !$0.isDialogue }
+                            check(dial38.map { $0.speaker?.name ?? "" } == ["Commander Ines Halvorsen", "Commander Ines Halvorsen", "Lt. Cmdr. Saresh", "Lt. Cmdr. Saresh"]
+                                  && narr38.contains(where: { $0.text.contains("Saresh moves fluidly") }),
+                                  "segmentAttributed must voice all 4 quotes with the right speakers and keep Saresh's action beat as narration")
+
+                            // Dropped opening quotes, doubled quotes, inch marks, multi-paragraph speech, and streaming newline resets.
+                            check(VoiceCast.repairQuotes("Good morning, Captain,\" Ines says.") == "\"Good morning, Captain,\" Ines says.",
+                                  "repairQuotes must insert missing opening quote at line start")
+                            check(VoiceCast.repairQuotes("Ines smiles. Good morning, Captain,\" she says.") == "Ines smiles. \"Good morning, Captain,\" she says.",
+                                  "repairQuotes must insert missing opening quote after preceding narration sentence")
+                            check(VoiceCast.repairQuotes("\"\"Status report, sir,\" Ines says.") == "\"Status report, sir,\" Ines says.",
+                                  "repairQuotes must collapse accidental doubled opening quotes")
+                            let inchSample38 = "A 6\" brass dial ticks on the console. \"Ready,\" Ines says."
+                            check(VoiceCast.repairQuotes(inchSample38) == inchSample38
+                                  && VoiceCast.extractQuotes(inchSample38) == ["Ready,"],
+                                  "Inch marks outside dialogue must never toggle quote state")
+                            let multiPara38 = "\"First paragraph of a long speech.\n\n\"Second paragraph of the speech.\""
+                            check(VoiceCast.extractQuotes(multiPara38).count == 2,
+                                  "Multi-paragraph speech with omitted first closing quote must extract both paragraphs cleanly")
+                            var sInQ38 = false
+                            var sSp38: String? = "Commander Ines Halvorsen"
+                            let sSegs38 = ardentVC38.segment("\"Unclosed line.\nSaresh steps forward.", inQuote: &sInQ38, currentSpeaker: &sSp38)
+                            check(!sInQ38 && sSegs38.count == 2 && sSegs38[0].isDialogue && !sSegs38[1].isDialogue,
+                                  "Streaming VoiceCast.segment must reset dangling inQuote across newline boundaries")
                         }
                     }
                 }
