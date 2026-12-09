@@ -164,7 +164,7 @@ private struct ThinkingModels: View {
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Custom MLX model active").font(.subheadline.bold())
-                            Text("Fine-tuned MLX models don't enforce strict JSON grammars. Keep Turn routing on Automatic or Step-by-step (Settings → Gameplay) for reliable movement and item tracking, or switch to Qwen3.5 4B MLX.")
+                            Text("Fine-tuned MLX models don't enforce strict JSON grammars. Keep Turn routing on Automatic or Step-by-step (Settings → Gameplay) for reliable movement and item tracking, or switch to Gemma 4 E4B.")
                                 .font(.footnote)
                                 .foregroundStyle(Theme.dim)
                         }
@@ -174,12 +174,12 @@ private struct ThinkingModels: View {
             ForEach(mine + firstSuggestions) { card($0) }
             panel {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("How MLX and GGUF models differ").font(.subheadline.bold())
-                    Text("• Official MLX models (like Qwen3.5 4B) run fastest on Apple Silicon. Because MLX ignores strict JSON grammars, Automatic routing uses step-by-step questions so movement, targeting, and items stay accurate.")
+                    Text("How GGUF and MLX models differ").font(.subheadline.bold())
+                    Text("• Gemma 4 E4B (GGUF, recommended) runs via llama.cpp with strict JSON grammars natively enforced on every routing step—richer prose and reliable room/item tracking.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                    Text("• MLX models (like Qwen3.5 4B) run lighter and faster on 8 GB phones. Because MLX ignores strict JSON grammars, Automatic routing uses step-by-step questions.")
                         .font(.footnote).foregroundStyle(Theme.dim)
                     Text("• Custom MLX fine-tunes can drift on multi-field prompts; leave Turn routing on Automatic or Step-by-step in Settings.")
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                    Text("• GGUF models (llama.cpp) enforce strict JSON grammars natively on every step, and use Automatic step-by-step routing by default so room moves and item tracking stay accurate.")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
             }

@@ -11,13 +11,21 @@ struct WelcomeView: View {
     /// The date of birth picked on the adults page. Used once to check the age, never saved.
     @State private var birth = Date()
     @State private var birthSet = false
+    var isPreview = false
     var onDone: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { i in
-                    Capsule().fill(i <= page ? Theme.accent : Theme.line).frame(height: 4)
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Capsule().fill(i <= page ? Theme.accent : Theme.line).frame(height: 4)
+                    }
+                }
+                if isPreview {
+                    Button("Close") { onDone() }
+                        .font(.caption.bold())
+                        .foregroundStyle(Theme.dim)
                 }
             }
             .padding(.horizontal, 24)

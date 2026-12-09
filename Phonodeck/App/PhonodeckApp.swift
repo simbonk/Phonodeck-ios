@@ -161,6 +161,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("onboarded") private var onboarded = false
     @AppStorage("adultConfirmed") private var adult = false
+    /// Checked once per app launch so toggling "Show first-run setup on launch" in Settings takes effect on next launch.
+    @State private var showLaunchWelcome = UserDefaults.standard.bool(forKey: "showWelcomeOnLaunch")
     /// The opening splash: the holographic core spins up while the app finishes starting.
     @State private var splash = true
 
@@ -182,7 +184,7 @@ struct RootView: View {
                         .toolbarBackground(Theme.bg, for: .tabBar)
                         .toolbarBackground(.visible, for: .tabBar)
                     ModelsView()
-                        .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+                        .tabItem { Label("Models", systemImage: "cpu") }
                         .tag(AppModel.Tab.models)
                         .toolbarBackground(Theme.bg, for: .tabBar)
                         .toolbarBackground(.visible, for: .tabBar)
@@ -204,8 +206,23 @@ struct RootView: View {
                     }
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { !splash && (!onboarded || !adult) && !app.vault.isLocked && app.notice == nil }, set: { if !$0, adult { onboarded = true } })) {
-            WelcomeView { onboarded = true; app.tab = .phonodeck }
+        .fullScreenCover(isPresented: Binding(
+            get: {
+                let needsOnboarding = !onboarded || !adult
+                return !splash && (needsOnboarding || showLaunchWelcome) && !app.vault.isLocked && app.notice == nil
+            },
+            set: {
+                if !$0 {
+                    if adult { onboarded = true }
+                    showLaunchWelcome = false
+                }
+            }
+        )) {
+            WelcomeView(isPreview: onboarded && adult && showLaunchWelcome) {
+                onboarded = true
+                showLaunchWelcome = false
+                app.tab = .phonodeck
+            }
         }
         .alert("Phonodeck", isPresented: Binding(get: { !splash && app.notice != nil }, set: { if !$0 { app.notice = nil } })) {
             Button("OK", role: .cancel) {}

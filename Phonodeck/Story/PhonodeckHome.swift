@@ -404,12 +404,17 @@ struct StorytellerCard: View {
     /// Set in the welcome, where the Models tab is hidden behind it: opens the full list in a sheet.
     var showOthers: (() -> Void)? = nil
 
-    /// The best storyteller that runs comfortably here, best first; then one that is tight.
+    /// Picks the recommended storyteller whenever it fits this device (comfortable or tight),
+    /// otherwise falls back to the best comfortable/tight model in preference order.
     private var entry: ModelEntry {
         let order = ModelCatalog.storytellerPreference.compactMap { ModelCatalog.entry($0) }
+        if let rec = ModelCatalog.entry(ModelCatalog.recommendedLanguageID),
+           app.store.report(for: rec).verdict != .tooBig {
+            return rec
+        }
         if let e = order.first(where: { app.store.report(for: $0).verdict == .comfortable }) { return e }
         if let e = order.first(where: { app.store.report(for: $0).verdict == .tight }) { return e }
-        return ModelCatalog.language[0]
+        return order.last ?? ModelCatalog.language[0]
     }
 
     var body: some View {
@@ -423,7 +428,7 @@ struct StorytellerCard: View {
             HStack(spacing: 6) {
                 Image(systemName: r.verdict.symbol)
                 Text(r.verdict.label).bold()
-                Text(String(format: "· %.1f GB", app.store.facts[e.id]?.gb ?? e.approxGB)).foregroundStyle(Theme.dim)
+                Text(String(format: "· %.1f GB", app.store.downloadGB(e))).foregroundStyle(Theme.dim)
             }
             .font(.caption)
             .foregroundStyle(r.verdict == .comfortable ? .green : r.verdict == .tight ? .orange : .red)

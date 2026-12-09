@@ -51,6 +51,11 @@ final class ModelStore {
         host: HubClient.defaultHost, tokenProvider: .custom { HFToken.value }, cache: ModelStore.hubCache))
 
     init() {
+        let builtInIDs = Set((ModelCatalog.language + ModelCatalog.voice + ModelCatalog.listening).map(\.id))
+        if customModels.contains(where: { builtInIDs.contains($0.id) }) {
+            customModels.removeAll { builtInIDs.contains($0.id) }
+            ModelCatalog.custom = customModels
+        }
         languageID = UserDefaults.standard.string(forKey: "activeModel")
         voiceID = UserDefaults.standard.string(forKey: "activeVoiceModel")
         listeningID = UserDefaults.standard.string(forKey: "activeListeningModel")
@@ -69,7 +74,13 @@ final class ModelStore {
     /// The downloaded .gguf file of a GGUF storyteller.
     nonisolated static func ggufPath(_ entry: ModelEntry) -> URL? {
         guard let file = entry.ggufFile, let dir = snapshotDirectory(entry.id) else { return nil }
-        return dir.appending(path: file)
+        let preferred = dir.appending(path: file)
+        if FileManager.default.fileExists(atPath: preferred.path) { return preferred }
+        if let any = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))?
+            .first(where: { $0.pathExtension.lowercased() == "gguf" && !$0.lastPathComponent.lowercased().contains("mmproj") }) {
+            return any
+        }
+        return preferred
     }
 
     nonisolated static func repoDirectory(_ id: String) -> URL {
@@ -82,9 +93,16 @@ final class ModelStore {
         let snaps = repoDirectory(id).appending(path: "snapshots", directoryHint: .isDirectory)
         let fm = FileManager.default
         guard let revs = try? fm.contentsOfDirectory(at: snaps, includingPropertiesForKeys: nil) else { return nil }
-        // A GGUF storyteller is one file and nothing else.
+        // A GGUF storyteller is one file and nothing else (accept any non-mmproj .gguf in the repo
+        // snapshot if a user previously downloaded a different quant before the model became built-in).
         if let file = ModelCatalog.entry(id)?.ggufFile {
-            return revs.first { fm.fileExists(atPath: $0.appending(path: file).path) }
+            if let exact = revs.first(where: { fm.fileExists(atPath: $0.appending(path: file).path) }) {
+                return exact
+            }
+            return revs.first { rev in
+                (try? fm.contentsOfDirectory(at: rev, includingPropertiesForKeys: nil))?
+                    .contains(where: { $0.pathExtension.lowercased() == "gguf" && !$0.lastPathComponent.lowercased().contains("mmproj") }) ?? false
+            }
         }
         let needsConfig = ModelCatalog.entry(id).map { $0.kind == .language } ?? true
         let weights = [".safetensors", ".bin", ".npz", ".pth", ".gguf"]

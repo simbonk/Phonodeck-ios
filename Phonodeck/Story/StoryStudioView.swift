@@ -420,7 +420,7 @@ struct StoryStudioView: View {
             }
 
             if !app.store.hasLanguageModel {
-                Text("Download a storyteller in the Downloads tab to draft on-device, or tap \"Use Claude / ChatGPT\" above.")
+                Text("Download a storyteller in the Models tab to draft on-device, or tap \"Use Claude / ChatGPT\" above.")
                     .font(.caption2)
                     .foregroundStyle(Theme.dim)
             }
@@ -1120,7 +1120,7 @@ struct StoryStudioView: View {
 
     private var playBlockerReason: String? {
         if !app.store.hasLanguageModel {
-            return "Download a storyteller in the Downloads tab to play."
+            return "Download a storyteller in the Models tab to play."
         }
         let hasBasics = !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !draft.describe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -44,21 +44,26 @@ enum ModelCatalog {
     /// encoders the storyteller never loads; the fit check measures and leaves those out.
     static let language: [ModelEntry] = [
         ModelEntry(
-            id: "mlx-community/Llama-3.2-3B-Instruct-4bit", name: "Llama 3.2 3B",
-            blurb: "Small and quick. The pick for phones with 6 GB of memory.",
-            kind: .language, approxGB: 1.8, paramsB: 3.2),
+            id: "unsloth/gemma-4-E4B-it-GGUF", name: "Gemma 4 E4B",
+            blurb: "Recommended. Google's Gemma 4 (GGUF): warm, vivid prose, sharp character voices, and strict JSON grammar tracking via llama.cpp. Fits 12 GB iPhones and iPads beside Kokoro.",
+            kind: .language, approxGB: 4.06, paramsB: 4.5,
+            ggufFile: "gemma-4-E4B-it-Q3_K_M.gguf"),
         ModelEntry(
             id: "mlx-community/Qwen3.5-4B-MLX-4bit", name: "Qwen3.5 4B",
-            blurb: "Recommended. The newer Qwen: follows the story and your choices far better than Qwen3, and fits comfortably on recent iPhones and iPads.",
+            blurb: "Lighter and faster (MLX). Good choice for 8 GB iPhones or quicker replies.",
             kind: .language, approxGB: 2.9, paramsB: 4.0),
         ModelEntry(
             id: "mlx-community/gemma-4-e2b-it-4bit", name: "Gemma 4 E2B",
             blurb: "Google's smallest Gemma 4. Warm, natural prose and very light on memory; a little less clever with plots.",
             kind: .language, approxGB: 3.6, paramsB: 2.3),
         ModelEntry(
-            id: "mlx-community/gemma-4-e4b-it-4bit", name: "Gemma 4 E4B",
-            blurb: "Google's small open model. Warm, natural prose, but needs about 5 GB, more than most iPhones give an app beside a neural voice.",
-            kind: .language, approxGB: 5.1, paramsB: 4.0),
+            id: "mlx-community/Llama-3.2-3B-Instruct-4bit", name: "Llama 3.2 3B",
+            blurb: "Small and quick. The pick for phones with 6 GB of memory.",
+            kind: .language, approxGB: 1.8, paramsB: 3.2),
+        ModelEntry(
+            id: "mlx-community/gemma-4-e4b-it-4bit", name: "Gemma 4 E4B (MLX)",
+            blurb: "MLX version of Gemma 4 E4B. Needs about 5 GB plus MLX headroom—for iPads; iPhones should use Gemma 4 E4B (GGUF) above.",
+            kind: .language, approxGB: 5.1, paramsB: 4.5),
         ModelEntry(
             id: "mlx-community/Qwen3.5-9B-MLX-4bit", name: "Qwen3.5 9B",
             blurb: "Richer, more consistent stories, but needs about 6.5 GB. iOS caps apps near 6 GB even on a 12 GB iPhone, so this is for iPads with 16 GB.",
@@ -99,12 +104,15 @@ enum ModelCatalog {
             kind: .listening, approxGB: 2.5, paramsB: 0.6, tier: .best),
     ]
 
-    static let recommendedLanguageID = "mlx-community/Qwen3.5-4B-MLX-4bit"
+    static let recommendedLanguageID = "unsloth/gemma-4-E4B-it-GGUF"
 
-    /// The welcome offers the first of these that runs comfortably on the device.
+    /// The welcome and Models tab offer these in order, picking the best one that fits this device.
     static let storytellerPreference = [
-        "mlx-community/Qwen3.5-9B-MLX-4bit", "mlx-community/Qwen3.5-4B-MLX-4bit",
-        "mlx-community/gemma-4-e2b-it-4bit", "mlx-community/Llama-3.2-3B-Instruct-4bit",
+        "unsloth/gemma-4-E4B-it-GGUF",
+        "mlx-community/Qwen3.5-4B-MLX-4bit",
+        "mlx-community/Qwen3.5-9B-MLX-4bit",
+        "mlx-community/gemma-4-e2b-it-4bit",
+        "mlx-community/Llama-3.2-3B-Instruct-4bit",
     ]
 
     static var custom: [ModelEntry] {

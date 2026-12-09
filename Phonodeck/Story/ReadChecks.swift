@@ -3137,6 +3137,19 @@ enum ReadChecks {
                                       "needsPlausibilityCheck must skip body-gesture + known-room actions in 0 ms")
                             }
                         }
+
+                        // v44: Gemma 4 E4B (GGUF) is the built-in default recommended storyteller, ordered above Qwen3.5 4B.
+                        do {
+                            let rec44 = ModelCatalog.entry(ModelCatalog.recommendedLanguageID)
+                            let gemmaIdx44 = ModelCatalog.storytellerPreference.firstIndex(of: "unsloth/gemma-4-E4B-it-GGUF")
+                            let qwenIdx44 = ModelCatalog.storytellerPreference.firstIndex(of: "mlx-community/Qwen3.5-4B-MLX-4bit")
+                            check(rec44?.id == "unsloth/gemma-4-E4B-it-GGUF"
+                                  && rec44?.isGGUF == true
+                                  && rec44?.ggufFile == "gemma-4-E4B-it-Q3_K_M.gguf"
+                                  && gemmaIdx44 == 0
+                                  && qwenIdx44 != nil && gemmaIdx44! < qwenIdx44!,
+                                  "ModelCatalog must recommend unsloth/gemma-4-E4B-it-GGUF (Q3_K_M) first above Qwen3.5 4B")
+                        }
                     }
                 }
             }

@@ -10,9 +10,11 @@ struct SettingsView: View {
     @AppStorage("multiVoiceCast") private var multiVoiceCast = true
     @AppStorage("ambientSoundscape") private var ambientSoundscape = true
     @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage("showWelcomeOnLaunch") private var showWelcomeOnLaunch = false
     @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.auto.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
     @State private var editingCode = false
+    @State private var previewWelcome = false
     @State private var tab = SettingsTab.gameplay
 
     enum SettingsTab: String, CaseIterable, Identifiable {
@@ -42,6 +44,9 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .sheet(isPresented: $editingCode) {
                 PasscodeSheet()
+            }
+            .fullScreenCover(isPresented: $previewWelcome) {
+                WelcomeView(isPreview: true) { previewWelcome = false }
             }
         }
     }
@@ -109,6 +114,12 @@ struct SettingsView: View {
 
         Section {
             DisclosureGroup("Developer tools") {
+                Button {
+                    previewWelcome = true
+                } label: {
+                    Label("Preview first-run setup", systemImage: "sparkles.rectangle.stack")
+                }
+                Toggle("Show first-run setup on launch", isOn: $showWelcomeOnLaunch)
                 Picker("Turn routing", selection: Binding(
                     get: { TurnRouter.RoutingMode(rawValue: turnRoutingMode) ?? .auto },
                     set: { turnRoutingMode = $0.rawValue }
