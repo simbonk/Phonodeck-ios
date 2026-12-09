@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v41"
+    static let build = "build 2026-12-08-ai-polish-v42"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2489,7 +2489,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: prompt,
                 options: .init(
-                    maxTokens: 140,
+                    maxTokens: 170,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.turnRouter(people: herePeople, allPeople: allPeople)
@@ -2522,7 +2522,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: movePrompt,
                 options: .init(
-                    maxTokens: 85,
+                    maxTokens: 125,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.moveCheck
@@ -2562,7 +2562,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: whoPrompt,
                 options: .init(
-                    maxTokens: 100,
+                    maxTokens: 130,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.whoCheck(people: herePeople + omnipresentNames, allPeople: allPeople + omnipresentNames)
@@ -2596,7 +2596,7 @@ final class StoryEngine {
             system: nil,
             prompt: flagsPrompt,
             options: .init(
-                maxTokens: 100,
+                maxTokens: 130,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.flagsCheck
@@ -2703,6 +2703,7 @@ final class StoryEngine {
         // to where I started") always resolve to "return" instead of contradicting leave_room.
         var visited: [String] = []
         let recentFrames = a.frames.reversed().map(\.place)
+        let recentOtherPlaces = recentFrames.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.caseInsensitiveCompare(a.location) != .orderedSame }
         for p in recentFrames + a.rooms.map(\.name) {
             let clean = p.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty, clean.caseInsensitiveCompare(a.location) != .orderedSame,
@@ -2712,7 +2713,7 @@ final class StoryEngine {
         let startingRoom = a.rooms.first?.name ?? ""
         let visitedAnnotated: [String] = visited.enumerated().map { idx, placeName in
             var tags: [String] = []
-            if idx == 0 { tags.append("PREVIOUS ROOM") }
+            if idx == 0, !recentOtherPlaces.isEmpty { tags.append("PREVIOUS ROOM") }
             if !startingRoom.isEmpty, placeName.caseInsensitiveCompare(startingRoom) == .orderedSame {
                 tags.append("STARTING ROOM")
             }
@@ -2753,7 +2754,7 @@ final class StoryEngine {
             system: nil,
             prompt: prompt,
             options: .init(
-                maxTokens: 170,
+                maxTokens: 200,
                 temperature: 0.08,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.sceneTransition(types: RoomBuilder.types, people: presentNames)
@@ -2785,7 +2786,7 @@ final class StoryEngine {
                 system: nil,
                 prompt: cp,
                 options: .init(
-                    maxTokens: 110,
+                    maxTokens: 140,
                     temperature: 0.05,
                     repetitionPenalty: 1.0,
                     grammar: JSONGrammar.leavingCompanions(people: presentNames)
@@ -2808,7 +2809,7 @@ final class StoryEngine {
                     system: nil,
                     prompt: vp,
                     options: .init(
-                        maxTokens: 110,
+                        maxTokens: 140,
                         temperature: 0.05,
                         repetitionPenalty: 1.0,
                         grammar: JSONGrammar.verifyCompanions(people: parsed.companions)
@@ -2838,7 +2839,7 @@ final class StoryEngine {
         let raw1 = (try? await llm.complete(
             system: nil,
             prompt: p1,
-            options: .init(maxTokens: 110, temperature: 0.08, repetitionPenalty: 1.0, grammar: JSONGrammar.inquiryCategories)
+            options: .init(maxTokens: 140, temperature: 0.08, repetitionPenalty: 1.0, grammar: JSONGrammar.inquiryCategories)
         )) ?? ""
         noteQ("inquiry", "What is the player inquiring about?", raw1, since: q0)
         guard !Task.isCancelled else { return Inquiry.Result() }
@@ -2860,7 +2861,7 @@ final class StoryEngine {
                     system: nil,
                     prompt: p2,
                     options: .init(
-                        maxTokens: 135,
+                        maxTokens: 165,
                         temperature: 0.08,
                         repetitionPenalty: 1.0,
                         grammar: JSONGrammar.inquiryTargets(people: roster.map(\.name), objects: objects)
@@ -3341,7 +3342,7 @@ final class StoryEngine {
                     let praw = (try? await llm.complete(
                         system: nil,
                         prompt: pq,
-                        options: .init(maxTokens: 130, temperature: 0.05, repetitionPenalty: 1.0)
+                        options: .init(maxTokens: 170, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.plausibility)
                     )) ?? ""
                     noteQ("turn", "Does this exist in the world?", praw, since: p0)
                     guard !Task.isCancelled else { adventure = snapshot; return }
@@ -3973,7 +3974,7 @@ final class StoryEngine {
             let going = read?.going ?? ""
             let talk = !arrivedNow && !(read?.to ?? "").isEmpty && (going.isEmpty || going == "staying")
                 && (read?.newPlace ?? "").isEmpty && !moves
-            let useFastFovea = talk || (!isBrandNewRoom && !(read?.to ?? "").isEmpty && a.room?.built == true)
+            let useFastFovea = talk || (!isBrandNewRoom && a.room?.built == true)
             talkThisTurn = talk
             talkWithThisTurn = talk ? (read?.to ?? "") : ""
             if useFastFovea { maxOut = max(maxOut, 500) }
@@ -4007,6 +4008,23 @@ final class StoryEngine {
                         if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
                         if item.text.lowercased().range(of: partnerPat, options: .regularExpression) != nil { return true }
                         if arrivedNow && (item.text.hasPrefix("Who you are:") || item.text.hasPrefix("How you feel:")) { return true }
+                        return false
+                    }
+                } else {
+                    // Solo room (e.g. Captain's Ready Room) or unaddressed turn in a built room:
+                    // RIGHT NOW already gives the full room layout, fixtures, sightlines, and exits;
+                    // deterministically pull carried items, arrival cues, and input-matched cards in 0 ms.
+                    let inputKeys = Cards.keywords(input)
+                    kept = items.filter { item in
+                        if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
+                        if item.kind == "have" { return true }
+                        if arrivedNow && (item.text.hasPrefix("Who you are:") || item.text.hasPrefix("How you feel:")
+                                          || item.text.hasPrefix("Around you:") || item.text.hasPrefix("A door ")) {
+                            return true
+                        }
+                        if !inputKeys.isEmpty && !Cards.keywords(item.text).isDisjoint(with: inputKeys) {
+                            return true
+                        }
                         return false
                     }
                 }
@@ -4707,7 +4725,7 @@ final class StoryEngine {
                 let vraw = (try? await llm.complete(
                     system: nil,
                     prompt: vp,
-                    options: .init(maxTokens: 90, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.awayPresenceCheck)
+                    options: .init(maxTokens: 125, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.awayPresenceCheck)
                 )) ?? ""
                 noteQ("turn", "Is \(hit.name) mistakenly depicted in \(a.location)?", vraw, since: v0)
                 if GridCheck.parseAwayPresence(vraw) {
@@ -5112,7 +5130,7 @@ final class StoryEngine {
                 let vraw = (try? await llm.complete(
                     system: nil,
                     prompt: vq,
-                    options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.resolutionCheck)
+                    options: .init(maxTokens: 125, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.resolutionCheck)
                 )) ?? ""
                 noteQ("rebuild", "Did the mission resolve?", vraw, since: v0)
                 guard !Task.isCancelled else { return }
@@ -5152,7 +5170,7 @@ final class StoryEngine {
                     let draw = (try? await llm.complete(
                         system: nil,
                         prompt: dq,
-                        options: .init(maxTokens: 85, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.deliveryCheck)
+                        options: .init(maxTokens: 125, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.deliveryCheck)
                     )) ?? ""
                     noteQ("rebuild", "Was \(clue.title) shared?", draw, since: d0)
                     guard !Task.isCancelled else { return }
@@ -8399,7 +8417,7 @@ final class StoryEngine {
             system: nil,
             prompt: q,
             options: .init(
-                maxTokens: 75 + 22 * capped.count,
+                maxTokens: 105 + 22 * capped.count,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.quoteSpeakers(names: grammarNames, count: capped.count)

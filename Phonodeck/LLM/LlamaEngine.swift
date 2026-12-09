@@ -66,10 +66,50 @@ final class LlamaEngine: @unchecked Sendable {
         llama_model_free(model)
     }
 
+    /// Whether this GGUF model uses Gemma 4's `<|turn>` / `<turn|>` chat format, which
+    /// `llama_chat_apply_template` does not yet recognise in its built-in template table.
+    private var isGemma4: Bool { template?.contains("<|turn>") ?? false }
+
+    /// Larger Gemma 4 checkpoints (12B/26B/31B) expect an empty `<|channel>thought\n<channel|>`
+    /// prefix after `<|turn>model\n` when thinking is disabled; E2B/E4B omit it.
+    private var gemma4EmptyThoughtOnNoThink: Bool {
+        guard let template else { return false }
+        return template.contains("<|channel>thought\\n<channel|>")
+            || template.contains("<|channel>thought\n<channel|>")
+    }
+
+    /// Formats a conversation in Gemma 4's native `<|turn>` / `<turn|>` chat syntax (thinking off).
+    /// Matches Google's official `chat_template.jinja` and Ollama's `gemma4` renderer.
+    static func formatGemma4(system: String?, turns: [ChatTurn], emptyThoughtBlock: Bool = false) -> String {
+        var out = ""
+        if let system {
+            let trimmed = system.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                out += "<|turn>system\n\(trimmed)<turn|>\n"
+            }
+        }
+        for t in turns {
+            let role = t.role == .user ? "user" : "model"
+            let text = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            out += "<|turn>\(role)\n\(text)<turn|>\n"
+        }
+        out += "<|turn>model\n"
+        if emptyThoughtBlock {
+            out += "<|channel>thought\n<channel|>"
+        }
+        return out
+    }
+
     // MARK: Prompt
 
     /// The conversation in the model's own chat format, ending where the model should reply.
     func format(system: String?, turns: [ChatTurn]) -> String {
+        // Gemma 4 uses <|turn>/<turn|> markers that llama_chat_apply_template returns -1 on;
+        // without handling it here, Gemma 4 silently falls back to ChatML tokens not in its vocab.
+        if isGemma4 {
+            return Self.formatGemma4(system: system, turns: turns, emptyThoughtBlock: gemma4EmptyThoughtOnNoThink)
+        }
+
         var roles: [String] = []
         var contents: [String] = []
         if let system, !system.isEmpty { roles.append("system"); contents.append(system) }
@@ -117,7 +157,16 @@ final class LlamaEngine: @unchecked Sendable {
             tokens = [llama_token](repeating: 0, count: Int(-n))
             n = llama_tokenize(vocab, text, count, &tokens, Int32(tokens.count), true, true)
         }
-        return Array(tokens.prefix(Int(max(0, n))))
+        var out = Array(tokens.prefix(Int(max(0, n))))
+        // Gemma 4's official template emits leading <bos>, while many Gemma 4 GGUFs set
+        // add_bos_token=false. Guarantee exactly one BOS on formatted Gemma 4 prompts.
+        if isGemma4, text.hasPrefix("<|turn>"), !llama_vocab_get_add_bos(vocab) {
+            let bos = llama_vocab_bos(vocab)
+            if bos >= 0, out.first != bos {
+                out.insert(bos, at: 0)
+            }
+        }
+        return out
     }
 
     // MARK: Generation
@@ -156,7 +205,9 @@ final class LlamaEngine: @unchecked Sendable {
         // The grammar goes first, so every later step only sees tokens it allows.
         if let grammar, let g = llama_sampler_init_grammar(vocab, grammar, "root") { llama_sampler_chain_add(chain, g) }
         if let p = repetitionPenalty, p != 1 { llama_sampler_chain_add(chain, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, p, 0, 0)) }
-        if temperature <= 0 {
+        if temperature <= 0.05 {
+            // Near-zero temperature (router/director classification): greedy is deterministic
+            // and skips top-k/top-p/min-p passes over Gemma 4's 262K vocabulary.
             llama_sampler_chain_add(chain, llama_sampler_init_greedy())
         } else {
             llama_sampler_chain_add(chain, llama_sampler_init_top_k(64))

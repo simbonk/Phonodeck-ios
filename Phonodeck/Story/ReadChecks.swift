@@ -3050,6 +3050,63 @@ enum ReadChecks {
                             check(ggufNeed41 < mlxNeed41 && (ggufNeed41 + kokoroNeed41) < 5.65,
                                   "GGUF mmap overhead + Kokoro must stay under 5.65 GB for 4.06 GB E4B GGUF (got gguf=\(ggufNeed41), kokoro=\(kokoroNeed41))")
                         }
+
+                        // v42: Native Gemma 4 <|turn>/<turn|> chat template & <|channel>thought filter,
+                        // voice-mode solo spoken departures ("I shall head to the ready room"),
+                        // non-codeword single quotes in requiresVerbatimPhrase, and s180 why headroom.
+                        do {
+                            let g4Prompt = LlamaEngine.formatGemma4(
+                                system: "Be vivid.",
+                                turns: [
+                                    ChatTurn(role: .user, text: "Hello."),
+                                    ChatTurn(role: .assistant, text: "Welcome aboard."),
+                                    ChatTurn(role: .user, text: "What now?"),
+                                ],
+                                emptyThoughtBlock: false
+                            )
+                            let g4Expected = "<|turn>system\nBe vivid.<turn|>\n<|turn>user\nHello.<turn|>\n<|turn>model\nWelcome aboard.<turn|>\n<|turn>user\nWhat now?<turn|>\n<|turn>model\n"
+                            check(g4Prompt == g4Expected && !g4Prompt.contains("<|im_start|>"),
+                                  "LlamaEngine.formatGemma4 must emit official <|turn>/<turn|> markers (never ChatML): \(g4Prompt)")
+                            let g4Large = LlamaEngine.formatGemma4(system: nil, turns: [ChatTurn(role: .user, text: "Hi")], emptyThoughtBlock: true)
+                            check(g4Large == "<|turn>user\nHi<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
+                                  "LlamaEngine.formatGemma4 must support empty thought channel block when requested")
+
+                            var tf42 = ThinkFilter()
+                            let chunks42 = ["<|chan", "nel>thought\nLet me plan...", "<chan", "nel|>Captain on the bridge."]
+                            let streamed42 = chunks42.map { tf42.feed($0) }.joined() + tf42.flush()
+                            check(streamed42 == "Captain on the bridge.",
+                                  "ThinkFilter must strip Gemma 4 <|channel>thought...<channel|> blocks across split chunks, got: \(streamed42)")
+                            var tfQwen42 = ThinkFilter()
+                            let qwenOut42 = tfQwen42.feed("<think>plan</think>Hello.") + tfQwen42.flush()
+                            check(qwenOut42 == "Hello.",
+                                  "ThinkFilter must continue stripping <think>...</think> blocks cleanly")
+
+                            if let orbit42 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                let mpSolo42 = TurnRouter.movePrompt(
+                                    in: orbit42,
+                                    input: "I say: \"Very well, thank you. I shall head to the ready room\"",
+                                    parts: (did: "", said: "Very well, thank you. I shall head to the ready room")
+                                )
+                                check(mpSolo42.contains("PLAYER SPOKE (voice mode):")
+                                      && !mpSolo42.contains("ACTION: (none)")
+                                      && mpSolo42.contains("I shall head to the ready room")
+                                      && mpSolo42.contains("solo OR group"),
+                                      "TurnRouter.movePrompt in voice mode must frame PLAYER SPOKE clearly and include solo spoken departures")
+                                check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"Very well, thank you. I shall head to the bridge\"", in: orbit42),
+                                      "TurnRouter.needsPlausibilityCheck must skip polite 'shall head to' moves to known rooms")
+                            }
+
+                            check(!CaseBoard.requiresVerbatimPhrase("Saresh reports that command authority is still registered to Captain Aurelio Brandt, and that an unusual subroutine is holding the transfer. Halvorsen admits Brandt left 'something for his successor' in the Ready Room, along with your formal orders."),
+                                  "CaseBoard.requiresVerbatimPhrase must NOT treat casual narrative single-quotes ('something for his successor') as a required codeword")
+                            check(CaseBoard.requiresVerbatimPhrase("Dubois tells you to say 'I relieve you.' aloud on the bridge."),
+                                  "CaseBoard.requiresVerbatimPhrase must still match quoted words explicitly introduced to be spoken aloud")
+
+                            check(JSONGrammar.deliveryCheck.contains("s180")
+                                  && JSONGrammar.moveCheck.contains("s180")
+                                  && JSONGrammar.plausibility.contains("plausible")
+                                  && JSONGrammar.plausibility.contains("contradicts"),
+                                  "JSONGrammar must allow s180 for think-first why fields and define plausibility grammar")
+                        }
                     }
                 }
             }

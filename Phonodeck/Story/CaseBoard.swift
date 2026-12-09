@@ -857,7 +857,9 @@ struct CaseBoard: Codable, Hashable {
         if low.range(of: #"\b(phrase|codeword|code\s+word|passphrase|password|countersign|words? to say)\b"#, options: .regularExpression) != nil {
             return true
         }
-        if detail.range(of: #"(?<!\w)['"“‘][^'"”’]{3,60}['"”’](?!\w)"#, options: .regularExpression) != nil {
+        // Only treat a quoted span as a required verbatim phrase when introduced as words/code to speak aloud,
+        // NOT casual narrative scare-quotes like "admits Brandt left 'something for his successor' in the Ready Room".
+        if detail.range(of: #"(?i)\b(say|speak|utter|recite|repeat|override|code|command|motto|signal|aloud|reads?)\b[^.!?\n]{0,24}['"“‘][^'"”’]{3,60}['"”’]"#, options: .regularExpression) != nil {
             return true
         }
         return false

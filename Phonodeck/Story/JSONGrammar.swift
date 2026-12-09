@@ -542,14 +542,14 @@ enum JSONGrammar {
     /// Multi-character quote speaker attribution with a brief think-first "why" cue before numbered speakers.
     static func quoteSpeakers(names: [String], count: Int) -> String {
         let safeNames = safe(names, max: 50)
-        var keys: [String] = [key("why") + " s120"]
+        var keys: [String] = [key("why") + " s180"]
         for i in 1...max(1, count) {
             keys.append(key(String(i)) + " sp")
         }
         return [
             "root ::= \"{\" ws " + keys.joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("sp", safeNames.isEmpty ? ["nobody"] : safeNames),
-            capped("s120", 120),
+            capped("s180", 180),
             common,
         ].joined(separator: "\n")
     }
@@ -633,7 +633,7 @@ enum JSONGrammar {
         let typeOpts = safe(types, max: 30) + [""]
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("move") + " mv",
                 key("place") + " s50",
                 key("type") + " ty",
@@ -648,7 +648,7 @@ enum JSONGrammar {
             who.isEmpty ? "" : choice("nm", who),
             choice("yn", ["yes", "no"]),
             capped("s50", 50),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -659,14 +659,14 @@ enum JSONGrammar {
         let who = safe(people, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("with_you") + " wy",
                 key("together") + " yn",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             who.isEmpty ? #"wy ::= "[" ws "]""# : #"wy ::= "[" ws ( nm ( "," ws nm ){0,4} )? ws "]""#,
             who.isEmpty ? "" : choice("nm", who),
             choice("yn", ["yes", "no"]),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -678,14 +678,14 @@ enum JSONGrammar {
         let who = safe(people, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("invited") + " yn",
                 key("keep") + " kp",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             who.isEmpty ? #"kp ::= "[" ws "]""# : #"kp ::= "[" ws ( nm ( "," ws nm ){0,4} )? ws "]""#,
             who.isEmpty ? "" : choice("nm", who),
             choice("yn", ["yes", "no"]),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -694,11 +694,11 @@ enum JSONGrammar {
     /// distinguishes genuine spatial intrusion from merely mentioning/remembering/hailing them elsewhere.
     static let awayPresenceCheck = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("physically_here") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
@@ -844,7 +844,7 @@ enum JSONGrammar {
         let f = safe(["stays"] + faces, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("moves") + " yn",
                 key("where") + " zn",
                 key("posture") + " pos",
@@ -856,7 +856,7 @@ enum JSONGrammar {
             choice("zn", z.isEmpty ? ["stays put"] : z),
             choice("pos", ["sitting", "standing", "stays"]),
             choice("fc", f.isEmpty ? ["stays"] : f),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].joined(separator: "\n")
     }
@@ -866,12 +866,12 @@ enum JSONGrammar {
         let cats = Inquiry.Category.allCases.map(\.rawValue)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("needs") + " needs",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             #"needs ::= "[" ws ( cat ( "," ws cat ){0,2} )? ws "]""#,
             choice("cat", cats),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].joined(separator: "\n")
     }()
@@ -888,7 +888,7 @@ enum JSONGrammar {
             : #"objs ::= "[" ws ( ob ( "," ws ob ){0,2} )? ws "]""#
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("people") + " people",
                 key("objects") + " objs",
                 key("recall_query") + " s60",
@@ -898,7 +898,7 @@ enum JSONGrammar {
             p.isEmpty ? "" : choice("pn", p),
             o.isEmpty ? "" : choice("ob", o),
             capped("s60", 60),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -906,11 +906,11 @@ enum JSONGrammar {
     /// Focused individual Question 1: physical movement / posture / room-exit check (think-first).
     static let moveCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("move") + " mv",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("mv", ["stay", "walk_inside", "leave_room"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
@@ -920,13 +920,13 @@ enum JSONGrammar {
         let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("to") + " pn",
                 key("about") + " anone",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("pn", toOpts.isEmpty ? ["nobody"] : toOpts),
             choice("anone", aboutOpts.isEmpty ? ["none"] : aboutOpts),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].joined(separator: "\n")
     }
@@ -934,14 +934,14 @@ enum JSONGrammar {
     /// Focused individual Question 3: inquiry flag and special handler tags.
     static let flagsCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("inquiry") + " yn",
             key("extra") + " ex",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
         #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
         choice("tag", ["item", "cast_event", "name", "time_weather"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
@@ -951,7 +951,7 @@ enum JSONGrammar {
         let aboutOpts = safe(["none"] + allPeople, max: 50)
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("move") + " mv",
                 key("to") + " pn",
                 key("about") + " anone",
@@ -964,7 +964,7 @@ enum JSONGrammar {
             choice("yn", ["yes", "no"]),
             #"ex ::= "[" ws ( tag ( "," ws tag )? )? ws "]""#,
             choice("tag", ["item", "cast_event", "name", "time_weather"]),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].joined(separator: "\n")
     }
@@ -998,7 +998,7 @@ enum JSONGrammar {
             : #"leaving ::= "[" ws ( ln ( "," ws ln ){0,4} )? ws "]""#
         return [
             "root ::= \"{\" ws " + [
-                key("why") + " s110",
+                key("why") + " s180",
                 key("joining_existing") + " joining",
                 key("leaving") + " leaving",
                 key("newcomers") + " newc",
@@ -1009,7 +1009,7 @@ enum JSONGrammar {
             jOpts.isEmpty ? "" : choice("jn", jOpts),
             lOpts.isEmpty ? "" : choice("ln", lOpts),
             capped("s45", 45),
-            capped("s110", 110),
+            capped("s180", 180),
             common,
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -1053,55 +1053,70 @@ enum JSONGrammar {
     /// Think-first yes/no grammar for CaseBoard confrontation / follow-up check.
     static let confrontationCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("asked") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
     /// Think-first yes/no grammar for CaseBoard finale execution check.
     static let finaleCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("execute") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
     /// Think-first yes/no grammar for CaseBoard collaborative pole engagement check (Stage B).
     static let collaborationCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("engaged") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
     /// Think-first yes/no grammar for post-reply verification that the mission actually resolved in the story text.
     static let resolutionCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("resolved") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 
     /// Think-first yes/no grammar for post-reply check that a newly unlocked discovery was actually shared aloud.
     static let deliveryCheck: String = [
         "root ::= \"{\" ws " + [
-            key("why") + " s110",
+            key("why") + " s180",
             key("delivered") + " yn",
         ].joined(separator: " \",\" ws ") + " ws \"}\"",
         choice("yn", ["yes", "no"]),
-        capped("s110", 110),
+        capped("s180", 180),
+        common,
+    ].joined(separator: "\n")
+
+    /// Think-first reality/plausibility check grammar for GGUF models.
+    static let plausibility: String = [
+        "root ::= \"{\" ws " + [
+            key("why") + " s180",
+            key("verdict") + " vd",
+            key("pushback") + " s140",
+            key("fetch_item") + " s50",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("vd", ["plausible", "contradicts"]),
+        capped("s50", 50),
+        capped("s140", 140),
+        capped("s180", 180),
         common,
     ].joined(separator: "\n")
 }

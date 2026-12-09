@@ -349,15 +349,25 @@ final class ThoughtSink: @unchecked Sendable {
     func add(_ s: String) { if text.count < 12000 { text += s } }
     /// The reasoning without its tags.
     var clean: String {
-        text.replacingOccurrences(of: "<think>", with: "").replacingOccurrences(of: "</think>", with: "")
+        text.replacingOccurrences(of: "<think>", with: "")
+            .replacingOccurrences(of: "</think>", with: "")
+            .replacingOccurrences(of: "<|channel>thought", with: "")
+            .replacingOccurrences(of: "<channel|>", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
-/// Removes <think>…</think> reasoning from a token stream, even when a tag is split across chunks.
+/// Removes hidden reasoning blocks (`<think>…</think>` for Qwen/DeepSeek and
+/// `<|channel>thought…<channel|>` for Gemma 4) from a token stream, even when a tag is split across chunks.
 struct ThinkFilter {
+    private static let pairs: [(open: String, close: String)] = [
+        ("<think>", "</think>"),
+        ("<|channel>thought", "<channel|>"),
+    ]
+
     private var buffer = ""
     private var thinking = false
+    private var activeClose = "</think>"
 
     init(startInside: Bool = false) { thinking = startInside }
 
@@ -370,26 +380,43 @@ struct ThinkFilter {
         while true {
             if thinking {
                 // A model that opens the block itself, after the template already did.
-                if let open = buffer.range(of: "<think>") { buffer.removeSubrange(open) }
-                guard let end = buffer.range(of: "</think>") else {
-                    buffer = String(buffer.suffix(8))
+                for p in Self.pairs {
+                    if let open = buffer.range(of: p.open) {
+                        buffer.removeSubrange(open)
+                        activeClose = p.close
+                    }
+                }
+                guard let end = buffer.range(of: activeClose) else {
+                    buffer = String(buffer.suffix(max(activeClose.count, 10)))
                     return out
                 }
                 buffer = String(buffer[end.upperBound...])
                 thinking = false
-            } else if let start = buffer.range(of: "<think>") {
-                out += buffer[..<start.lowerBound]
-                buffer = String(buffer[start.upperBound...])
-                thinking = true
             } else {
-                if let lt = buffer.lastIndex(of: "<"), "<think>".hasPrefix(buffer[lt...]) {
-                    out += buffer[..<lt]
-                    buffer = String(buffer[lt...])
-                } else {
-                    out += buffer
-                    buffer = ""
+                var earliest: (range: Range<String.Index>, close: String)?
+                for p in Self.pairs {
+                    if let r = buffer.range(of: p.open) {
+                        if earliest == nil || r.lowerBound < earliest!.range.lowerBound {
+                            earliest = (r, p.close)
+                        }
+                    }
                 }
-                return out
+                if let hit = earliest {
+                    out += buffer[..<hit.range.lowerBound]
+                    buffer = String(buffer[hit.range.upperBound...])
+                    activeClose = hit.close
+                    thinking = true
+                } else {
+                    if let lt = buffer.lastIndex(of: "<"),
+                       Self.pairs.contains(where: { $0.open.hasPrefix(buffer[lt...]) }) {
+                        out += buffer[..<lt]
+                        buffer = String(buffer[lt...])
+                    } else {
+                        out += buffer
+                        buffer = ""
+                    }
+                    return out
+                }
             }
         }
     }
