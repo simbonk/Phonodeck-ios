@@ -3107,6 +3107,36 @@ enum ReadChecks {
                                   && JSONGrammar.plausibility.contains("contradicts"),
                                   "JSONGrammar must allow s180 for think-first why fields and define plausibility grammar")
                         }
+
+                        // v43: JSONGrammar.safe must preserve `_`, `/`, `&`, `:` enum & room tokens so GGUF
+                        // models are never locked to `"stay"` or stripped of `leave_room`, `walk_inside`,
+                        // `cast_event`, `put_down`, `he/him`, `player_info`, `self_intro`, or empty `recipient`.
+                        do {
+                            check(JSONGrammar.moveCheck.contains("leave_room")
+                                  && JSONGrammar.moveCheck.contains("walk_inside")
+                                  && JSONGrammar.moveCheck.contains("stay"),
+                                  "JSONGrammar.moveCheck MUST include leave_room and walk_inside alongside stay: \(JSONGrammar.moveCheck)")
+                            let tr43 = JSONGrammar.turnRouter(people: ["Commander Ines Halvorsen"], allPeople: ["Commander Ines Halvorsen"])
+                            check(tr43.contains("leave_room") && tr43.contains("in_room")
+                                  && tr43.contains("cast_event") && tr43.contains("time_weather"),
+                                  "JSONGrammar.turnRouter MUST include underscore move & extra tags")
+                            check(JSONGrammar.flagsCheck.contains("cast_event") && JSONGrammar.flagsCheck.contains("time_weather"),
+                                  "JSONGrammar.flagsCheck MUST include cast_event and time_weather")
+                            check(JSONGrammar.inquiryCategories.contains("player_info") && JSONGrammar.inquiryCategories.contains("past_dialogue"),
+                                  "JSONGrammar.inquiryCategories MUST include player_info and past_dialogue")
+                            check(JSONGrammar.redrawPeople().contains("he/him") && JSONGrammar.redrawPeople().contains("she/her") && JSONGrammar.redrawPeople().contains("they/them"),
+                                  "JSONGrammar.redrawPeople MUST include slash pronouns he/him, she/her, they/them")
+                            let ia43 = JSONGrammar.itemAction(people: ["Commander Ines Halvorsen"])
+                            check(ia43.contains("put_down") && ia43.contains("hand_over") && ia43.contains("ask_back")
+                                  && ia43.contains("need_check") && ia43.contains("\"\\\"\\\"\""),
+                                  "JSONGrammar.itemAction MUST include underscore actions and empty-string recipient")
+                            check(JSONGrammar.nameEvent.contains("self_intro"),
+                                  "JSONGrammar.nameEvent MUST include self_intro")
+                            if let orbit43 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                check(!TurnRouter.needsPlausibilityCheck(input: "I nod my head, and shrug my shoulders. Then I head to the bridge.", in: orbit43),
+                                      "needsPlausibilityCheck must skip body-gesture + known-room actions in 0 ms")
+                            }
+                        }
                     }
                 }
             }

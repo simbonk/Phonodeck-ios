@@ -1133,6 +1133,10 @@ enum TurnRouter {
             "second", "later", "minute", "minutes", "moment", "time", "really", "actually",
             "about", "after", "before", "around", "through", "under", "above", "below",
             "inside", "outside", "presses", "says", "said", "asks", "hand", "hands", "pocket",
+            "nods", "nodding", "shrug", "shrugs", "shrugging", "shoulder", "shoulders",
+            "smile", "smiles", "smiling", "sigh", "sighs", "sighing", "grin", "grins", "grinning",
+            "glance", "glances", "glancing", "stare", "stares", "frown", "frowns", "wave", "waves",
+            "blink", "blinks", "pause", "pauses", "breath", "breathe", "eyes", "face", "arms", "legs", "feet",
             "captain", "commander", "chief", "officer", "doctor", "helmsman", "engineer",
             "someone", "anyone", "everyone", "somebody", "anybody", "nobody", "something",
             "anything", "nothing", "thing", "things", "place", "room", "deck", "door", "lift"

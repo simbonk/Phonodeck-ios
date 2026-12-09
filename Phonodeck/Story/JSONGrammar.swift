@@ -67,17 +67,21 @@ enum JSONGrammar {
         ].joined(separator: "\n")
     }
 
-    /// Names that can be spelled safely as grammar choices.
+    /// Names and enum tokens that can be spelled safely as GBNF grammar choices.
+    /// Must allow `_` (enum values like `leave_room`, `walk_inside`, `cast_event`, `put_down`),
+    /// `/` (pronouns like `he/him`), and `&` / `:` (room/place names).
     private static func safe(_ options: [String], max: Int) -> [String] {
         options.filter { n in
-            !n.isEmpty && n.count <= max && n.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || " -.',".unicodeScalars.contains($0) }
+            !n.isEmpty && n.count <= max && n.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || " _/-.',&:".unicodeScalars.contains($0) }
         }
     }
 
     /// One of a fixed set of answers, as a JSON string. Names that can't be spelled safely in a
-    /// grammar are left out.
+    /// grammar are left out. Never emits an empty RHS (which would make llama.cpp drop the grammar).
     private static func choice(_ name: String, _ options: [String]) -> String {
-        return name + " ::= " + safe(options, max: 60).map { "\"\\\"" + $0 + "\\\"\"" }.joined(separator: " | ")
+        let ok = safe(options, max: 60)
+        let rhs = ok.isEmpty ? "\"\\\"\\\"\"" : ok.map { "\"\\\"" + $0 + "\\\"\"" }.joined(separator: " | ")
+        return name + " ::= " + rhs
     }
 
     /// The first half of the read (see `Prompts.lookQuestion`): who the player turns to and where
@@ -971,7 +975,7 @@ enum JSONGrammar {
 
     /// AI Item Action resolver grammar (`action`, `item`, `recipient`, `remaining`).
     static func itemAction(people: [String]) -> String {
-        let rec = safe([""] + people, max: 50)
+        let recOpts = [""] + safe(people, max: 50)
         return [
             "root ::= \"{\" ws " + [
                 key("action") + " act",
@@ -980,7 +984,7 @@ enum JSONGrammar {
                 key("remaining") + " s50",
             ].joined(separator: " \",\" ws ") + " ws \"}\"",
             choice("act", ["none", "take", "put_down", "hand_over", "ask_back", "need_check"]),
-            choice("rec", rec.isEmpty ? [""] : rec),
+            "rec ::= " + recOpts.map { "\"\\\"" + $0 + "\\\"\"" }.joined(separator: " | "),
             capped("s50", 50),
             common,
         ].joined(separator: "\n")
