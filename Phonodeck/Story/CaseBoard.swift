@@ -698,7 +698,8 @@ struct CaseBoard: Codable, Hashable {
         input: String,
         alreadyHooked: Bool,
         arrivedNow: Bool = false,
-        parts: (did: String, said: String)? = nil
+        parts: (did: String, said: String)? = nil,
+        lastReply: String = ""
     ) -> String {
         let surface = clue.hook.isEmpty ? clue.title : clue.hook
         let topic = clue.trigger.isEmpty ? clue.title : clue.trigger
@@ -707,6 +708,13 @@ struct CaseBoard: Codable, Hashable {
         let targetLabel = isObjectPole
             ? (clue.sourceName.isEmpty ? "the room/object" : clue.sourceName)
             : partner
+        let priorContextLine: String = {
+            guard !arrivedNow, !lastReply.isEmpty else { return "" }
+            let trimmed = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return "" }
+            let tail = trimmed.count <= 200 ? trimmed : "…" + String(trimmed.suffix(195))
+            return "JUST BEFORE THIS, \(targetLabel.uppercased()) SAID/DID: \(tail)\n"
+        }()
         let playerBlock: String = {
             if isObjectPole {
                 let arrivalHead = arrivedNow
@@ -733,13 +741,14 @@ struct CaseBoard: Codable, Hashable {
         }()
         let engageHint = isObjectPole
             ? "explicitly interacting with, inserting, playing, reading, activating, or directly examining \(targetLabel)"
-            : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, or offering hands-on help"
+            : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, acting on what \(targetLabel) just asked, or offering hands-on help"
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
-        \(playerBlock)
+        \(priorContextLine)\(playerBlock)
 
-        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, announcing that they are heading/proceeding to this room ("Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, announcing that they are heading/proceeding to this room ("Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), a bare one-word greeting/acknowledgment ("Sir?", "Hello", "Morning"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").
+        The player uses voice dictation, so forgive obvious speech-to-text typos that clearly fit the moment (e.g., "I sigh the paper" right after being asked to sign an indent → "yes").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":
         {"why":"one short sentence","engaged":"yes or no"}

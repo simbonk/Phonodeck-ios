@@ -2961,6 +2961,67 @@ enum ReadChecks {
                                   && ap39.contains("REQUIRED, NEVER OMIT"),
                                   "WorldBlueprint.authoringPrompt must teach exact on_first_meet target, no blocksExit soft-locks, full readyThreshold, and required blueprint.rooms")
                         }
+
+                        // v40: Multi-word & hyphenated military ranks in Cards.first, British Kokoro accent
+                        // casting across UK regional cues & world context, and contextual collaborationPrompt.
+                        do {
+                            check(Cards.first("Second Lieutenant Harold Ainsley") == "Harold"
+                                  && Cards.first("Lance-Corporal George 'Geordie' Swan") == "George"
+                                  && Cards.first("Company Sergeant Major Arthur Proud") == "Arthur"
+                                  && Cards.first("Crewman Gath") == "Gath"
+                                  && Cards.first("Counselor Amaya Reyes") == "Amaya",
+                                  "Cards.first must strip multi-word and hyphenated ranks cleanly")
+
+                            var ainsley40 = LoreEntry(name: "Second Lieutenant Harold Ainsley", kind: .person, role: "Platoon Commander")
+                            ainsley40.voice = "Light, clipped public-school tenor"
+                            var matty40 = LoreEntry(name: "Private Matty Charlton", kind: .person, role: "Rifleman")
+                            matty40.voice = "Deep, slow High Spen pitmatic"
+                            var bell40 = LoreEntry(name: "Corporal Walter Bell", kind: .person, role: "Ration Party Leader")
+                            bell40.voice = "Fast, flat Gateshead voice"
+                            let dliFacts40 = [
+                                "Second Lieutenant Harold Ainsley uses he/him.",
+                                "Private Matty Charlton uses he/him.",
+                                "Corporal Walter Bell uses he/him.",
+                                "The 1/9th DLI was a Territorial battalion recruited around Gateshead and Blaydon."
+                            ]
+                            let dliCast40 = VoiceCast.build(
+                                cast: [ainsley40, matty40, bell40],
+                                facts: dliFacts40,
+                                narratorKokoro: "am_michael",
+                                narratorAppleID: nil,
+                                defaultSpeaker: "Second Lieutenant Harold Ainsley",
+                                worldHint: "The Somme, France, 1916, 1/9th Battalion, Durham Light Infantry"
+                            )
+                            check(dliCast40.characters.count == 3 && dliCast40.characters.allSatisfy { $0.kokoroVoice.hasPrefix("bm_") },
+                                  "All 1/9th DLI soldiers (public-school, High Spen pitmatic, Gateshead) must receive British Kokoro voices: \(dliCast40.characters.map { "\($0.name)=\($0.kokoroVoice)" })")
+
+                            let bellClue40 = CaseClue(
+                                id: "pole_3",
+                                title: "Communication Trench: Late Rations",
+                                hook: "Bell's ration party has arrived a man short.",
+                                detail: "One carrier was wounded at the junction.",
+                                hint: "Bell is anxious to get the indent signed.",
+                                sourceKind: .person,
+                                sourceName: "Corporal Walter Bell",
+                                room: "Communication Trench",
+                                gateKind: .collaborate,
+                                trigger: "Check the supplies and sign the ration indent.",
+                                pull: "Head to Company HQ Dugout."
+                            )
+                            let cp40 = CaseBoard.collaborationPrompt(
+                                clue: bellClue40,
+                                partner: "Corporal Walter Bell",
+                                input: "I sigh the paper.",
+                                alreadyHooked: true,
+                                arrivedNow: false,
+                                lastReply: "\"Now I need you to sign these and get the men back before full daylight.\""
+                            )
+                            check(cp40.contains("JUST BEFORE THIS")
+                                  && cp40.contains("sign these")
+                                  && cp40.contains("voice dictation")
+                                  && cp40.contains("\"Sir?\""),
+                                  "collaborationPrompt must include the preceding NPC line, voice-dictation typo awareness, and bare-greeting guard")
+                        }
                     }
                 }
             }

@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v39"
+    static let build = "build 2026-12-08-ai-polish-v40"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -4146,7 +4146,8 @@ final class StoryEngine {
                             input: input,
                             alreadyHooked: localPole.stage == .hooked,
                             arrivedNow: arrivedNow,
-                            parts: partsThisTurn
+                            parts: partsThisTurn,
+                            lastReply: lastGMBefore
                         )
                         let cq0 = Date()
                         let craw = (try? await llm.complete(
@@ -4547,7 +4548,8 @@ final class StoryEngine {
         let useBatchedVoicePass = shouldNarrate && VoiceCast.enabled && a.cast.filter { !$0.isPlayer }.count >= 2
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
         if shouldNarrate {
-            narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker)
+            let worldHint = [a.setup.world, a.setup.dossier?.voiceAndVocabulary ?? "", a.setup.describe].joined(separator: " ")
+            narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker, worldHint: worldHint)
             narrator.begin()
         }
         var reply = ""
@@ -5337,7 +5339,7 @@ final class StoryEngine {
                     + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
                     + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
                     + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
-                    + "\"npc_to\":\"if npc_left is non-empty OR " + focus + " plainly stated where they are heading next, copy the destination from CONNECTED ROOMS or a short place phrase (e.g. 'Engineering Deck', 'out into the rain'); otherwise empty\","
+                    + "\"npc_to\":\"ONLY if npc_left is non-empty OR " + focus + " themselves is about to walk to another room (NEVER when " + focus + " tells or asks YOU to go somewhere, and NEVER a room YOU just arrived from); copy from CONNECTED ROOMS or a short place phrase, otherwise empty\","
                     + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
                     + "\"posture_npc\":\"stays unless " + focus + " explicitly sat down ('sitting') or stood up ('standing') in this reply\","
                     + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
@@ -5464,7 +5466,8 @@ final class StoryEngine {
                         )
                         if !note.isEmpty { filed.append("Cast map: " + note) }
                     }
-                } else if !toRaw.isEmpty, !Self.echoesPrompt(toRaw), !focus.isEmpty {
+                } else if !toRaw.isEmpty, !Self.echoesPrompt(toRaw), !focus.isEmpty,
+                          Continuity.mentions(place: toRaw, in: reply) {
                     let declineCue = #"(?i)\b(can't leave|cannot leave|staying (here|put|at)|not going|doesn't exist|no such|isn't any|no alien)\b"#
                     if reply.range(of: declineCue, options: .regularExpression) == nil {
                         commit { now in

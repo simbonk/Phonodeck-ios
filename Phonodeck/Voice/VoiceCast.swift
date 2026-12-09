@@ -40,7 +40,7 @@ struct VoiceCast {
     /// Deterministically casts distinct voices for everyone in `cast`, avoiding collision with
     /// the user's chosen Narrator voice.
     @MainActor
-    static func build(cast: [LoreEntry], facts: [String], narratorKokoro: String, narratorAppleID: String?, defaultSpeaker: String) -> VoiceCast {
+    static func build(cast: [LoreEntry], facts: [String], narratorKokoro: String, narratorAppleID: String?, defaultSpeaker: String, worldHint: String = "") -> VoiceCast {
         let people = cast.filter { !$0.isPlayer && !$0.name.isEmpty }
             .sorted { $0.name.lowercased() < $1.name.lowercased() }
         guard !people.isEmpty else { return .empty }
@@ -58,6 +58,10 @@ struct VoiceCast {
         if let narratorAppleID { usedApple.insert(narratorAppleID) }
 
         let genericRoles: Set<String> = ["man", "woman", "girl", "boy", "lady", "person", "guy", "one", "figure", "stranger", "friend", "guest"]
+        let ukPat = #"\b(british|english|england|scottish|scotland|irish|ireland|welsh|wales|london|yorkshire|durham|geordie|pitmatic|gateshead|chopwell|blaydon|high spen|tyneside|northumbrian|northumberland|northern|sunderland|darlington|cockney|posh|public[- ]school|received pronunciation|oxford|cambridge|lancashire|manchester|liverpool|scouse|birmingham|bristol|cornwall|cornish|devon|edinburgh|glasgow|belfast|victorian|edwardian|royal navy|raf|dli|uk)\b"#
+        let nonUKPat = #"\b(american|u\.s\.|texas|texan|brooklyn|boston|new york|southern drawl|midwest|californian|french|québécois|quebecois|german|prussian|russian|italian|spanish|hungarian|norwegian|swedish|austrian|cape town|south african|australian|canadian|japanese|chinese|indian|vulcan|bajoran|bolian|tellarite|klingon)\b"#
+        let worldContext = (worldHint + " " + facts.joined(separator: " ")).lowercased()
+        let worldWantsUK = worldContext.range(of: ukPat, options: .regularExpression) != nil
 
         func pronoun(for c: LoreEntry) -> Gender {
             if let f = facts.first(where: { $0.hasPrefix(c.name + " uses ") }) {
@@ -75,7 +79,8 @@ struct VoiceCast {
 
         func pickKokoro(gender: Gender, hint: String, index: Int) -> String {
             let low = hint.lowercased()
-            let wantsUK = low.range(of: #"\b(british|english|scottish|irish|london|yorkshire|durham|geordie|northumbrian|northern|sunderland|darlington|cockney|posh|uk)\b"#, options: .regularExpression) != nil
+            let explicitNonUK = low.range(of: nonUKPat, options: .regularExpression) != nil
+            let wantsUK = low.range(of: ukPat, options: .regularExpression) != nil || (worldWantsUK && !explicitNonUK)
             let wantsDeep = low.range(of: #"\b(deep|low|rough|gravel|gruff|clipped|steady|measured|baritone|calm|dry|serious|weathered)\b"#, options: .regularExpression) != nil
             let primaryPool: [String]
             let overflowPool: [String]

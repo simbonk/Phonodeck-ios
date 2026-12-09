@@ -171,14 +171,15 @@ final class Narrator: NSObject {
     }
 
     /// Assigns distinct character voices for the current story cast (and who the player is talking to).
-    func setCast(_ people: [LoreEntry], facts: [String], defaultSpeaker: String = "") {
+    func setCast(_ people: [LoreEntry], facts: [String], defaultSpeaker: String = "", worldHint: String = "") {
         let narratorKokoro = activeVoiceModel.map { Self.neuralVoice(for: $0) } ?? "am_michael"
         cast = VoiceCast.build(
             cast: people,
             facts: facts,
             narratorKokoro: narratorKokoro,
             narratorAppleID: appleVoice?.identifier,
-            defaultSpeaker: defaultSpeaker
+            defaultSpeaker: defaultSpeaker,
+            worldHint: worldHint
         )
     }
 

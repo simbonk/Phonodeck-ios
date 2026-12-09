@@ -36,23 +36,31 @@ enum Cards {
     private static let leadingTitles: Set<String> = [
         "dr", "mr", "mrs", "ms", "miss", "prof", "professor", "doctor",
         "sir", "lady", "lord", "dame", "madam", "madame", "monsieur",
-        "capt", "captain", "cmdr", "commander", "lt", "lieutenant", "ensign",
-        "admiral", "general", "colonel", "major", "sergeant", "sgt", "corporal", "cpl",
-        "private", "pvt", "lance", "signaller", "signalman", "gunner", "sapper", "rifleman", "trooper",
-        "capcom", "fido", "eecom", "retro", "guido", "flight", "surgeon",
-        "chief", "engineer", "helmsman", "officer", "constable", "detective", "inspector",
+        "capt", "captain", "cmdr", "commander", "lt", "lieutenant", "ensign", "sub",
+        "admiral", "general", "colonel", "major", "brigadier", "commodore", "marshal",
+        "sergeant", "sgt", "corporal", "cpl", "private", "pvt", "lance", "staff", "colour", "color",
+        "company", "regimental", "battalion", "squadron", "wing", "petty", "warrant",
+        "first", "second", "third", "rear", "vice", "fleet", "acting", "senior", "junior",
+        "csm", "rsm", "ssm", "2lt", "1lt", "lcpl", "pfc", "spc", "cpo", "po",
+        "signaller", "signalman", "gunner", "sapper", "rifleman", "trooper", "crewman", "yeoman", "steward",
+        "capcom", "fido", "eecom", "retro", "guido", "flight", "surgeon", "counselor", "counsellor", "quartermaster",
+        "chief", "engineer", "helmsman", "officer", "constable", "detective", "inspector", "deputy", "assistant", "head",
         "master", "baker", "father", "mother", "sister", "brother", "elder",
         "old", "young", "little", "big", "uncle", "aunt", "king", "queen", "prince", "princess"
     ]
 
-    /// The person's name with leading honorifics/ranks stripped (e.g. "Dr. Emil Sato" -> "Emil Sato").
+    /// The person's name with leading honorifics/ranks stripped (e.g. "Dr. Emil Sato" -> "Emil Sato",
+    /// "Second Lieutenant Harold Ainsley" -> "Harold Ainsley", "Lance-Corporal George 'Geordie' Swan" -> "George 'Geordie' Swan").
     static func withoutTitle(_ name: String) -> String {
         let words = name.split(separator: " ").map(String.init)
         guard words.count >= 2 else { return name }
         var idx = 0
         while idx < words.count - 1 {
             let clean = words[idx].trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-            if leadingTitles.contains(clean) {
+            let isTitle: Bool = leadingTitles.contains(clean) || (clean.contains("-") && clean.split(separator: "-").allSatisfy {
+                leadingTitles.contains(String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+            })
+            if isTitle {
                 idx += 1
             } else {
                 break
