@@ -4646,8 +4646,8 @@ final class StoryEngine {
         var streamedParaOffset = 0
         var streamedParaCount = 0
         var hitQuotedParaInMultiNPC = false
-        let flushCompletedParagraphs: (String) -> Void = { currentReply in
-            guard shouldNarrate, !hitQuotedParaInMultiNPC else { return }
+        func flushCompletedParagraphs(_ currentReply: String) {
+            guard self.shouldNarrate, !hitQuotedParaInMultiNPC else { return }
             while streamedParaOffset < currentReply.count {
                 let startIdx = currentReply.index(currentReply.startIndex, offsetBy: streamedParaOffset)
                 let tail = currentReply[startIdx...]
@@ -4663,7 +4663,7 @@ final class StoryEngine {
                 cleanedPara = Self.dropNameFromNarration(playerNameSnapshot, from: cleanedPara)
                 cleanedPara = VoiceCast.repairQuotes(cleanedPara)
                 if !cleanedPara.isEmpty {
-                    narrator.feed(cleanedPara + "\n\n")
+                    self.narrator.feed(cleanedPara + "\n\n")
                     streamedParaCount += 1
                 }
                 streamedParaOffset = currentReply.distance(from: currentReply.startIndex, to: sep.upperBound)
