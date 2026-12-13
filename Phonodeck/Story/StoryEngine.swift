@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v44"
+    static let build = "build 2026-12-08-ai-polish-v45"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2171,16 +2171,16 @@ final class StoryEngine {
         PEOPLE CURRENTLY HERE IN \(currentLocation): \(roster)\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now? (Default is [] — solo!)
-        - MERELY TALKING / PARTING REMARK: Turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT an invitation—they stay in \(currentLocation) ([]).
-        - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
-        - ONE NAMED PERSON OR ROLE: Return ONE person ONLY if the player explicitly invites, brings, or narrates them going to \(destination) WITH the player (e.g. "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go") OR answers affirmatively ("Yes", "Sure", "Ready", "Okay") right after THAT person in PREVIOUS NPC LINE invited them to go to \(destination) together ("Are you ready to go down there with me?")—and LEAVE every other person behind in \(currentLocation)! Notice "X and I ... together" means ONLY you + X, NEVER unmentioned bystanders!
+        QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
+        - NARRATED CO-TRAVEL / ONE NAMED PERSON OR ROLE: Include that matching person from PEOPLE CURRENTLY HERE (matching either their name OR their role in parentheses!) whenever the player narrates moving together with them—no spoken invitation is needed! Examples: "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go", OR answering affirmatively ("Yes", "Sure", "Ready", "Okay") right after THAT person in PREVIOUS NPC LINE invited them to go to \(destination) together ("Are you ready to go down there with me?"). Leave every other unmentioned person behind in \(currentLocation): "X and I ..." means ONLY you + X, NEVER unmentioned bystanders!
         - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
+        - MERELY TALKING / PARTING REMARK: Turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT co-travel—they stay in \(currentLocation) ([]).
+        - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
         - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT anyone in \(currentLocation); return []!
         - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
         - Pick ONLY from PEOPLE CURRENTLY HERE (exact full names without parentheses)—never name someone already waiting at \(destination).
 
-        Output ONLY one JSON object — first write 1 short sentence in "why" stating who (if anyone) was explicitly brought along vs. left behind, THEN fill in "with_you" and "together":
+        Output ONLY one JSON object — first write 1 short sentence in "why" stating who (if anyone) travels with the player vs. stays behind, THEN fill in "with_you" and "together":
         {"why":"one short sentence","with_you":["exact full names or empty"],"together":"yes or no"}
         The form:
         """
@@ -2208,18 +2208,24 @@ final class StoryEngine {
 
     /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
     /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
-    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "") -> String {
+    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "", presentCards: [LoreEntry] = []) -> String {
+        let proposedRoster = proposedCompanions.map { name -> String in
+            if let c = presentCards.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), !c.role.isEmpty {
+                return "\(c.name) (\(Continuity.roleLabel(c.role)))"
+            }
+            return name
+        }.joined(separator: "; ")
         let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination) (NOT leaving \(currentLocation)): \(destinationPeople.joined(separator: "; "))"
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let recentLine = recent.isEmpty ? "" : "\nPREVIOUS NPC LINE: …\(Fovea.clip(String(recent.suffix(200)), 200))"
         return """
         CURRENT ROOM: \(currentLocation)
         PLAYER'S DESTINATION: \(destination)
-        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedCompanions.joined(separator: "; "))\(destLine)\(recentLine)
+        PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedRoster)\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        DOUBLE-CHECK: Did the player EXPLICITLY invite, bring, or narrate the proposed person(s) traveling TOGETHER WITH the player to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
-        - Answer "yes" ONLY for genuine co-travel to \(destination): e.g. "<name/role> and I ... together", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", "let's go to \(destination)", OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the invited people in "keep".
+        DOUBLE-CHECK: Did the player narrate traveling with, bring, or explicitly invite the proposed person(s) (by name OR by their role in parentheses) to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
+        - Answer "yes" for ANY genuine co-travel to \(destination)—no spoken invitation is needed when the player narrates moving together: e.g. "<name/role> and I walk/step/head into ...", "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", "let's go to \(destination)", OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the co-traveling people in "keep" (exact full names without parentheses).
         - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
@@ -2680,10 +2686,60 @@ final class StoryEngine {
         return TurnRouter.parseTimeWeather(raw)
     }
 
+    /// Builds the prompt for `decideSceneTransition` (which runs ONLY after `Did you move?` already
+    /// detected `move == .leaveRoom`). Separates physical departure action from spoken dialogue so
+    /// speaking a command/order/question on arrival never overrides walking to another room.
+    static func sceneTransitionPrompt(
+        in a: Adventure,
+        input: String,
+        parts: (did: String, said: String)? = nil,
+        peopleHereLine: String,
+        visitedLine: String,
+        recentGM: String
+    ) -> String {
+        let split = TurnRouter.splitTurn(input: input, parts: parts)
+        let actionBlock: String = {
+            if !split.did.isEmpty && !split.said.isEmpty {
+                return "PLAYER PHYSICAL ACTION (check this FIRST — always happens even if they also speak below): \(Fovea.clip(split.did, 220))\nPLAYER SPOKEN WORDS: \"\(Fovea.clip(split.said, 200))\""
+            }
+            if !split.did.isEmpty {
+                return "PLAYER PHYSICAL ACTION: \(Fovea.clip(split.did, 300))"
+            }
+            if !split.said.isEmpty {
+                return "PLAYER SPOKEN WORDS (voice mode — no separate narration): \"\(Fovea.clip(split.said, 300))\""
+            }
+            return "PLAYER INPUT: \(Fovea.clip(input, 360))"
+        }()
+        let trimmedRecent = recentGM.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recentBlock = trimmedRecent.isEmpty
+            ? ""
+            : "\nPREVIOUS NPC LINE (context ONLY for resolving vague pronouns like \"there\" or \"Yes, let's go\" — NEVER let an NPC's earlier hesitation or refusal override an explicit departure in PLAYER PHYSICAL ACTION): …\(Fovea.clip(String(trimmedRecent.suffix(220)), 220))"
+        return """
+        You direct scene changes in an interactive audio story. Resolve where the player's next scene takes place.
+
+        CURRENT SCENE: \(a.location)
+        PEOPLE HERE IN \(a.location): \(peopleHereLine)
+        CONNECTED & VISITED PLACES (pick "return" for ANY of these; copy ONLY the room name before any parenthesis): \(visitedLine)\(recentBlock)
+
+        \(actionBlock)
+
+        QUESTION: Where does the next moment take place? Check PLAYER PHYSICAL ACTION first!
+        - "return": The player physically goes/walks/heads/hurries/steps/returns to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (PREVIOUS ROOM / STARTING ROOM), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn (e.g. "I hurry back up to Snag Trench Fire-Bay" + "Fire two flares..." -> "return" "Snag Trench Fire-Bay"; "I head back inside to where I started" + "Tell me more..." -> "return" STARTING ROOM). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
+        - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
+        - "stay": ONLY if the player did NOT physically leave \(a.location) and did NOT head to any destination—e.g. pure in-room talk, greeting, joking, politely asking ("Would you like to step outside?") without moving, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
+
+        TYPES: \(RoomBuilder.types.joined(separator: "; "))
+
+        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill in the fields:
+        {"why":"one short sentence","move":"return, new, or stay","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":[],"together":"no"}
+        The form:
+        """
+    }
+
     /// Step 2 of Scene Transitions (runs ONLY after `isLeavingPlace` confirms the player is leaving):
     /// decides whether they are returning to a visited place or entering a new place, its room
     /// type, indoors/outdoors, who comes along, and whether you move together.
-    private func decideSceneTransition(_ a: Adventure, read: PlayerRead?, input: String) async -> SceneTransition? {
+    private func decideSceneTransition(_ a: Adventure, read: PlayerRead?, input: String, parts: (did: String, said: String)? = nil) async -> SceneTransition? {
         let me = Cards.first(a.playerName).lowercased()
         let presentCards: [LoreEntry] = a.whereabouts.filter { w in
             let f = Cards.first(w.name).lowercased()
@@ -2727,28 +2783,14 @@ final class StoryEngine {
         }
         let visitedLine = visitedAnnotated.isEmpty ? "(none)" : visitedAnnotated.joined(separator: "; ")
         let recentGM = a.transcript.last(where: { $0.role == .gm })?.text ?? ""
-        let recentBlock = recentGM.isEmpty ? "" : "\nRECENT STORY:\n" + String(recentGM.suffix(650))
-
-        let prompt = """
-        You direct scene changes in an interactive audio story. Decide honestly whether the player is actually leaving \(a.location) for a specific destination right now, or staying in \(a.location).
-
-        CURRENT SCENE: \(a.location)
-        PEOPLE HERE IN \(a.location): \(peopleHereLine)
-        CONNECTED & VISITED PLACES (pick "return" for ANY of these; copy ONLY the room name before any parenthesis): \(visitedLine)\(recentBlock)
-
-        THE PLAYER NOW SAYS: \(clip(input, 360))
-
-        QUESTION: Where does the next moment take place?
-        - "stay" (DEFAULT if no destination was named): The player is NOT physically walking out of \(a.location) right now—talking, greeting ("I wanted to meet the crew"), joking ("Open sesame?"), thanking someone, asking/answering questions, politely asking ("Would you like to step outside?"), OR giving ship/helm/tactical commands ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"). NEVER invent a room name when the player did not name a destination!
-        - "return": The player explicitly goes/walks/heads/returns to a place in CONNECTED & VISITED PLACES—including heading back inside, returning to PREVIOUS ROOM or STARTING ROOM, OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay"). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
-        - "new": ONLY if the player explicitly names or clearly requests walking out of \(a.location) to a specific place NOT in CONNECTED & VISITED PLACES. Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no"). NEVER pick "new" unless the player explicitly asked to go to that new place!
-
-        TYPES: \(RoomBuilder.types.joined(separator: "; "))
-
-        Output ONLY one JSON object — first write 1 short sentence in "why", THEN fill in the fields:
-        {"why":"one short sentence","move":"stay, return, or new","place":"exact room name from CONNECTED & VISITED PLACES if return; short 1-4 word name if new; empty if stay","type":"one of TYPES if new; empty otherwise","indoors":"yes or no if new; empty otherwise","with_you":[],"together":"no"}
-        The form:
-        """
+        let prompt = Self.sceneTransitionPrompt(
+            in: a,
+            input: input,
+            parts: parts,
+            peopleHereLine: peopleHereLine,
+            visitedLine: visitedLine,
+            recentGM: recentGM
+        )
         let q0 = Date()
         let raw = (try? await llm.complete(
             system: nil,
@@ -2802,7 +2844,8 @@ final class StoryEngine {
                     input: input,
                     proposedCompanions: parsed.companions,
                     destinationPeople: destPeople,
-                    lastReply: recentGM
+                    lastReply: recentGM,
+                    presentCards: presentCards
                 )
                 let vq0 = Date()
                 let vraw = (try? await llm.complete(
@@ -3560,7 +3603,7 @@ final class StoryEngine {
             var transition: SceneTransition? = nil
             if leaversThisTurn.isEmpty, !a.location.isEmpty, routedThisTurn?.move == .leaveRoom {
                 stage = "Deciding the next scene"
-                transition = await decideSceneTransition(a, read: read, input: input)
+                transition = await decideSceneTransition(a, read: read, input: input, parts: partsThisTurn)
                 guard !Task.isCancelled else { adventure = snapshot; return }
                 // Evaluate deterministic standing exit rules (e.g., a guard blocking a doorway without a pass)
                 // BEFORE moving the player out of the room.

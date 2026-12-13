@@ -441,7 +441,7 @@ enum Fovea {
         - Stay true to the setting, outfits, objects, and positions below so nobody teleports and nothing appears from nowhere; don't re-describe scenery or clothes the player already knows unless asked, and never invent clothes or fixtures that contradict the room.
         - Stay true to what actually exists in this world and its era (never modern internet slang or out-of-character commentary): everyday plausible supplies or rooms that fit the setting (like a ship's galley or a glass of water) exist naturally, but if the player refers to something that clearly does not exist here (like an alien ship, an ambassador, or magic in a grounded setting), let the character push back or correct them naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
-        - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
+        - Never write or echo spoken dialogue for "you" (never '"..." you say/ask/call'—the player's words have already been spoken aloud; jump straight to the room and the other characters reacting), never decide the player's feelings, and never call them "the player".
         - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person, and never call "you" by another character's name.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
@@ -455,7 +455,7 @@ enum Fovea {
         - Stay true to what actually exists in this world and its era (never modern internet slang or out-of-character commentary): everyday plausible supplies or rooms that fit the setting exist naturally, but if the player refers to something that clearly does not exist here, let characters push back naturally in-character instead of pretending it's real.
         - If someone is behind you, don't describe them visually from your own eyes unless you turn—a character facing you who can see them can glance over and describe what they see in dialogue.
         - People react naturally to what the player actually did and said, with real spoken words in quotes.
-        - Never write quoted dialogue for "you" (never '"..." you say/call/ask'), never decide the player's feelings, and never call them "the player".
+        - Never write or echo spoken dialogue for "you" (never '"..." you say/ask/call'—the player's words have already been spoken aloud; jump straight to the room and the other characters reacting), never decide the player's feelings, and never call them "the player".
         - Characters always speak of themselves in first person ("I", "my", "me") inside quotes—never by their own name in third person, and never call "you" by another character's name.
         - Use quotation marks ONLY for spoken character dialogue—never for idioms, emphasis, or air-quotes in narration.
         \(endingBullet)
@@ -467,7 +467,7 @@ enum Fovea {
         }
         if playerNamed, !a.playerName.isEmpty {
             s += "\n- The player's name is \(a.playerName) (that is \"you\"; use the name only in other characters' spoken dialogue)."
-        } else if a.playerName.isEmpty {
+        } else if !playerNamed {
             s += "\n- The player has not given a personal name yet: address them by their role/title or naturally without inventing a name or adopting a stray/misheard word as their name."
         }
         if a.spatialFrame == .shipboard {

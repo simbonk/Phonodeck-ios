@@ -655,7 +655,7 @@ struct PresenceFilter {
     private let runs: Set<String>
     /// The player's own message, squeezed, so a reply that opens by quoting it loses that line.
     private let playerKey: String
-    private static let boundary = try! NSRegularExpression(pattern: #"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bProf)(?<!\bCapt)(?<!\bCmdr)(?<!\bLt)(?<!\bSgt)(?<!\bSt)[.!?…]["”’]?\s+(?=\S)"#)
+    private static let boundary = try! NSRegularExpression(pattern: #"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bProf)(?<!\bCapt)(?<!\bCmdr)(?<!\bLt)(?<!\bSgt)(?<!\bSt)[.!?…](?:["”’]+(?:[ \t]*\r?\n\s*|[ \t]+(?=\S)(?![a-z]))|\s+(?=\S))"#)
     private static let arrival = try! NSRegularExpression(
         pattern: #"\b(arrives?|enters?|joins?|returns?|approach(es)?|catch(es)? up|(walks?|comes?|steps?|hurries|runs?|strides?|slips?|wanders?|climbs?|pushes) (in|into|up|over|out|through|back|down|toward|towards)|calls? (out|over|from)|voice (carries|comes|calls|drifts)|on the (phone|radio|line))\b"#,
         options: [.caseInsensitive])
@@ -777,6 +777,19 @@ struct PresenceFilter {
         return accepted + pending
     }
 
+    private static func quoteState(after s: String, starting: Bool) -> Bool {
+        var q = starting
+        for ch in s {
+            switch ch {
+            case "\"": q.toggle()
+            case "“": q = true
+            case "”": q = false
+            default: break
+            }
+        }
+        return q
+    }
+
     /// Takes the next piece of the stream and returns the text that may be shown and spoken.
     mutating func feed(_ piece: String) -> String {
         raw += piece
@@ -784,8 +797,21 @@ struct PresenceFilter {
         var out = ""
         while true {
             let ns = pending as NSString
-            guard let m = Self.boundary.firstMatch(in: pending, range: NSRange(location: 0, length: ns.length)) else { break }
-            let end = m.range.location + m.range.length
+            var searchFrom = 0
+            var splitEnd: Int? = nil
+            while searchFrom < ns.length {
+                guard let m = Self.boundary.firstMatch(in: pending, range: NSRange(location: searchFrom, length: ns.length - searchFrom)) else { break }
+                let end = m.range.location + m.range.length
+                let candidate = ns.substring(to: end)
+                let matched = ns.substring(with: m.range)
+                let stillInQuote = Self.quoteState(after: candidate, starting: inQuote)
+                if !stillInQuote || matched.contains("\n") || end >= 280 {
+                    splitEnd = end
+                    break
+                }
+                searchFrom = end
+            }
+            guard let end = splitEnd else { break }
             out += judge(ns.substring(to: end))
             pending = ns.substring(from: end)
         }
@@ -839,6 +865,7 @@ struct PresenceFilter {
                 dropping = false
             }
         }
+        let closingPlayerTag = startsInQuote && Self.playerVoice.firstMatch(in: unit, range: NSRange(location: 0, length: (unit as NSString).length)) != nil
         if !keep {
             // Already dropped above as a continuation of an absent person's speech/action.
         } else if !isAnswer(unit), !speaksNew(unit, from: startsInQuote), said.contains(Self.key(unit)) || copied(unit) >= 0.78 || echoesPlayer(unit) {
@@ -846,7 +873,7 @@ struct PresenceFilter {
             echoes += 1
         } else if voicing && startsInQuote {
             keep = false
-        } else if Continuity.speaksForPlayer(unit) {
+        } else if Continuity.speaksForPlayer(unit) || closingPlayerTag {
             // The reply gives the player words they never said ("...," you note). The player's
             // message is all the player says, so the line goes, and the rest of that quote with it.
             keep = false
@@ -886,11 +913,11 @@ struct PresenceFilter {
     private func speaksNew(_ unit: String, from quoted: Bool) -> Bool {
         let spoken = speech(of: unit, from: quoted)
         let w = Self.words(spoken)
+        let k = Self.key(spoken)
         if w.count < 3 {
-            let k = Self.key(spoken)
             return !k.isEmpty && !spokenBefore.contains(k) && !playerKey.contains(k)
         }
-        return !said.contains(Self.key(spoken)) && !spokenBefore.contains(Self.key(spoken)) && copied(spoken) < 0.78
+        return !said.contains(k) && !spokenBefore.contains(k) && !playerKey.contains(k) && copied(spoken) < 0.78
     }
 
     /// Each quoted stretch of a text, on its own.

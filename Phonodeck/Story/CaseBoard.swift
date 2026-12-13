@@ -625,7 +625,7 @@ struct CaseBoard: Codable, Hashable {
                         && $0.room.caseInsensitiveCompare(room) == .orderedSame
                 }
                 if isLaterBeatRoom, !nextLead.isEmpty {
-                    out.append("NEXT STEP FIRST: The player came here early before completing \(nextLead). Have \(who) greet them naturally, say things on their end aren't ready yet (do NOT reveal or invent any findings here), and send them ONLY to \(nextLead) first. Never offer two options or split up.")
+                    out.append("NEXT STEP FIRST: The player came here early before completing \(nextLead). Have \(who) greet them naturally, say things on their end aren't ready yet (do NOT reveal or invent any findings here), and explicitly tell them aloud in spoken quotes to check in at \(nextLead) first—name both the place and person clearly so the player knows where to go. Never offer two options or split up.")
                 } else {
                     let latestPull = (newlyUnlocked.last?.pull.isEmpty == false ? newlyUnlocked.last!.pull : discoveredClues.last(where: { !$0.pull.isEmpty })?.pull) ?? ""
                     if !nextLead.isEmpty {
@@ -875,7 +875,7 @@ struct CaseBoard: Codable, Hashable {
             : "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED actually conveys THIS room's core finding, fix, or scan result (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—EVEN IF they also note that another room/person still needs to provide the NEXT piece (e.g. \"still need Dr. Sato's bio-telemetry lock\" or \"now head to X\" is a normal handoff to the next step, NOT an incomplete discovery!)."
         let noClause = needsPhrase
             ? "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase (\"there's a phrase you need to say\" WITHOUT actually speaking the phrase itself!), or gave small talk without revealing THIS room's concrete breakthrough."
-            : "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without giving any results yet), withheld the finding completely, or gave pure small talk without sharing THIS room's main finding/fix."
+            : "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without giving any results yet), withheld or only teased a vague partial hint without sharing THIS room's main finding/fix, or gave pure small talk without sharing THIS room's main finding/fix."
         return """
         DISCOVERY EXPECTED IN REPLY: \(Fovea.clip(clue.detail, 260))
         STORY REPLY THAT JUST PLAYED:

@@ -957,9 +957,9 @@ enum ReadChecks {
             )
             check(dirPrompt.contains("JUST SAID BEFORE THIS:") && dirPrompt.contains("clearing the bridge door")
                   && dirPrompt.contains("Dr. Emil Sato (in Sensor Bay)")
-                  && dirPrompt.contains(#"{"why":"one short sentence","move":"stay, in_room, or leave_room""#)
+                  && dirPrompt.contains(#"{"why":"one short sentence","move":"leave_room, in_room, or stay""#)
                   && dirPrompt.contains("minor voice typos"),
-                  "Unified Director routePrompt must include recent GM context, ELSEWHERE rooms, think-first why + stay-first schema, and STT travel guidance")
+                  "Unified Director routePrompt must include recent GM context, ELSEWHERE rooms, think-first why + leave-first schema, and STT travel guidance")
             let upgraded = TurnRouter.parseDecision(
                 #"{"why":"Sato is in Sensor Bay.","move":"in_room","to":"Dr. Emil Sato","about":"none","inquiry":"no","extra":[]}"#,
                 in: orbit
@@ -1647,7 +1647,7 @@ enum ReadChecks {
                               "verifyResolutionPrompt(partialExecution: true) must evaluate blind override cleanly")
                         if let engClue = b21.clue(id: "tractor_flare") {
                             let deliv = CaseBoard.verifyDeliveryPrompt(clue: engClue, reply: "I masked the pull as an aurora; now I need Dr. Sato's scan.")
-                            check(deliv.contains("two hundred") && deliv.contains("point you to the NEXT room/person"),
+                            check(deliv.contains("two hundred") && deliv.contains("another room/person still needs to provide the NEXT piece"),
                                   "verifyDeliveryPrompt must accept spelled-out numbers and next-step handoffs: \(deliv)")
                         }
                     }
@@ -2661,13 +2661,14 @@ enum ReadChecks {
                         check(trigRes33.firedTitles == ["Ready Room replicator"],
                               "Non-cast fixture enters_room trigger must fire even when entering an empty room")
 
-                        // 8. Talk-turn GridCheck.grounding omits repeated bystander outfit blurbs.
+                        // 8. Talk-turn GridCheck.grounding keeps compact bystander outfits while omitting verbose looks blurbs.
                         if let orbitTalk33 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: PlayerDetails(name: "", age: 0, gender: "", interest: "")) {
                             let talaOnly = orbitTalk33.whereabouts.filter { $0.name.contains("Tala") }
                             let talkG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: false, showReach: false).joined(separator: "\n")
                             let detailG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: true, showReach: false).joined(separator: "\n")
-                            check(!talkG.contains("; wearing ") && detailG.contains("; wearing "),
-                                  "GridCheck.grounding must omit repeated bystander outfits on talk turns while keeping them on detailed turns")
+                            check(talkG.contains("; wearing ") && !talkG.contains("Lanky 26-year-old")
+                                  && detailG.contains("; wearing ") && detailG.contains("Lanky 26-year-old"),
+                                  "GridCheck.grounding must keep compact bystander outfits while omitting verbose looks on talk turns")
                         }
 
                         // v34: Stay-first unbiased movePrompt with clear walk_inside enum, polite finale orders,
@@ -3149,6 +3150,77 @@ enum ReadChecks {
                                   && gemmaIdx44 == 0
                                   && qwenIdx44 != nil && gemmaIdx44! < qwenIdx44!,
                                   "ModelCatalog must recommend unsloth/gemma-4-E4B-it-GGUF (Q3_K_M) first above Qwen3.5 4B")
+                        }
+
+                        // v45: Gemma 4 overnight polish — PresenceFilter player-quote stripping (b3 t2 / b5 t2 / b23 t7),
+                        // sceneTransitionPrompt action/speech split (b1 t8 / b6 t4 / b7 t7 / b8 t6),
+                        // role-labeled companion verify (b9 t8 / b11 t8), and explicit out-of-order redirect (b2 t1).
+                        do {
+                            // 1. PresenceFilter catches '"..." you ask.' (lowercase tag after ?) and multi-sentence '"... . ...," you say.'
+                            var pf45a = PresenceFilter(absent: [], earlier: [], player: "I head down to engineering. Then I say: \"How can we steady the glider without lighting up the sky?\"")
+                            var streamed45a = ""
+                            let sample45a = "The engine room hums.\n\n\"How can we steady the glider without lighting up the sky?\" you ask. Nadia looks up from the console. \"We mask the pull.\""
+                            for ch in sample45a { streamed45a += pf45a.feed(String(ch)) }
+                            streamed45a += pf45a.finish(restore: false)
+                            check(!Continuity.speaksForPlayer(streamed45a)
+                                  && !streamed45a.contains("you ask")
+                                  && streamed45a.contains("Nadia looks up")
+                                  && streamed45a.contains("We mask the pull."),
+                                  "PresenceFilter must strip '\"...\" you ask.' without dropping NPC dialogue: \(streamed45a)")
+
+                            var pf45b = PresenceFilter(absent: [], earlier: [], player: "I say: \"Mission complete, team. Well done.\"")
+                            let sample45b = "\"Mission complete, team. Well done,\" you say. Tala exhales slowly. \"Good work, Captain.\""
+                            var streamed45b = pf45b.feed(sample45b)
+                            streamed45b += pf45b.finish(restore: false)
+                            check(!Continuity.speaksForPlayer(streamed45b)
+                                  && !streamed45b.contains("Mission complete")
+                                  && streamed45b.contains("Tala exhales slowly")
+                                  && streamed45b.contains("Good work, Captain."),
+                                  "PresenceFilter must strip multi-sentence player quotes '\"... . ...,\" you say.': \(streamed45b)")
+
+                            // 2. sceneTransitionPrompt separates PLAYER PHYSICAL ACTION from PLAYER SPOKEN WORDS and puts return/new first.
+                            if let orbit45 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                let stp = StoryEngine.sceneTransitionPrompt(
+                                    in: orbit45,
+                                    input: "I head down to the galley and order a scotch on the rocks. Then I say: \"Drinks are on me, Commander.\"",
+                                    parts: (did: "I head down to the galley and order a scotch on the rocks.", said: "Drinks are on me, Commander."),
+                                    peopleHereLine: "Commander Tala Reyes (First Officer)",
+                                    visitedLine: "Engineering Deck; Sensor Bay",
+                                    recentGM: "Tala shakes her head. \"Stay put on the bridge.\""
+                                )
+                                check(stp.contains("PLAYER PHYSICAL ACTION")
+                                      && stp.contains("PLAYER SPOKEN WORDS")
+                                      && stp.contains(#""move":"return, new, or stay""#)
+                                      && stp.contains("NEVER let an NPC's earlier hesitation or refusal override"),
+                                      "sceneTransitionPrompt must separate action/speech, prioritize return/new, and block prior NPC reluctance vetoes")
+                                if let b45 = orbit45.caseBoard {
+                                    let redir = b45.briefingLines(in: orbit45, partner: "Dr. Emil Sato", room: "Sensor Bay", newlyUnlocked: []).joined(separator: "\n")
+                                    check(redir.contains("NEXT STEP FIRST:") && redir.contains("name both the place and person clearly"),
+                                          "CaseBoard out-of-order redirect must instruct the NPC to name both room and person aloud: \(redir)")
+                                }
+                            }
+
+                            // 3. companionPrompt & verifyCompanionsPrompt recognize '<role> and I walk into...' and show role labels in Pass 2.
+                            if let paris45 = PrebuiltWorlds.adventure(for: CuratedExperiences.leftBankBookshop, player: pBlank35) {
+                                let theoCards = paris45.cast.filter { $0.name.contains("Théo") }
+                                let cp45 = StoryEngine.companionPrompt(
+                                    currentLocation: "Rue de Seine",
+                                    destination: "Corner Café",
+                                    input: "The young poet and I walk into the corner café down the street.",
+                                    presentCards: theoCards,
+                                    engagedNames: ["Théo Lambert"]
+                                )
+                                let vp45 = StoryEngine.verifyCompanionsPrompt(
+                                    currentLocation: "Rue de Seine",
+                                    destination: "Corner Café",
+                                    input: "The young poet and I walk into the corner café down the street.",
+                                    proposedCompanions: ["Théo Lambert"],
+                                    presentCards: theoCards
+                                )
+                                check(cp45.contains("NARRATED CO-TRAVEL") && cp45.contains("no spoken invitation is needed")
+                                      && vp45.contains("Théo Lambert (") && vp45.contains("no spoken invitation is needed"),
+                                      "Companion prompts must recognize narrated '<role> and I' co-travel and include role labels in Pass 2")
+                            }
                         }
                     }
                 }
