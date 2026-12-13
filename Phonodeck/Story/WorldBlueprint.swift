@@ -1008,13 +1008,113 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
             flags: flags
         )
     }
+}
 
+/// Pre-generation preferences gathered in the short Story Creator wizard before prompting an LLM
+/// (whether Claude/Gemini/ChatGPT or on-device drafting).
+struct StoryCreatorPreferences: Equatable, Sendable {
+    enum CompanionMode: String, CaseIterable, Identifiable, Sendable {
+        case solo = "solo"
+        case companion = "companion"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .solo: return "Solo"
+            case .companion: return "Steady Companion"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .solo: return "Move freely on your own and meet each room's local cast"
+            case .companion: return "One loyal partner travels room to room with you the whole way"
+            }
+        }
+    }
+
+    var companionMode: CompanionMode = .solo
+    var companionNote: String = ""
+    var feeling: String = ""
+    var playMinutes: Int = 30
+
+    static let durationPresets: [(minutes: Int, label: String)] = [
+        (15, "Quick"),
+        (30, "Standard"),
+        (45, "Deep"),
+        (60, "Long")
+    ]
+
+    /// Recommended in-world deadline minutes calibrated to the chosen play time.
+    var suggestedDeadlineMinutes: Int {
+        switch playMinutes {
+        case ..<20: return 30
+        case 20..<35: return 45
+        case 35..<55: return 60
+        default: return 80
+        }
+    }
+
+    /// Plain-English pacing summary shown in the wizard preview and fed into the LLM prompt.
+    var pacingGuidance: String {
+        switch playMinutes {
+        case ..<20:
+            return "Quick ~\(playMinutes)-minute session: 2–3 tight rooms, 2 Story Poles (`readyThreshold: 2`), punchy 25–30 min in-world deadline (or none), and 1–2 crisp timed events."
+        case 20..<35:
+            return "Standard ~\(playMinutes)-minute session: 3 rooms, 3 Story Poles (`readyThreshold: 3`), comfortable 40–50 min in-world deadline, and 2–3 timed events spaced 10–15 min apart."
+        case 35..<55:
+            return "Deep ~\(playMinutes)-minute session: 4 rooms, 3–4 Story Poles (`readyThreshold` matching required poles), generous 55–65 min in-world deadline (or a late-act gated countdown), and 3–4 timed events spaced 12–16 min apart."
+        default:
+            return "Long ~\(playMinutes)-minute session: 4–5 rich rooms, 4 Story Poles with layered secrets and side rules, unhurried 75–90 min in-world deadline (or a late-act gated countdown), and 4–5 timed events spaced 15–18 min apart."
+        }
+    }
+
+    /// Short compact preview shown inside the wizard UI.
+    var shortScopeSummary: String {
+        switch playMinutes {
+        case ..<20: return "2–3 rooms · 2 beats · brisk ~30m story clock"
+        case 20..<35: return "3 rooms · 3 beats · comfortable ~45m story clock"
+        case 35..<55: return "4 rooms · 3–4 beats · generous ~60m story clock"
+        default: return "4–5 rooms · 4 beats · unhurried ~80m story clock"
+        }
+    }
+}
+
+extension WorldBlueprint {
+    /// Scales all non-zero scheduled event offsets proportionally when the author adjusts a story's
+    /// target play time or primary deadline, keeping beats evenly spaced across the new window.
+    mutating func scaleEventTimings(toTargetMinutes target: Int) {
+        let clamped = max(10, min(240, target))
+        let base: Int = {
+            if let primary = events.first(where: { $0.isPrimaryDeadline && $0.offsetMinutes > 0 }) {
+                return primary.offsetMinutes
+            }
+            return events.map(\.offsetMinutes).max() ?? 0
+        }()
+        guard base > 0 else { return }
+        let ratio = Double(clamped) / Double(base)
+        for idx in events.indices where events[idx].offsetMinutes > 0 {
+            if events[idx].isPrimaryDeadline {
+                events[idx].offsetMinutes = clamped
+            } else {
+                events[idx].offsetMinutes = max(1, Int((Double(events[idx].offsetMinutes) * ratio).rounded()))
+            }
+        }
+    }
+}
+
+extension WorldBlueprint {
     // MARK: - AI Story Skeleton Prompt & Tolerant JSON Import
 
     /// Generates a self-contained prompt that any LLM (Claude, Gemini, ChatGPT, or local model)
     /// can follow to produce a ready-to-import `.phonodeck` JSON skeleton (`format: 4`) WITH
     /// complete connected rooms so the player dives straight in (~3s) with zero slow Forge loading!
-    static func authoringPrompt(pitch: String, existing: Experience? = nil) -> String {
+    static func authoringPrompt(
+        pitch: String,
+        existing: Experience? = nil,
+        preferences: StoryCreatorPreferences? = nil
+    ) -> String {
         let cleanPitch = pitch.trimmingCharacters(in: .whitespacesAndNewlines)
         let pitchBlock: String = {
             if !cleanPitch.isEmpty {
@@ -1026,11 +1126,33 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
             return "STORY PITCH FROM AUTHOR:\n[Replace this line with your 2–3 sentence story idea, setting, characters, rooms, any guards/rules, and any timed events.]"
         }()
 
+        let targetMinutes = max(10, min(120, preferences?.playMinutes ?? existing?.minutes ?? 25))
+        let prefsBlock: String = {
+            guard let prefs = preferences else { return "" }
+            var lines: [String] = ["AUTHOR'S SESSION PREFERENCES (HIGH PRIORITY — SHAPE THE WHOLE STORY AROUND THESE):"]
+            switch prefs.companionMode {
+            case .companion:
+                let note = prefs.companionNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                let noteText = note.isEmpty ? "" : " Author's companion idea: \"\(note)\"."
+                lines.append("- **Play with a steady companion (REQUIRED):** Include one richly drawn, memorable partner character who starts right beside the player in the opening room, has an `\"allied\"` or `\"warm\"` relationship edge with `\"You\"`, and is designed to accompany the player room-to-room through the whole story (note in their `wants`, `ties`, and opening hook that they walk with you, offer distinct banter/observations, and play off the specialists in each room).\(noteText)")
+            case .solo:
+                lines.append("- **Solo play (no tag-along sidekick):** The player explores independently from room to room, engaging each room's local characters without a permanent companion tagging along.")
+            }
+            let feel = prefs.feeling.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !feel.isEmpty {
+                lines.append("- **Feeling to achieve (REQUIRED):** `\(feel)` — reflect this exact emotional tone in top-level `\"feeling\"`, `\"vibe\"`, `dossier.directorNotes`, character voices, and room atmosphere.")
+            }
+            lines.append("- **Time available to play (`minutes: \(targetMinutes)`):** \(prefs.pacingGuidance)")
+            return "\n\n" + lines.joined(separator: "\n")
+        }()
+
+        let schemaFeeling = (preferences?.feeling.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "3-5 mood words"
+
         return """
         You are designing a playable interactive voice story for Phonodeck (an offline voice-driven interactive story engine).
         Output ONLY one valid JSON object matching the Phonodeck `format: 4` schema below—no commentary outside the JSON.
 
-        \(pitchBlock)
+        \(pitchBlock)\(prefsBlock)
 
         AUTHORING GUIDELINES (what makes a Phonodeck story dive right in & feel alive):
         1. Mode: `simulator: false` for a Guided Adventure with a clear mission, 2–5 connected rooms, Story Poles (`caseBoard`), and optional ticking deadlines; or `simulator: true` for a relaxed Open Experience (omit `caseBoard` and keep `events: []`).
@@ -1079,8 +1201,8 @@ struct WorldBlueprint: Codable, Hashable, Sendable {
           "title": "Short Evocative Title",
           "author": "Your Name",
           "simulator": false,
-          "minutes": 25,
-          "feeling": "3-5 mood words",
+          "minutes": \(targetMinutes),
+          "feeling": "\(schemaFeeling)",
           "describe": "2-3 sentence premise.",
           "world": "City/Ship, Year, Era",
           "vibe": "Atmospheric, grounded, human",

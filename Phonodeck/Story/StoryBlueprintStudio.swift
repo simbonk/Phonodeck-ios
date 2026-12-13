@@ -34,6 +34,7 @@ struct StoryWorldTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             overviewCard
             clockSection
+            durationSection
             eventsSection
             relationshipsSection
             knowledgeSection
@@ -177,6 +178,88 @@ struct StoryWorldTabView: View {
                 Text("Shipboard (Fwd/Aft/Port/Stbd)").tag(SpatialFrame.shipboard)
             }
             .pickerStyle(.segmented)
+        }
+    }
+
+    private var durationSection: some View {
+        let events = draft.blueprint?.events ?? []
+        let primaryIdx = events.firstIndex(where: { $0.isPrimaryDeadline })
+        let hasTimedEvents = events.contains(where: { $0.offsetMinutes > 0 })
+        return VStack(alignment: .leading, spacing: 10) {
+            studioHeader("Story Time & Pacing", subtitle: "Adjust target play length and widen or tighten the mission deadline and timed beats in one tap.")
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    ForEach([15, 30, 45, 60], id: \.self) { mins in
+                        let active = draft.minutes == mins
+                        Button("\(mins)m") {
+                            draft.minutes = mins
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(active ? Theme.accent : Theme.bg, in: Capsule())
+                        .foregroundStyle(active ? Theme.onAccent : Theme.fg)
+                        .overlay(Capsule().stroke(active ? Theme.accent : Theme.line))
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+
+                Stepper("Story play time: \(draft.minutes) min", value: Binding(
+                    get: { draft.minutes },
+                    set: { draft.minutes = max(5, min(120, $0)) }
+                ), in: 5...120, step: 5)
+                .font(.caption.weight(.semibold))
+
+                if let pIdx = primaryIdx {
+                    let deadlineMins = draft.blueprint?.events[safe: pIdx]?.offsetMinutes ?? 30
+                    Divider()
+                    Stepper("Primary deadline: +\(deadlineMins) min", value: Binding(
+                        get: { draft.blueprint?.events[safe: pIdx]?.offsetMinutes ?? 30 },
+                        set: { val in
+                            var bp = draft.blueprint ?? WorldBlueprint()
+                            guard bp.events.indices.contains(pIdx) else { return }
+                            bp.events[pIdx].offsetMinutes = max(5, min(240, val))
+                            draft.blueprint = bp
+                        }
+                    ), in: 5...240, step: 5)
+                    .font(.caption.weight(.semibold))
+                }
+
+                if hasTimedEvents {
+                    let currentSpan = primaryIdx.flatMap { events[safe: $0]?.offsetMinutes } ?? (events.map(\.offsetMinutes).max() ?? 0)
+                    HStack(spacing: 8) {
+                        if currentSpan != draft.minutes {
+                            Button {
+                                var bp = draft.blueprint ?? WorldBlueprint()
+                                bp.scaleEventTimings(toTargetMinutes: draft.minutes)
+                                draft.blueprint = bp
+                            } label: {
+                                Label("Scale beats to \(draft.minutes)m", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button {
+                            let doubled = min(120, max(10, currentSpan * 2))
+                            draft.minutes = doubled
+                            var bp = draft.blueprint ?? WorldBlueprint()
+                            bp.scaleEventTimings(toTargetMinutes: doubled)
+                            draft.blueprint = bp
+                        } label: {
+                            Label("Double clock (\(currentSpan)m → \(min(120, max(10, currentSpan * 2)))m)", systemImage: "clock.arrow.circlepath")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .padding(10)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
         }
     }
 
@@ -690,31 +773,66 @@ struct StoryWorldTabView: View {
 }
 
 /// Wizard sheet inside `StoryStudioView` for creating or importing `.phonodeck` stories:
-/// 1) Read concise authoring guidelines, 2) Copy a complete AI Skeleton Prompt for any LLM,
-/// 3) Paste the resulting JSON (or pick a `.phonodeck` file) directly into the Studio to hone!
+/// 1) Quick 3-question setup (companion, desired feeling, time to play),
+/// 2) Copy a tailored AI Skeleton Prompt for Claude / Gemini / ChatGPT,
+/// 3) Paste the resulting JSON (or pick a `.phonodeck` file) directly into the Studio!
 struct StoryWizardSheet: View {
     @Environment(\.dismiss) private var dismiss
     let currentDraft: Experience
     let onLoaded: (Experience, String) -> Void
 
     enum WizardStep: Int, CaseIterable, Identifiable {
-        case prompt = 0
-        case paste = 1
+        case setup = 0
+        case prompt = 1
+        case paste = 2
         var id: Int { rawValue }
         var title: String {
             switch self {
-            case .prompt: return "1. Get Prompt"
-            case .paste: return "2. Paste & Import"
+            case .setup: return "1. Setup"
+            case .prompt: return "2. Prompt"
+            case .paste: return "3. Import"
             }
         }
     }
 
-    @State private var step: WizardStep = .prompt
+    private static let feelingChips = [
+        "Warm & nostalgic",
+        "Hopeful sci-fi",
+        "High-stakes teamwork",
+        "Cozy & unhurried",
+        "Atmospheric noir",
+        "Tense & mysterious",
+        "Wry & playful",
+        "Gritty & grounded"
+    ]
+
+    @State private var step: WizardStep = .setup
+    @State private var companionMode: StoryCreatorPreferences.CompanionMode = .solo
+    @State private var companionNote = ""
+    @State private var feeling: String
+    @State private var playMinutes: Int
     @State private var pitch = ""
     @State private var pastedJSON = ""
     @State private var copiedPrompt = false
     @State private var errorMessage = ""
     @State private var pickingFile = false
+
+    init(currentDraft: Experience, onLoaded: @escaping (Experience, String) -> Void) {
+        self.currentDraft = currentDraft
+        self.onLoaded = onLoaded
+        _feeling = State(initialValue: currentDraft.feeling)
+        let mins = currentDraft.minutes
+        _playMinutes = State(initialValue: mins >= 10 && mins <= 120 ? mins : 30)
+    }
+
+    private var currentPreferences: StoryCreatorPreferences {
+        StoryCreatorPreferences(
+            companionMode: companionMode,
+            companionNote: companionNote,
+            feeling: feeling,
+            playMinutes: playMinutes
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -732,117 +850,17 @@ struct StoryWizardSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         switch step {
+                        case .setup:
+                            setupStepView
                         case .prompt:
-                            Text("Describe your story idea, copy the ready-made prompt, and paste it into Claude, Gemini, or ChatGPT. Then switch to Step 2 to paste the reply back in.")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.dim)
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Your Story Pitch (optional)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Theme.dim)
-                                TextField("e.g. First morning commanding a Nebula-class starship, 2370 — the computer refuses to recognize you…", text: $pitch, axis: .vertical)
-                                    .font(.callout)
-                                    .lineLimit(3...6)
-                                    .padding(12)
-                                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
-                            }
-
-                            Button {
-                                let prompt = WorldBlueprint.authoringPrompt(pitch: pitch, existing: currentDraft)
-                                #if canImport(UIKit)
-                                UIPasteboard.general.string = prompt
-                                #endif
-                                withAnimation(.easeOut(duration: 0.2)) { copiedPrompt = true }
-                            } label: {
-                                Label(copiedPrompt ? "Copied Prompt!" : "Copy AI Prompt",
-                                      systemImage: copiedPrompt ? "checkmark.circle.fill" : "doc.on.doc")
-                                    .font(.subheadline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
-                            .foregroundStyle(Theme.onAccent)
-
-                            if copiedPrompt {
-                                Button {
-                                    withAnimation(.easeOut(duration: 0.18)) { step = .paste }
-                                } label: {
-                                    Label("Next: Paste Reply →", systemImage: "arrow.right.circle")
-                                        .font(.subheadline.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-
-                            Text("Includes rooms, cast pronouns, story beats, timed events, and an era-appropriate ship/facility computer voice when it fits your setting.")
-                                .font(.caption)
-                                .foregroundStyle(Theme.dim)
-
+                            promptStepView
                         case .paste:
-                            Text("Paste the JSON reply from your AI, or import a saved `.phonodeck` file directly.")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.dim)
-
-                            HStack(spacing: 10) {
-                                #if canImport(UIKit)
-                                Button {
-                                    if let clip = UIPasteboard.general.string, !clip.isEmpty {
-                                        pastedJSON = clip
-                                        errorMessage = ""
-                                    }
-                                } label: {
-                                    Label("Paste Clipboard", systemImage: "doc.on.clipboard")
-                                        .font(.subheadline.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.bordered)
-                                #endif
-
-                                Button {
-                                    pickingFile = true
-                                } label: {
-                                    Label("Import File", systemImage: "folder")
-                                        .font(.subheadline.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-
-                            TextField("Paste JSON here (```json fences are fine)…", text: $pastedJSON, axis: .vertical)
-                                .font(.caption.monospaced())
-                                .lineLimit(6...10)
-                                .padding(10)
-                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
-
-                            if !errorMessage.isEmpty {
-                                Text(errorMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                            }
-
-                            Button {
-                                importText(pastedJSON)
-                            } label: {
-                                Label("Load Story into Studio", systemImage: "square.and.arrow.down")
-                                    .font(.subheadline.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
-                            .foregroundStyle(Theme.onAccent)
-                            .disabled(pastedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            pasteStepView
                         }
                     }
                     .padding(16)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .background(Theme.bg)
             .navigationTitle("Create with AI")
@@ -869,6 +887,302 @@ struct StoryWizardSheet: View {
                     errorMessage = err.localizedDescription
                 }
             }
+        }
+    }
+
+    // MARK: - Step 1: 3-Question Setup Wizard
+
+    private var setupStepView: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Answer three quick questions so the AI leans your story the right way before you generate it.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.dim)
+
+            // 1. Companion preference
+            VStack(alignment: .leading, spacing: 8) {
+                Label("1. Travel with a companion?", systemImage: "person.2.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.fg)
+
+                HStack(spacing: 10) {
+                    ForEach(StoryCreatorPreferences.CompanionMode.allCases) { mode in
+                        let selected = companionMode == mode
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                companionMode = mode
+                                copiedPrompt = false
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: mode == .companion ? "person.2.fill" : "figure.walk")
+                                        .font(.caption.bold())
+                                    Text(mode.title)
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
+                                Text(mode.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(selected ? Theme.onAccent.opacity(0.9) : Theme.dim)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(selected ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Theme.accent : Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if companionMode == .companion {
+                    TextField("Who travels with you? (optional — e.g. my sharp-witted first officer)", text: $companionNote)
+                        .font(.callout)
+                        .padding(10)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                        .onChange(of: companionNote) { _, _ in copiedPrompt = false }
+                }
+            }
+
+            // 2. Feeling to achieve
+            VStack(alignment: .leading, spacing: 8) {
+                Label("2. What feeling do you want to achieve?", systemImage: "sparkles")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.fg)
+
+                TextField("e.g. Reverent, warm, wry, hopeful…", text: $feeling)
+                    .font(.callout)
+                    .padding(10)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                    .onChange(of: feeling) { _, _ in copiedPrompt = false }
+
+                wizardFeelingChips
+            }
+
+            // 3. Time available to play
+            VStack(alignment: .leading, spacing: 8) {
+                Label("3. How much time do you have to play?", systemImage: "clock.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.fg)
+
+                HStack(spacing: 8) {
+                    ForEach(StoryCreatorPreferences.durationPresets, id: \.minutes) { preset in
+                        let selected = playMinutes == preset.minutes
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                playMinutes = preset.minutes
+                                copiedPrompt = false
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text("\(preset.minutes)m")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                Text(preset.label)
+                                    .font(.caption2)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(selected ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.fg)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(selected ? Theme.accent : Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Stepper("Custom play time: \(playMinutes) minutes", value: $playMinutes, in: 10...120, step: 5)
+                    .font(.caption.weight(.semibold))
+                    .onChange(of: playMinutes) { _, _ in copiedPrompt = false }
+
+                Text("Auto-tuned scope: \(currentPreferences.shortScopeSummary)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.accent)
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { step = .prompt }
+            } label: {
+                Label("Next: Pitch & Copy Prompt →", systemImage: "arrow.right.circle.fill")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .foregroundStyle(Theme.onAccent)
+        }
+    }
+
+    private var wizardFeelingChips: some View {
+        let current = feeling
+            .components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return FlowLayout(spacing: 6) {
+            ForEach(Self.feelingChips, id: \.self) { chip in
+                let isSelected = current.contains { $0.caseInsensitiveCompare(chip) == .orderedSame }
+                Chip(text: chip, selected: isSelected) {
+                    var next = current
+                    if let idx = next.firstIndex(where: { $0.caseInsensitiveCompare(chip) == .orderedSame }) {
+                        next.remove(at: idx)
+                    } else {
+                        next.append(chip)
+                    }
+                    feeling = next.joined(separator: ", ")
+                    copiedPrompt = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Step 2: Pitch & Copy Tailored Prompt
+
+    private var promptStepView: some View {
+        let prefs = currentPreferences
+        return VStack(alignment: .leading, spacing: 14) {
+            // Compact summary of Step 1 choices
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(prefs.companionMode.title) · ~\(prefs.playMinutes) min")
+                        .font(.caption.bold())
+                        .foregroundStyle(Theme.fg)
+                    if !prefs.feeling.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Feeling: \(prefs.feeling)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.dim)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                Button("Edit Setup") {
+                    withAnimation(.easeOut(duration: 0.16)) { step = .setup }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+            }
+            .padding(10)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+
+            Text("Add a quick story idea below, copy the tailored prompt, and paste it into Claude, Gemini, or ChatGPT. Then switch to Step 3 to paste the JSON reply back in.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.dim)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your Story Pitch (optional)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+                TextField("e.g. First morning commanding a Nebula-class starship, 2370 — the computer refuses to recognize you…", text: $pitch, axis: .vertical)
+                    .font(.callout)
+                    .lineLimit(3...6)
+                    .padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+                    .onChange(of: pitch) { _, _ in copiedPrompt = false }
+            }
+
+            Button {
+                let prompt = WorldBlueprint.authoringPrompt(
+                    pitch: pitch,
+                    existing: currentDraft,
+                    preferences: prefs
+                )
+                #if canImport(UIKit)
+                UIPasteboard.general.string = prompt
+                #endif
+                withAnimation(.easeOut(duration: 0.2)) { copiedPrompt = true }
+            } label: {
+                Label(copiedPrompt ? "Copied Tailored Prompt!" : "Copy AI Prompt",
+                      systemImage: copiedPrompt ? "checkmark.circle.fill" : "doc.on.doc")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .foregroundStyle(Theme.onAccent)
+
+            if copiedPrompt {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { step = .paste }
+                } label: {
+                    Label("Next: Paste Reply →", systemImage: "arrow.right.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Text("Includes your companion preference, feeling, \(prefs.playMinutes)-minute pacing, rooms, cast pronouns, story beats, timed events, and an era-appropriate computer voice when it fits.")
+                .font(.caption)
+                .foregroundStyle(Theme.dim)
+        }
+    }
+
+    // MARK: - Step 3: Paste & Import JSON
+
+    private var pasteStepView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Paste the JSON reply from your AI, or import a saved `.phonodeck` file directly.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.dim)
+
+            HStack(spacing: 10) {
+                #if canImport(UIKit)
+                Button {
+                    if let clip = UIPasteboard.general.string, !clip.isEmpty {
+                        pastedJSON = clip
+                        errorMessage = ""
+                    }
+                } label: {
+                    Label("Paste Clipboard", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                #endif
+
+                Button {
+                    pickingFile = true
+                } label: {
+                    Label("Import File", systemImage: "folder")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+            }
+
+            TextField("Paste JSON here (```json fences are fine)…", text: $pastedJSON, axis: .vertical)
+                .font(.caption.monospaced())
+                .lineLimit(6...10)
+                .padding(10)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Button {
+                importText(pastedJSON)
+            } label: {
+                Label("Load Story into Studio", systemImage: "square.and.arrow.down")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .foregroundStyle(Theme.onAccent)
+            .disabled(pastedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 

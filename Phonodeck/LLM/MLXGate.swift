@@ -11,7 +11,25 @@ actor MLXGate {
     /// While the app is not in the foreground, iOS refuses GPU work and MLX would crash, so the
     /// gate hands out no turns until it comes back.
     private var paused = false
-    private var waiters: [(CheckedContinuation<Void, Never>, String)] = []
+    private final class UrgentCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var any: Bool { lock.withLock { count > 0 } }
+        func set(_ n: Int) { lock.withLock { count = n } }
+    }
+
+    private var waiters: [(CheckedContinuation<Void, Never>, String, Bool)] = []
+    private let urgentTracker = UrgentCounter()
+
+    /// Fast lock-protected check (zero actor hops) for whether an urgent GPU job like Kokoro is waiting.
+    nonisolated var hasUrgentWaiter: Bool {
+        urgentTracker.any
+    }
+
+    private func syncUrgentCount() {
+        urgentTracker.set(waiters.reduce(0) { $0 + ($1.2 ? 1 : 0) })
+    }
+
     /// What holds the gate now and since when, so a waiting voice can say what it is waiting for.
     private(set) var holder: String?
     private(set) var heldSince: Date?
@@ -19,8 +37,22 @@ actor MLXGate {
     func acquire(urgent: Bool = false, label: String = "the storyteller") async {
         if !held && !paused { held = true; holder = label; heldSince = .now; return }
         await withCheckedContinuation { c in
-            if urgent { waiters.insert((c, label), at: 0) } else { waiters.append((c, label)) }
+            if urgent {
+                let insertIdx = waiters.firstIndex(where: { !$0.2 }) ?? waiters.endIndex
+                waiters.insert((c, label, true), at: insertIdx)
+            } else {
+                waiters.append((c, label, false))
+            }
+            syncUrgentCount()
         }
+    }
+
+    /// Briefly yields the GPU between storyteller tokens when an urgent job (e.g., Kokoro synthesizing
+    /// a finished paragraph) is waiting, then re-acquires the gate cleanly once urgent jobs finish.
+    func yieldToUrgentIfNeeded(label: String = "the storyteller") async {
+        guard held, !paused, waiters.contains(where: \.2) else { return }
+        release()
+        await acquire(urgent: false, label: label)
     }
 
     /// "the storyteller (for 12 s)", or nil when the gate is free.
@@ -52,7 +84,8 @@ actor MLXGate {
     func resume() {
         paused = false
         guard !held, !waiters.isEmpty else { return }
-        let (c, label) = waiters.removeFirst()
+        let (c, label, _) = waiters.removeFirst()
+        syncUrgentCount()
         held = true; holder = label; heldSince = .now
         c.resume()
     }
@@ -61,7 +94,8 @@ actor MLXGate {
         if waiters.isEmpty || paused {
             held = false; holder = nil; heldSince = nil
         } else {
-            let (c, label) = waiters.removeFirst()
+            let (c, label, _) = waiters.removeFirst()
+            syncUrgentCount()
             holder = label; heldSince = .now
             c.resume()
         }

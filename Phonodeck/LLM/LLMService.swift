@@ -173,6 +173,9 @@ final class LLMService {
         /// A GBNF grammar the reply must follow (see `JSONGrammar`). Only llama.cpp (GGUF models)
         /// can enforce one; MLX models ignore it and their output is checked afterwards.
         var grammar: String? = nil
+        /// When true (storyteller prose stream), cooperatively yields `MLXGate` between decoded tokens
+        /// whenever Kokoro has a finished paragraph ready to synthesize, so playback starts early.
+        var yieldToUrgent: Bool = false
     }
 
     /// Streams the reply a few characters at a time. Hidden <think> reasoning is removed.
@@ -237,9 +240,10 @@ final class LLMService {
         let speed = try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 var filter = ThinkFilter()
-                let speed = try engine.generate(
+                let speed = try await engine.generate(
                     prompt: prompt, maxTokens: options.maxTokens, temperature: options.temperature,
-                    topP: options.topP, repetitionPenalty: options.repetitionPenalty, grammar: options.grammar
+                    topP: options.topP, repetitionPenalty: options.repetitionPenalty, grammar: options.grammar,
+                    yieldToUrgent: options.yieldToUrgent
                 ) { text in
                     let out = filter.feed(text)
                     if !out.isEmpty { continuation.yield(out) }

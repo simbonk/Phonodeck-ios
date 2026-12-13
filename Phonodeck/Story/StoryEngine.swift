@@ -1848,7 +1848,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-08-ai-polish-v45"
+    static let build = "build 2026-12-13-ai-polish-v46"
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2511,6 +2511,13 @@ final class StoryEngine {
                 d.to = ""
                 d.alsoTo = ""
                 combined = d
+            } else if var d = combined, d.move == .inRoom {
+                let split = TurnRouter.splitTurn(input: input, parts: parts)
+                let moveText = split.did.isEmpty ? split.said : split.did
+                if TurnRouter.namedOtherRoom(in: moveText, adventure: a) != nil {
+                    d.move = .leaveRoom
+                    combined = d
+                }
             }
             return combined
         }
@@ -2537,6 +2544,15 @@ final class StoryEngine {
             noteQ("turn", "Did you move?", moveRaw, since: m0)
             guard !Task.isCancelled else { return nil }
             decision.move = TurnRouter.parseMove(moveRaw)
+            // Hard spatial invariant: sitting at or walking to a fixture located in a DIFFERENT known room
+            // ("I sit down in the captain's chair on the bridge" while in Observation Lounge) must leave this room.
+            if decision.move == .inRoom {
+                let split = TurnRouter.splitTurn(input: input, parts: parts)
+                let moveText = split.did.isEmpty ? split.said : split.did
+                if TurnRouter.namedOtherRoom(in: moveText, adventure: a) != nil {
+                    decision.move = .leaveRoom
+                }
+            }
         }
 
         // Leaving the room skips Q2 (destination room auto-resolves who you meet) and Q3 (no inquiry in the old room).
@@ -3395,7 +3411,8 @@ final class StoryEngine {
                             ? "That does not exist in this story's reality."
                             : pres.pushback
                         extra.append("REALITY CHECK: \(truth) Have the character push back naturally and respectfully in-character based on what actually exists here—do NOT pretend it exists, do NOT agree to go there, and stay in the room.")
-                        if d.move == .leaveRoom {
+                        // Never let a false plausibility veto block walking to an actual known room in the world.
+                        if d.move == .leaveRoom, TurnRouter.namedOtherRoom(in: input, adventure: a) == nil {
                             d.move = .stay
                             r.going = ""
                             r.newPlace = ""
@@ -4380,11 +4397,15 @@ final class StoryEngine {
             }
             // Scheduled world events & reactive NPC triggers (topic mentions, first meet).
             _ = a.ledger.advanceEvents(at: a.clock)
-            let dueAlerts = a.ledger.drainEventAlerts()
+            // Defer draining scheduled world events off busy DISCOVERY UNLOCKED / FINALE turns so
+            // they don't get buried under PRIORITY #1 and lost; they fire cleanly on the next open turn.
+            let dueAlerts = (!unlockedMissionLeadThisTurn && !executingFinaleThisTurn)
+                ? a.ledger.drainEventAlerts()
+                : []
             if !dueAlerts.isEmpty {
                 let placeNow = a.location.isEmpty ? "this room" : a.location
                 events += dueAlerts.map { alert in
-                    "\(alert) (Show ONLY what you can actually perceive here in \(placeNow)—e.g. a local sound, fixture, or comm hail—never describe people who are in another room as if you can see them.)"
+                    "\(alert) — MUST HAPPEN IN THIS REPLY: weave this concrete sensory moment or comm/intercom interruption clearly into the scene (using only what can be heard, seen, or received from \(placeNow), never showing people in another room directly)."
                 }
                 step("Scheduled event → " + dueAlerts.joined(separator: "; "))
             }
@@ -4416,6 +4437,7 @@ final class StoryEngine {
                 }
             }
             adventure?.ledger = a.ledger
+            let hasActiveRuleThisTurn = events.contains { $0.hasPrefix("ACTIVE RULE (") }
             if arrivedNow, !executingFinaleThisTurn {
                 if returningToVisitedRoom {
                     if !partnerNow.isEmpty {
@@ -4425,6 +4447,8 @@ final class StoryEngine {
                     }
                 } else if !partnerNow.isEmpty {
                     events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp (2–3 vivid sentences) so \(Cards.first(partnerNow))'s reaction and spoken words land clearly and completely in this reply.")
+                } else if hasActiveRuleThisTurn {
+                    events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) vivid (3–5 sentences) and make sure the ACTIVE RULE moment happens clearly right as you step in.")
                 } else {
                     events.append("ARRIVAL PACING: Keep the opening sensory impression of \(a.location) crisp and vivid (2–4 sentences) so the scene lands cleanly and completely.")
                 }
@@ -4606,7 +4630,45 @@ final class StoryEngine {
         var firstWord = true
         let engagedName = a.whereabouts.first(where: { $0.here != false && $0.engaged == true })?.name ?? ""
         let defaultVoiceSpeaker = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : (!focusThisTurn.isEmpty ? focusThisTurn : engagedName)
-        let useBatchedVoicePass = shouldNarrate && VoiceCast.enabled && a.cast.filter { !$0.isPlayer }.count >= 2
+        // Per-paragraph Kokoro streaming:
+        // - In 0–1 NPC rooms (or with Character Voices off), every finished paragraph streams straight to
+        //   Kokoro while Gemma keeps generating the rest of the reply (via cooperative MLXGate yield).
+        // - In 2+ NPC rooms with Character Voices on, pure-narration lead paragraphs (0 quotes) still stream
+        //   immediately in the narrator voice; paragraphs from the first spoken quote onward wait for the
+        //   single batched LLM `attributeQuoteSpeakers` pass so character voices stay 100% accurate.
+        let commsNamesForVoice = Set(commsSpeakersThisTurn.map { $0.lowercased() })
+        let hereNamesForVoice = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNamesForVoice)
+        let presentCastForVoice = a.cast.filter { !$0.isPlayer && ($0.omnipresent || hereNamesForVoice.contains($0.name.lowercased())) }
+        let effectiveVoiceCastCount = presentCastForVoice.isEmpty ? a.cast.filter { !$0.isPlayer }.count : presentCastForVoice.count
+        let needsMultiNPCVoicePass = shouldNarrate && VoiceCast.enabled && effectiveVoiceCastCount >= 2
+        let hideUnnamedPlayer = !nameTold(a) && !a.cast.contains(where: \.known)
+        let playerNameSnapshot = a.playerName
+        var streamedParaOffset = 0
+        var streamedParaCount = 0
+        var hitQuotedParaInMultiNPC = false
+        let flushCompletedParagraphs: (String) -> Void = { currentReply in
+            guard shouldNarrate, !hitQuotedParaInMultiNPC else { return }
+            while streamedParaOffset < currentReply.count {
+                let startIdx = currentReply.index(currentReply.startIndex, offsetBy: streamedParaOffset)
+                let tail = currentReply[startIdx...]
+                guard let sep = tail.range(of: "\n\n") else { break }
+                let paraRaw = String(currentReply[startIdx..<sep.lowerBound])
+                let hasQuotes = paraRaw.contains("\"") || paraRaw.contains("“") || paraRaw.contains("”")
+                if needsMultiNPCVoicePass && hasQuotes {
+                    hitQuotedParaInMultiNPC = true
+                    break
+                }
+                var cleanedPara = Self.tidy(paraRaw)
+                if hideUnnamedPlayer { cleanedPara = Self.dropName(playerNameSnapshot, from: cleanedPara) }
+                cleanedPara = Self.dropNameFromNarration(playerNameSnapshot, from: cleanedPara)
+                cleanedPara = VoiceCast.repairQuotes(cleanedPara)
+                if !cleanedPara.isEmpty {
+                    narrator.feed(cleanedPara + "\n\n")
+                    streamedParaCount += 1
+                }
+                streamedParaOffset = currentReply.distance(from: currentReply.startIndex, to: sep.upperBound)
+            }
+        }
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
         if shouldNarrate {
             let worldHint = [a.setup.world, a.setup.dossier?.voiceAndVocabulary ?? "", a.setup.describe].joined(separator: " ")
@@ -4626,13 +4688,13 @@ final class StoryEngine {
         let streamTemp: Float = talkThisTurn ? 0.78 : 0.82
         do {
             for try await piece in llm.stream(system: system, history: history,
-                                              options: .init(maxTokens: maxOut, temperature: streamTemp, topP: 0.92, repetitionPenalty: 1.06)) {
+                                              options: .init(maxTokens: maxOut, temperature: streamTemp, topP: 0.92, repetitionPenalty: 1.06, yieldToUrgent: shouldNarrate)) {
                 if firstWord {
                     firstWord = false
                     lap("first word of the reply")
                 }
                 if presence != nil {
-                    let ok = presence!.feed(piece)
+                    _ = presence!.feed(piece)
                     reply = presence!.accepted
                     // Show only sentences that passed the filter (never unjudged pending text that
                     // might get slapped away and erased from the chat bubble mid-stream).
@@ -4641,7 +4703,7 @@ final class StoryEngine {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !shouldNarrate { ComputerSounds.shared.stopHum() }
                     }
-                    if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                    flushCompletedParagraphs(reply)
                 } else {
                     if stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
@@ -4649,18 +4711,18 @@ final class StoryEngine {
                     }
                     reply += piece
                     streaming = reply
-                    if shouldNarrate, !useBatchedVoicePass { narrator.feed(piece) }
+                    flushCompletedParagraphs(reply)
                 }
             }
             if presence != nil {
-                let ok = presence!.finish(restore: false)
+                _ = presence!.finish(restore: false)
                 reply = presence!.accepted
                 streaming = reply
                 if !reply.isEmpty, stage != "" {
                     stage = ""; thinkingSince = nil; forge?.close()
                     if !shouldNarrate { ComputerSounds.shared.stopHum() }
                 }
-                if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                flushCompletedParagraphs(reply)
             }
         } catch LLMError.interrupted {
             interrupted = true
@@ -4672,26 +4734,29 @@ final class StoryEngine {
         if !interrupted, !Task.isCancelled, presence != nil, Self.tidy(reply).isEmpty || leftRepeats {
             redrawn = true
             streaming = ""
+            streamedParaOffset = 0
+            streamedParaCount = 0
+            hitQuotedParaInMultiNPC = false
             if stage.isEmpty { stage = "The storyteller is writing" }
             var f = PresenceFilter(absent: absentPeople(a, input: input, plan: moment),
                                    earlier: a.transcript.filter { $0.role == .gm }.suffix(3).map(\.text), player: input,
                                    answers: answerWords(a, input: input))
             do {
                 for try await piece in llm.stream(system: system, history: history,
-                                                  options: .init(maxTokens: maxOut, temperature: 0.82, topP: 0.92, repetitionPenalty: 1.12)) {
-                    let ok = f.feed(piece)
+                                                  options: .init(maxTokens: maxOut, temperature: 0.82, topP: 0.92, repetitionPenalty: 1.12, yieldToUrgent: shouldNarrate)) {
+                    _ = f.feed(piece)
                     reply = f.accepted
                     streaming = reply
                     if !reply.isEmpty, stage != "" {
                         stage = ""; thinkingSince = nil; forge?.close()
                         if !shouldNarrate { ComputerSounds.shared.stopHum() }
                     }
-                    if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                    flushCompletedParagraphs(reply)
                 }
-                let ok = f.finish(restore: false)
+                _ = f.finish(restore: false)
                 reply = f.accepted
                 streaming = reply
-                if shouldNarrate, !useBatchedVoicePass, !ok.isEmpty { narrator.feed(ok) }
+                flushCompletedParagraphs(reply)
             } catch LLMError.interrupted {
                 interrupted = true
             } catch {
@@ -4709,8 +4774,7 @@ final class StoryEngine {
             interruptedTurn = (input, hidden, forceFinal)
             return
         }
-        if shouldNarrate, !useBatchedVoicePass { narrator.finish() }
-        if !shouldNarrate || (!useBatchedVoicePass && !narrator.speaking) { ComputerSounds.shared.stopHum() }
+        if !shouldNarrate { ComputerSounds.shared.stopHum() }
         stage = ""
         thinkingSince = nil
         reply = Self.tidy(reply)
@@ -4737,16 +4801,30 @@ final class StoryEngine {
                 namesThisTurn.append(fixed.name)
             }
         }
-        // Batched LLM voice attribution: one tiny call maps every numbered quote to its speaker
-        // before Kokoro speaks, avoiding brittle English-grammar regexes on multi-character scenes.
-        if useBatchedVoicePass {
-            let speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
-            guard !Task.isCancelled else {
-                streaming = ""
-                adventure = snapshot
-                return
+        // Finish speaking any remaining paragraphs that weren't streamed early:
+        // - Multi-NPC scenes run one batched LLM `attributeQuoteSpeakers` pass over the full reply for
+        //   context and queue the remaining quoted paragraphs seamlessly behind the opening narration.
+        // - 0–1 NPC scenes feed the final tail paragraph directly and close the stream.
+        if shouldNarrate {
+            let finalParas = reply
+                .components(separatedBy: "\n\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let remainingReply = finalParas.dropFirst(min(streamedParaCount, finalParas.count)).joined(separator: "\n\n")
+            if needsMultiNPCVoicePass, !remainingReply.isEmpty {
+                let speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
+                guard !Task.isCancelled else {
+                    streaming = ""
+                    adventure = snapshot
+                    return
+                }
+                narrator.speakAttributed(remainingReply, quoteSpeakers: speakers)
+            } else {
+                if !remainingReply.isEmpty {
+                    narrator.feed(remainingReply + "\n\n")
+                }
+                narrator.finish()
             }
-            narrator.speakAttributed(reply, quoteSpeakers: speakers)
             if !narrator.speaking { ComputerSounds.shared.stopHum() }
         }
         settleClock(&a, reply: reply, opening: opening)
@@ -7429,7 +7507,7 @@ final class StoryEngine {
 
     /// The time a moment can take, as the rebuild's time question offers it, in story minutes.
     static let timeSteps: [(String, Int)] = [
-        ("a moment", 1), ("a few minutes", 5), ("a quarter of an hour", 15), ("half an hour", 30),
+        ("a moment", 1), ("a few minutes", 3), ("a quarter of an hour", 15), ("half an hour", 30),
         ("an hour", 60), ("a few hours", 180), ("overnight", 480),
     ]
 

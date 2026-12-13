@@ -388,6 +388,7 @@ final class Narrator: NSObject {
 
     /// Speaks a complete reply using explicit per-quote speaker names from the batched LLM attribution pass.
     func speakAttributed(_ reply: String, quoteSpeakers: [String]) {
+        buffer = ""
         let useCast = VoiceCast.enabled && !cast.characters.isEmpty && auditionVoice == nil
         let segments: [VoiceCast.Segment] = useCast
             ? cast.segmentAttributed(reply, quoteSpeakers: quoteSpeakers)
@@ -642,7 +643,17 @@ final class Narrator: NSObject {
         // written the rest can't be measured, so wait for a comfortable cushion instead.
         let remainingChars = sentenceQueue.reduce(0) { $0 + $1.text.count } + buffer.count
         let perChar = synthChars > 0 ? synthSeconds / Double(synthChars) : 0
-        let needed = streamDone ? Double(remainingChars) * perChar * 1.3 + 0.5 : max(8, Double(remainingChars) * perChar * 1.3)
+        // Fast voices like Kokoro synthesize far faster than real time (~10x on Apple Silicon),
+        // so starting after a single finished paragraph (~2.5s of audio, or as soon as the queue drains)
+        // eliminates waiting for the whole reply while still preventing stutter. Slower voices (Qwen3-TTS)
+        // keep the conservative 8s cushion.
+        let fastVoice = !(activeVoiceModel?.id.contains("Qwen3-TTS") ?? false) && (perChar == 0 || perChar < 0.03)
+        let streamingCushion: Double = fastVoice
+            ? (sentenceQueue.isEmpty ? 1.0 : 2.5)
+            : max(8, Double(remainingChars) * perChar * 1.3)
+        let needed = streamDone
+            ? Double(remainingChars) * perChar * 1.3 + 0.5
+            : max(streamingCushion, Double(remainingChars) * perChar * 1.3)
         if heldSeconds >= needed {
             releaseHeld()
         } else {

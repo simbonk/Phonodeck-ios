@@ -91,6 +91,7 @@ struct StoryStudioView: View {
     @State private var showingWizard = false
     @State private var showStyleSection = false
     @State private var quickPitch = ""
+    @State private var draftCompanionMode: StoryCreatorPreferences.CompanionMode = .solo
     @State private var draftingWithAI = false
     @State private var aiDraftStatus = ""
     @State private var aiDraftError = ""
@@ -304,6 +305,8 @@ struct StoryStudioView: View {
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
 
+            storyTimeCard
+
             VStack(alignment: .leading, spacing: 6) {
                 labeledField("Mood / Feeling", text: $draft.feeling, placeholder: "e.g. Warm & nostalgic, Hopeful sci-fi")
                 chipToggleRow(Self.feelingChips, binding: $draft.feeling)
@@ -363,6 +366,72 @@ struct StoryStudioView: View {
         }
     }
 
+    private var storyTimeCard: some View {
+        let events = draft.blueprint?.events ?? []
+        let primaryDeadline = events.first(where: { $0.isPrimaryDeadline })
+        let hasTimedEvents = events.contains(where: { $0.offsetMinutes > 0 })
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Story Time", systemImage: "timer")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.fg)
+                Spacer()
+                Text("~\(draft.minutes) min")
+                    .font(.caption.bold().monospacedDigit())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.accent.opacity(0.14), in: Capsule())
+                    .foregroundStyle(Theme.accent)
+            }
+
+            HStack(spacing: 6) {
+                ForEach([15, 25, 40, 60], id: \.self) { mins in
+                    let active = draft.minutes == mins
+                    Button("\(mins)m") {
+                        draft.minutes = mins
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(active ? Theme.accent : Theme.bg, in: Capsule())
+                    .foregroundStyle(active ? Theme.onAccent : Theme.fg)
+                    .overlay(Capsule().stroke(active ? Theme.accent : Theme.line))
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+
+            Stepper("Target duration: \(draft.minutes) minutes", value: Binding(
+                get: { draft.minutes },
+                set: { draft.minutes = max(5, min(120, $0)) }
+            ), in: 5...120, step: 5)
+            .font(.caption.weight(.semibold))
+
+            if hasTimedEvents {
+                let currentDeadline = primaryDeadline?.offsetMinutes ?? (events.map(\.offsetMinutes).max() ?? 0)
+                if currentDeadline != draft.minutes {
+                    Button {
+                        var bp = draft.blueprint ?? WorldBlueprint()
+                        bp.scaleEventTimings(toTargetMinutes: draft.minutes)
+                        draft.blueprint = bp
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            statusBanner = "Scaled timed events & deadline to \(draft.minutes) min"
+                        }
+                    } label: {
+                        Label("Scale deadline & timed beats (\(currentDeadline)m → \(draft.minutes)m)", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(12)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+    }
+
     private var aiQuickDraftCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -378,6 +447,14 @@ struct StoryStudioView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.accent)
             }
+
+            Picker("Companion style", selection: $draftCompanionMode) {
+                ForEach(StoryCreatorPreferences.CompanionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(draftingWithAI)
 
             TextField("Type a 1–2 sentence story idea (setting, cast, mood)…", text: $quickPitch, axis: .vertical)
                 .font(.callout)
@@ -472,10 +549,20 @@ struct StoryStudioView: View {
 
         let modeStr = draft.simulator ? "open-ended cozy hangout (no plot or ticking clock)" : "guided multi-room adventure with a clear mission"
         let trimmedPitch = quickPitch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefs = StoryCreatorPreferences(
+            companionMode: draftCompanionMode,
+            feeling: draft.feeling,
+            playMinutes: draft.minutes
+        )
+        let companionSeed = draftCompanionMode == .companion
+            ? "Companion: Include one loyal companion who starts beside the player and travels room to room through the whole story."
+            : "Companion: Solo exploration (no permanent sidekick)."
         let seedLines = [
             trimmedPitch.isEmpty ? nil : "Story Idea: \(trimmedPitch)",
             draft.title.isEmpty ? nil : "Title: \(draft.title)",
-            draft.feeling.isEmpty ? nil : "Feeling: \(draft.feeling)",
+            draft.feeling.isEmpty ? nil : "Feeling to achieve: \(draft.feeling)",
+            "Target play time: ~\(draft.minutes) minutes",
+            companionSeed,
             draft.world.isEmpty ? nil : "World/Era: \(draft.world)",
             draft.who.isEmpty ? nil : "Player Role: \(draft.who)",
             draft.describe.isEmpty ? nil : "Premise: \(draft.describe)",
@@ -504,7 +591,7 @@ struct StoryStudioView: View {
           "start_date": "Readable date/era watch",
           "start_time": "21:15",
           "spatial_frame": "compass or shipboard",
-          "deadline_minutes": \(draft.simulator ? "0" : "45"),
+          "deadline_minutes": \(draft.simulator ? "0" : "\(prefs.suggestedDeadlineMinutes)"),
           "deadline_event": "\(draft.simulator ? "" : "What happens if time runs out")",
           "characters": [
             {"name": "Full Name", "role": "Role", "pronouns": "he/him, she/her, or they/them", "room": "Room Name", "looks": "Brief look", "wears": "Clothes", "voice": "Voice quality", "habit": "One small habit", "wants": "Immediate goal", "backstory": "One private secret"}

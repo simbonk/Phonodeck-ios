@@ -176,7 +176,7 @@ final class LlamaEngine: @unchecked Sendable {
     /// `grammar` (GBNF) limits the reply to text the grammar allows, e.g. one JSON object of a
     /// fixed shape; a grammar llama.cpp can't parse is skipped rather than failing the call.
     func generate(prompt: [llama_token], maxTokens: Int, temperature: Float, topP: Float,
-                  repetitionPenalty: Float?, grammar: String? = nil, onText: (String) -> Bool) throws -> Double {
+                  repetitionPenalty: Float?, grammar: String? = nil, yieldToUrgent: Bool = false, onText: (String) -> Bool) async throws -> Double {
         // The conversation memory keeps what the last call read. A new prompt that starts the same
         // way (the short questions after a reply all start with the same passage) only reads the
         // part that differs; anything else starts from a clean memory.
@@ -248,6 +248,9 @@ final class LlamaEngine: @unchecked Sendable {
             if r != 0 { throw Failure.decode(r) }
             seen.append(token)
             position += 1
+            if yieldToUrgent, MLXGate.shared.hasUrgentWaiter {
+                await MLXGate.shared.yieldToUrgentIfNeeded()
+            }
         }
         cached = seen
         if !pending.isEmpty { _ = onText(String(decoding: pending, as: UTF8.self)) }

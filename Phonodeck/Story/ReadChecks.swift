@@ -3222,6 +3222,67 @@ enum ReadChecks {
                                       "Companion prompts must recognize narrated '<role> and I' co-travel and include role labels in Pass 2")
                             }
                         }
+
+                        // v46: Ardent live playthrough fixes — cross-room chair sit promotion, known-room
+                        // plausibility guard, MUST-HAPPEN active rules, calmer 3m clock step, proportional
+                        // event scaling, and StoryCreatorPreferences pre-generation wizard prompting.
+                        do {
+                            if var orbit46 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                // Move player into Sensor Bay so "The Bridge" is another known room.
+                                orbit46.location = "Sensor Bay"
+                                check(TurnRouter.namedOtherRoom(in: "I set down in the captains char on the bridge.", adventure: orbit46) != nil,
+                                      "namedOtherRoom must detect 'on the bridge' when player is in Sensor Bay")
+                                check(TurnRouter.namedOtherRoom(in: "I sit down in the chair here.", adventure: orbit46) == nil,
+                                      "namedOtherRoom must stay nil for in-room seating")
+                                check(!TurnRouter.needsPlausibilityCheck(input: "I say: \"Second star to the right and straight on till morning! Thanks commander. I'll head to the bridge.\"", in: orbit46),
+                                      "needsPlausibilityCheck must skip heading to a known room with playful idioms")
+                                check(TurnRouter.needsPlausibilityCheck(input: "I say: \"Commander, go to the alien ship and retrieve the ambassador.\"", in: orbit46),
+                                      "needsPlausibilityCheck must still catch impossible external destinations")
+                                let pp46 = TurnRouter.plausibilityPrompt(in: orbit46, input: "I head to the bridge.")
+                                check(pp46.contains("NEVER mark procedural/protocol order rules") && pp46.contains("literary quotes"),
+                                      "plausibilityPrompt must forbid vetoing protocol rules or idioms")
+                                let mp46 = TurnRouter.movePrompt(in: orbit46, input: "I sit down in the captain's chair on the bridge.", parts: (did: "I sit down in the captain's chair on the bridge.", said: ""))
+                                check(mp46.contains("NEVER pick \"walk_inside\" if the player names a chair, desk, or station located in a DIFFERENT room"),
+                                      "movePrompt must steer cross-room chair/station moves to leave_room")
+                                let fp46 = CaseBoard.finaleCommandPrompt(objective: "Take command and depart", input: "The transit was not too jarring at all, councillor.", lastReply: "I trust the transit was not too jarring.", ready: true)
+                                check(fp46.contains("The transit was not too jarring") && fp46.contains("I'll head to the bridge"),
+                                      "finaleCommandPrompt must reject polite small talk and announcing travel to another room")
+                            }
+
+                            // Active rule MUST HAPPEN framing & calmer 3-minute 'a few minutes' step.
+                            var ledger46 = WorldLedger(
+                                triggers: [WorldTrigger(title: "Ready Room replicator", when: .entersRoom, target: "Captain's Ready Room", actor: "Replicator", directive: "Dispenses cocoa with seventeen marshmallows.")]
+                            )
+                            let res46 = ledger46.evaluateTriggers(when: .entersRoom, target: "Captain's Ready Room", room: "Captain's Ready Room", presentPeople: [], carrying: [], knownCast: ["Commander Ines Halvorsen"])
+                            check(res46.directives.first?.contains("MUST HAPPEN IN THIS REPLY") == true,
+                                  "Fired non-blocking active rules must carry MUST HAPPEN IN THIS REPLY framing")
+                            check(StoryEngine.timeSteps.first(where: { $0.0 == "a few minutes" })?.1 == 3,
+                                  "StoryEngine.timeSteps must map 'a few minutes' to 3 min so tight clocks don't burn 5 min per chat")
+
+                            // Proportional event timing scaling for Story Studio duration controls.
+                            var bp46 = WorldBlueprint(events: [
+                                ScheduledEvent(id: "e1", title: "Replicators glitch", offsetMinutes: 5, whatHappens: "Soup"),
+                                ScheduledEvent(id: "e2", title: "Window closes", offsetMinutes: 25, whatHappens: "Window shuts", isPrimaryDeadline: true)
+                            ])
+                            bp46.scaleEventTimings(toTargetMinutes: 50)
+                            check(bp46.events[0].offsetMinutes == 10 && bp46.events[1].offsetMinutes == 50,
+                                  "WorldBlueprint.scaleEventTimings must scale timed events and deadline proportionally (got \(bp46.events.map(\.offsetMinutes)))")
+
+                            // Pre-generation StoryCreatorPreferences wizard prompt integration.
+                            let prefs46 = StoryCreatorPreferences(
+                                companionMode: .companion,
+                                companionNote: "My loyal first officer",
+                                feeling: "Reverent, warm, wry, hopeful",
+                                playMinutes: 45
+                            )
+                            let wizPrompt46 = WorldBlueprint.authoringPrompt(pitch: "Starship commissioning day", existing: nil, preferences: prefs46)
+                            check(wizPrompt46.contains("AUTHOR'S SESSION PREFERENCES")
+                                  && wizPrompt46.contains("Play with a steady companion (REQUIRED)")
+                                  && wizPrompt46.contains("My loyal first officer")
+                                  && wizPrompt46.contains("Reverent, warm, wry, hopeful")
+                                  && wizPrompt46.contains("\"minutes\": 45"),
+                                  "authoringPrompt with StoryCreatorPreferences must bake in companion, feeling, and calibrated play minutes")
+                        }
                     }
                 }
             }

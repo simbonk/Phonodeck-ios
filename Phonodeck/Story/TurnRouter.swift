@@ -397,8 +397,8 @@ enum TurnRouter {
 
         \(modeHint) Pick ONE value for "move":
         - "stay" (DEFAULT): YOU remain where you are in \(place) without walking or changing seat—talking, greeting, joking, thanking someone (without heading to another room), asking/answering questions, ship/helm or tactical commands naming NO destination room ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"), polite invitations waiting for a reply ("Would you like to step outside?"), sending SOMEONE ELSE without you ("Oren, go check engineering", "Report to the bridge"), turning/nodding/sipping, or stationary hand actions and operating controls right here (inserting/playing a chip, reading a padd, tapping a console).\(commsStayNote)
-        - "walk_inside": YOU physically stand up, sit down ("I go to sit in my chair", "I sit down"), cross \(place), or walk over beside someone in PEOPLE HERE or a seat/console/table/bar inside \(place)—EVEN when you also speak in SAID (never for standing still and only talking).
-        - "leave_room": YOU physically exit \(place) right now for another room/place—ACTION heading/going/walking/returning to another room or exit ("I head back to the bridge", "I head down to engineering", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), going outside, going to see someone in ELSEWHERE ("I head over to see Sato"), ANY spoken departure naming a destination room—solo OR group ("I shall head to the ready room", "I'm heading to engineering", "All right, everyone, to the galley, let's go!", "Let's head to the ready room!", even with minor typos like "goto" or a polite "Very well, thank you" before it), OR a direct affirmative ("Yes", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS invited you to leave \(place) now.
+        - "walk_inside": YOU physically stand up, sit down ("I go to sit in my chair", "I sit down"), cross \(place), or walk over beside someone in PEOPLE HERE or a seat/console/table/bar ALREADY INSIDE \(place)—EVEN when you also speak in SAID. NEVER pick "walk_inside" if the player names a chair, desk, or station located in a DIFFERENT room (e.g. "I sit down in the captain's chair on the bridge" while currently in \(place) when \(place) is not Bridge → ALWAYS "leave_room"!).
+        - "leave_room": YOU physically exit \(place) right now for another room/place—ACTION heading/going/walking/returning to another room or exit ("I head back to the bridge", "I head down to engineering", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), going to sit down or work at a chair/console located in ANOTHER room ("I sit down in the captain's chair on the bridge" while not in Bridge), going outside, going to see someone in ELSEWHERE ("I head over to see Sato"), ANY spoken departure naming a destination room—solo OR group ("I shall head to the ready room", "I'm heading to engineering", "All right, everyone, to the galley, let's go!", "Let's head to the ready room!", even with minor typos like "goto" or a polite "Very well, thank you" before it), OR a direct affirmative ("Yes", "Let's go", "Lead the way") right after JUST SAID BEFORE THIS invited you to leave \(place) now.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "move":
         {"why":"one short sentence","move":"stay, walk_inside, or leave_room"}
@@ -685,7 +685,7 @@ enum TurnRouter {
 
         1. inquiry: "yes" ONLY if the player asks a question about someone's whereabouts/location/clothes/looks/life/ties (including commands to locate or find a person, e.g. "locate Commander Reyes", "where is Tala?"), what is in this room, an object, weather, what they carry, earlier dialogue\(missionInq), OR explicitly looks around/searches/examines a room or object for clues or details; "no" for walking, ordinary commands/orders, greetings, introductions, name exchanges, drink orders, or ordinary chat.
         2. extra: [] usually, or up to 2 tags from ["item", "cast_event", "name", "time_weather"]:
-           - "item": physically picking up, putting down, handing over, asking back, or pulling out a tangible object (NOT verbal/tactical commands like "green light", "masked pull", or "engage", and NOT idioms like "take a sip/seat/walk" or refusing).
+           - "item": physically picking up, putting down, handing over, asking back, or pulling out a tangible object (NOT verbal/tactical commands like "green light", "masked pull", or "engage", and NOT posture/idioms like "sit/set down in a chair", "take a sip/seat/walk", or refusing).
            - "cast_event": player narrates a NEW person arriving or one or more existing characters arriving, joining, leaving, or returning without the player.
            - "name": asking someone's name OR introducing yourself ("my name is...", "introduce myself").
            - "time_weather": player explicitly skips hours/days or changes the weather.
@@ -1086,6 +1086,40 @@ enum TurnRouter {
 
     // MARK: - Specialist 5: Gated Reality / Plausibility Check (0 ms on normal turns)
 
+    /// Detects when text explicitly locates the player's action in a DIFFERENT known room
+    /// (e.g. "I sit down in the captain's chair on the bridge" or "I'll head to the bridge"
+    /// while currently in Observation Lounge), ignoring "from <room>" or "door to <room>".
+    static func namedOtherRoom(in text: String, adventure a: Adventure) -> String? {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let cur = a.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidates: [String] = []
+        for r in a.rooms.map(\.name) + a.places + a.rooms.flatMap(\.doors).map(\.leadsTo) {
+            let trimmed = r.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  trimmed.caseInsensitiveCompare(cur) != .orderedSame,
+                  !candidates.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { continue }
+            candidates.append(trimmed)
+        }
+        // Prefer longer/more specific names first (e.g. "Captain's Ready Room" before "Bridge").
+        candidates.sort { $0.count > $1.count }
+        for room in candidates {
+            let stripped = room.replacingOccurrences(of: #"^(?i)the\s+"#, with: "", options: .regularExpression)
+            let shortStem = stripped.replacingOccurrences(of: #"(?i)^(?:main|captain's)\s+"#, with: "", options: .regularExpression)
+            let variants = Array(Set([room, stripped, shortStem].filter { $0.count >= 4 }))
+            for v in variants {
+                let esc = NSRegularExpression.escapedPattern(for: v)
+                // Must appear after a destination/location preposition ("to/into/in/on/at/back to [the] <room>"),
+                // never after "from" or "door to".
+                let pat = #"(?i)(?<!\bdoor\s)(?<!\bfrom\s)\b(?:to|into|in|on|at|toward|towards)\s+(?:the\s+)?"# + esc + #"\b"#
+                if cleaned.range(of: pat, options: .regularExpression) != nil {
+                    return room
+                }
+            }
+        }
+        return nil
+    }
+
     /// Fast deterministic gate: returns `true` ONLY when the player issues an errand, fetch,
     /// board, or go-to directive naming a place, entity, or item NOT already grounded in the
     /// known rooms, cast, room props, or world facts (e.g. "go to the galley and get me a bottle
@@ -1094,6 +1128,15 @@ enum TurnRouter {
     static func needsPlausibilityCheck(input: String, in a: Adventure) -> Bool {
         let directiveCue = #"(?i)\b(go\s+to|goto|head\s+(to|over\s+to|down\s+to|up\s+to)|walk\s+(over\s+)?to|send\b.{0,30}\bto|fetch|retrieve|bring\s+(me|us|back)|get\s+(me|us)|grab\s+(me|us)|pick\s+up|board\s+(the|that|an?)|beam\s+(up|down|over|aboard)|transport\s+(to|aboard)|summon)\b"#
         guard input.range(of: directiveCue, options: .regularExpression) != nil else { return false }
+
+        // If the player is simply heading/walking to a KNOWN room without fetching an external item
+        // or boarding/beaming/summoning something external, never run a reality check on poetic banter
+        // or idioms ("Second star to the right and straight on till morning! I'll head to the bridge.").
+        let externalFetchCue = #"(?i)\b(fetch|retrieve|bring\s+(me|us|back)|get\s+(me|us)|grab\s+(me|us)|pick\s+up|board\s+(the|that|an?)|beam\s+(up|down|over|aboard)|transport\s+(to|aboard)|summon)\b"#
+        if namedOtherRoom(in: input, adventure: a) != nil,
+           input.range(of: externalFetchCue, options: .regularExpression) == nil {
+            return false
+        }
 
         // Build the grounded vocabulary already established in this world.
         var groundedBlob: [String] = []
@@ -1170,8 +1213,8 @@ enum TurnRouter {
         PLAYER REQUEST: \(Fovea.clip(input, 240))
 
         RULES:
-        - "plausible": ordinary everyday rooms, facilities, or portable items that naturally exist in this setting even if not drawn yet (e.g. a galley, kitchen, medbay, bathroom, bottle of water, coffee, towel, wrench), as well as any action on an item or room that already exists here.
-        - "contradicts": ONLY places, people, factions, vehicles, or impossible things that genuinely do NOT exist in this world or contradict PREMISE / ESTABLISHED FACTS (e.g. an alien warship or ambassador when there is only a primitive glider; a helicopter in 1894; a secret person who doesn't exist). Never mark an action on an existing prop or known room as "contradicts".
+        - "plausible": ordinary everyday rooms, facilities, or portable items that naturally exist in this setting even if not drawn yet (e.g. a galley, kitchen, medbay, bathroom, bottle of water, coffee, towel, wrench), moving to ANY room in KNOWN ROOMS, any action on an existing prop or known room, and any playful banter, idioms, or literary quotes ("Second star to the right and straight on till morning", "boldly go").
+        - "contradicts": ONLY physically impossible or non-existent places, people, factions, vehicles, or magic that genuinely do NOT exist in this world or contradict PREMISE / ESTABLISHED FACTS (e.g. an alien warship or ambassador when there is only a primitive glider; a helicopter in 1894; a secret person who doesn't exist). NEVER mark procedural/protocol order rules (like reading orders before taking command) or walking to a room in KNOWN ROOMS as "contradicts"!
         - If "contradicts", write ONE short plain sentence in "pushback" stating what is actually true in this world.
         - If "plausible" and the player asked someone to fetch/bring an everyday item, write the short item name in "fetch_item" (e.g. "bottle of water"); otherwise "".
 

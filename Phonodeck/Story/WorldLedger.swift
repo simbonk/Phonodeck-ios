@@ -360,7 +360,7 @@ struct WorldLedger: Codable, Hashable, Sendable {
             if !dir.isEmpty {
                 let prefix = t.blocksExit && when == .approachesExit
                     ? "BLOCKED EXIT (\(label) — the player stays in \(room), do NOT let them pass): "
-                    : "ACTIVE RULE (\(label)): "
+                    : "ACTIVE RULE (\(label) — MUST HAPPEN IN THIS REPLY): "
                 result.directives.append(prefix + dir)
             }
         }
