@@ -486,7 +486,8 @@ struct CaseBoard: Codable, Hashable {
         executingFinale: Bool = false,
         warnEarlyAction: Bool = false,
         missionInInquiry: Bool = false,
-        commsTo: String = ""
+        commsTo: String = "",
+        lingering: Bool = false
     ) -> [String] {
         var out: [String] = []
         let who = partner.isEmpty ? "the character" : Cards.first(partner)
@@ -632,8 +633,10 @@ struct CaseBoard: Codable, Hashable {
                         let nextLine = latestPull.isEmpty ? "Encourage the player in person to head to \(nextLead) next." : latestPull
                         if missionInInquiry && newlyUnlocked.isEmpty {
                             out.append("PLAYER ASKED WHAT TO DO NEXT — ANSWER DIRECTLY: Everything in \(room) is ALREADY COMPLETE (do NOT replay finished levers, consoles, or procedures from earlier turns!). Have \(who) answer plainly and warmly in spoken quotes that \(room) is wrapped up and the single next step is \(nextLead). \(nextLine)")
+                        } else if lingering && newlyUnlocked.isEmpty {
+                            out.append("STAY PRESENT IN \(room.uppercased()): Everything required in \(room) is complete, and the player is savouring this moment right here. Stay completely present with them—describe what they're watching or answer warmly—and DO NOT rush or shoo them out to \(nextLead) (and never claim \(who) is abandoning their post to go with them unless invited). Mention \(nextLead) only if they ask what comes next.")
                         } else {
-                            out.append("NEXT STEP: \(nextLine) (Go ONLY to \(nextLead) next — focus on this single step in order, never present two options or split up, never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
+                            out.append("NEXT STEP: \(nextLine) (Go ONLY to \(nextLead) next — mention it warmly without rushing or shooing the player out if they want to linger, focus on this single step in order, never present two options or split up, never tell the player to stay seated while \(who) coordinates remotely, and do not start the finale yet.)")
                         }
                     } else if !latestPull.isEmpty {
                         out.append("NEXT STEP: \(latestPull)")

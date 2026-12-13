@@ -41,6 +41,14 @@ enum GeminiJudge {
             if dollars < 0.01 { return "<$0.01" }
             return String(format: "~$%.2f", dollars)
         }
+
+        /// Hard call cap derived from a USD overnight budget (e.g. $1.00 → ~1,538 calls on 2.5 Flash,
+        /// ~263 calls on 2.5 Pro), clamped safely between 20 and 2,000 calls.
+        func maxCalls(forBudgetDollars dollars: Double) -> Int {
+            let clamped = max(0.10, min(5.00, dollars))
+            let raw = Int((clamped * 100.0 / max(0.5, centsPer100Calls)) * 100.0)
+            return max(20, min(2000, raw))
+        }
     }
 
     struct ArcReview: Codable, Equatable, Sendable {
@@ -78,6 +86,9 @@ enum GeminiJudge {
     static let enabledKey = "geminiJudgeEnabled"
     static let modelKey = "geminiJudgeModel"
     static let maxCallsKey = "geminiMaxCallsPerRun"
+    static let maxBudgetDollarsKey = "geminiMaxBudgetDollars"
+    static let livePlayInPlaythroughsKey = "geminiLivePlayInPlaythroughs"
+    static let budgetPresets: [Double] = [0.25, 0.50, 1.00, 2.00]
 
     static var apiKey: String? {
         get {
@@ -104,6 +115,22 @@ enum GeminiJudge {
 
     static var isActive: Bool { hasKey && isEnabled }
 
+    /// When true in Scripted Playthroughs mode, Round 2+ sprinkles live Gemini-driven playtests
+    /// alongside scripted arcs until the nightly dollar cap is reached.
+    static var livePlayInPlaythroughs: Bool {
+        get { UserDefaults.standard.object(forKey: livePlayInPlaythroughsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: livePlayInPlaythroughsKey) }
+    }
+
+    /// Hard overnight USD budget cap (default $1.00/night).
+    static var maxBudgetDollars: Double {
+        get {
+            let v = UserDefaults.standard.object(forKey: maxBudgetDollarsKey) as? Double ?? 1.00
+            return max(0.10, min(5.00, v))
+        }
+        set { UserDefaults.standard.set(max(0.10, min(5.00, newValue)), forKey: maxBudgetDollarsKey) }
+    }
+
     static var selectedModel: Model {
         get {
             let raw = UserDefaults.standard.string(forKey: modelKey) ?? Model.flashLite.rawValue
@@ -112,13 +139,11 @@ enum GeminiJudge {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: modelKey) }
     }
 
-    /// Hard cap on total Gemini API calls per overnight run (autonomous turns + arc reviews + morning summary).
+    /// Hard cap on total Gemini API calls per overnight run, derived directly from `maxBudgetDollars`
+    /// and `selectedModel` so overnight runs never exceed the user's chosen dollar budget.
     static var maxCallsPerRun: Int {
-        get {
-            let v = UserDefaults.standard.object(forKey: maxCallsKey) as? Int ?? 80
-            return max(20, min(200, v))
-        }
-        set { UserDefaults.standard.set(max(20, min(200, newValue)), forKey: maxCallsKey) }
+        get { selectedModel.maxCalls(forBudgetDollars: maxBudgetDollars) }
+        set { UserDefaults.standard.set(max(20, min(2000, newValue)), forKey: maxCallsKey) }
     }
 
     /// Lightweight 1-call ping so the user can confirm their API key works right on their iPhone.

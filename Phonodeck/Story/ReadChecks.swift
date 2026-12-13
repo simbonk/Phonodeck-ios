@@ -3454,6 +3454,66 @@ enum ReadChecks {
                                       && cp49.contains("I'll take your lead")
                                       && !cp49.contains("SAYS DIRECTLY TO LIEUTENANT COMMANDER KOFI MENSAH"),
                                       "CaseBoard.collaborationPrompt on arrival must not attribute parting travel remarks directly to the new room's specialist")
+
+                                // v50: Companion plural 'Let's' / tour-companion retention, lingering STAY PRESENT
+                                // mode (no shooing), GBNF quote-speaker rankless aliases & omnipresent gating,
+                                // and Gemini USD nightly budget cap math.
+                                var vesperCard50 = LoreEntry(name: "Commander Vesper Hale", kind: .person, desc: "Android first officer.", role: "First Officer")
+                                vesperCard50.wants = "To walk beside the captain from room to room for the entire tour."
+                                let vp50 = StoryEngine.verifyCompanionsPrompt(
+                                    currentLocation: "Main Bridge",
+                                    destination: "Main Engineering",
+                                    input: "I say: \"Well, so far as the people commander, let's head to engineering.\"",
+                                    proposedCompanions: ["Commander Vesper Hale"],
+                                    destinationPeople: ["Lieutenant Commander Kofi Mensah"],
+                                    lastReply: "Our single next step is to proceed to Main Engineering.",
+                                    presentCards: [vesperCard50],
+                                    engagedNames: ["Commander Vesper Hale"]
+                                )
+                                check(vp50.contains("your tour companion")
+                                      && vp50.contains("currently talking with you")
+                                      && vp50.contains("ANY plural \"Let's head to Main Engineering\""),
+                                      "verifyCompanionsPrompt must badge engaged/tour companions and honor plural 'Let's head to...'")
+
+                                if var board50 = orbit48.caseBoard {
+                                    _ = board50.discover(id: "bridge_status")
+                                    let linger50 = board50.briefingLines(
+                                        in: orbit48,
+                                        partner: "Commander Tala Reyes",
+                                        room: "The Bridge",
+                                        newlyUnlocked: [],
+                                        lingering: true
+                                    ).joined(separator: "\n")
+                                    check(linger50.contains("STAY PRESENT IN THE BRIDGE")
+                                          && !linger50.contains("NEXT STEP:"),
+                                          "CaseBoard.briefingLines(lingering: true) must keep characters present instead of shooing the player out")
+                                }
+
+                                var shipComp50 = LoreEntry(name: "Ship's Computer", kind: .person, desc: "LCARS interface.", role: "Ship's computer")
+                                shipComp50.omnipresent = true
+                                let seta50 = LoreEntry(name: "Ensign Seta Liri", kind: .person, desc: "Warp specialist.", role: "Warp Field Specialist")
+                                let kofi50 = LoreEntry(name: "Lieutenant Commander Kofi Mensah", kind: .person, desc: "Chief Engineer.", role: "Chief Engineer")
+                                var halcyon50 = orbit48
+                                halcyon50.lore = [shipComp50, seta50, kofi50]
+                                halcyon50.whereabouts = [
+                                    Whereabout(name: "Lieutenant Commander Kofi Mensah", at: "Main Engineering", here: true, engaged: true),
+                                    Whereabout(name: "Ensign Seta Liri", at: "Main Engineering", here: true, engaged: false),
+                                ]
+                                let cands50 = StoryEngine.speakerCandidates(
+                                    in: "Seta Liri leans forward. \"May the flow be pure.\" Kofi nods. \"There.\"",
+                                    adventure: halcyon50,
+                                    defaultSpeaker: "Lieutenant Commander Kofi Mensah"
+                                )
+                                check(!cands50.contains(where: { $0.name == "Ship's Computer" })
+                                      && cands50.contains(where: { $0.name == "Ensign Seta Liri" }),
+                                      "speakerCandidates must omit unmentioned omnipresent Ship's Computer when only Kofi and Seta speak")
+                                let gram50 = StoryEngine.speakerGrammarNames(for: cands50)
+                                check(gram50.contains("Ensign Seta Liri") && gram50.contains("Seta Liri") && gram50.contains("Kofi Mensah"),
+                                      "speakerGrammarNames must include rankless aliases so GBNF never traps 'Seta' into another choice")
+
+                                check(GeminiJudge.Model.flash.maxCalls(forBudgetDollars: 1.00) == 1538
+                                      && GeminiJudge.Model.pro.maxCalls(forBudgetDollars: 1.00) == 263,
+                                      "GeminiJudge USD budget cap must compute conservative hard call caps accurately")
                             }
                         }
                     }

@@ -6,7 +6,8 @@ struct TestRunView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(GeminiJudge.enabledKey) private var geminiEnabled = true
     @AppStorage(GeminiJudge.modelKey) private var geminiModel = GeminiJudge.Model.flashLite.rawValue
-    @AppStorage(GeminiJudge.maxCallsKey) private var geminiMaxCalls = 80
+    @AppStorage(GeminiJudge.maxBudgetDollarsKey) private var geminiMaxBudget = 1.00
+    @AppStorage(GeminiJudge.livePlayInPlaythroughsKey) private var geminiLivePlay = true
 
     @State private var pastReports: [URL] = []
     @State private var keyDraft = ""
@@ -20,10 +21,18 @@ struct TestRunView: View {
         GeminiJudge.Model(rawValue: geminiModel) ?? .flashLite
     }
 
+    private var computedCallCap: Int {
+        selectedGeminiModel.maxCalls(forBudgetDollars: geminiMaxBudget)
+    }
+
+    private var budgetLabel: String {
+        String(format: "$%.2f", geminiMaxBudget)
+    }
+
     var body: some View {
         @Bindable var runner = TestRunner.shared
         let needsKey = runner.suite == .geminiPlaytest && !hasSavedKey
-        let maxEstCost = selectedGeminiModel.estimatedCostString(calls: geminiMaxCalls)
+        let maxEstCost = budgetLabel
 
         Form {
             Section {
@@ -104,7 +113,7 @@ struct TestRunView: View {
                     LabeledContent("Checks failed", value: "\(runner.failed)")
                     if runner.geminiCallsUsed > 0 || (runner.suite.usesGeminiKey && GeminiJudge.isActive) {
                         let est = selectedGeminiModel.estimatedCostString(calls: runner.geminiCallsUsed)
-                        LabeledContent("Gemini calls", value: "\(runner.geminiCallsUsed) / \(geminiMaxCalls) (\(est))")
+                        LabeledContent("Gemini spend", value: "\(est) / \(budgetLabel) cap (\(runner.geminiCallsUsed)/\(computedCallCap))")
                     }
                     if let r = runner.lastReport {
                         ShareLink(item: r) { Label("Share morning report", systemImage: "square.and.arrow.up") }
@@ -150,12 +159,15 @@ struct TestRunView: View {
         switch suite {
         case .geminiPlaytest:
             return hasSavedKey
-                ? "Uses Gemini key · hard-capped at \(geminiMaxCalls) calls (\(maxCost) max)"
+                ? "Live Gemini player · hard cap \(maxCost) (\(computedCallCap) calls max)"
                 : "Requires your Gemini API key below"
         case .playthroughs:
-            return (hasSavedKey && geminiEnabled)
-                ? "Optional Gemini arc review · capped at \(geminiMaxCalls) calls (\(maxCost) max)"
-                : "Runs 100% on-device ($0)"
+            if hasSavedKey && geminiEnabled {
+                return geminiLivePlay
+                    ? "Scripted Round 1 + live Gemini play · hard cap \(maxCost)"
+                    : "Gemini arc reviews · hard cap \(maxCost)"
+            }
+            return "Runs 100% on-device ($0)"
         case .regressions:
             return "100% on-device · never uses Gemini key ($0)"
         }
@@ -175,6 +187,16 @@ struct TestRunView: View {
             if hasSavedKey && !editingKey {
                 if runner.suite == .playthroughs {
                     Toggle("Review finished stories with Gemini", isOn: $geminiEnabled)
+                    if geminiEnabled {
+                        Toggle(isOn: $geminiLivePlay) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Let Gemini play live follow-up rounds")
+                                Text("After Round 1's scripted checks, Gemini reads each reply and decides what to do like a real player.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
                 Picker("Gemini model", selection: Binding(
                     get: { selectedGeminiModel },
@@ -184,14 +206,14 @@ struct TestRunView: View {
                         Text(m.label).tag(m)
                     }
                 }
-                Stepper(value: $geminiMaxCalls, in: 20...200, step: 20) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        LabeledContent("Hard call cap", value: "\(geminiMaxCalls) calls")
-                        Text("Worst-case overnight spend: \(maxEstCost) on \(selectedGeminiModel.rawValue)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                Picker("Max nightly budget", selection: $geminiMaxBudget) {
+                    ForEach(GeminiJudge.budgetPresets, id: \.self) { usd in
+                        Text(String(format: "$%.2f / night", usd)).tag(usd)
                     }
                 }
+                Text("Hard cap: \(maxEstCost) (stops at \(computedCallCap) calls on \(selectedGeminiModel.rawValue)). A typical 6-hour Gemma 4 night uses ~400–450 calls.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Button {
                     testingKey = true
                     keyTestStatus = nil

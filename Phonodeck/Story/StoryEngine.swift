@@ -1886,7 +1886,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v49"
+    static let build = "build 2026-12-13-ai-polish-v50"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2264,25 +2264,34 @@ final class StoryEngine {
 
     /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
     /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
-    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "", presentCards: [LoreEntry] = []) -> String {
+    static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "", presentCards: [LoreEntry] = [], engagedNames: [String] = []) -> String {
+        let tourPat = #"(?i)\b(walk\s+beside|at\s+your\s+side|through\s+the\s+whole\s+tour|entire\s+tour|tour\s+companion|accompany\s+(?:you|the\s+captain))\b"#
         let proposedRoster = proposedCompanions.map { name -> String in
-            if let c = presentCards.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), !c.role.isEmpty {
-                return "\(c.name) (\(Continuity.roleLabel(c.role)))"
+            var tags: [String] = []
+            if let c = presentCards.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                if !c.role.isEmpty { tags.append(Continuity.roleLabel(c.role)) }
+                let bio = c.wants + " " + c.ties
+                if bio.range(of: tourPat, options: .regularExpression) != nil {
+                    tags.append("your tour companion")
+                }
             }
-            return name
+            if engagedNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                tags.append("currently talking with you")
+            }
+            return tags.isEmpty ? name : "\(name) (\(tags.joined(separator: "; ")))"
         }.joined(separator: "; ")
         let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination) (NOT leaving \(currentLocation)): \(destinationPeople.joined(separator: "; "))"
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        let recentLine = recent.isEmpty ? "" : "\nPREVIOUS NPC LINE: …\(Fovea.clip(String(recent.suffix(200)), 200))"
+        let recentLine = recent.isEmpty ? "" : "\nPREVIOUS NPC LINE: …\(Fovea.clip(String(recent.suffix(300)), 300))"
         return """
         CURRENT ROOM: \(currentLocation)
         PLAYER'S DESTINATION: \(destination)
         PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedRoster)\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        DOUBLE-CHECK: Did the player narrate traveling with, bring, or explicitly invite the proposed person(s) (by name OR by their role in parentheses) to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
-        - Answer "yes" for ANY genuine co-travel to \(destination)—no spoken invitation is needed when the player narrates moving together: e.g. "<name/role> and I walk/step/head into ...", "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", "let's go to \(destination)", OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the co-traveling people in "keep" (exact full names without parentheses).
-        - Answer "no" (and "keep": []) if the player merely turned to, greeted, praised, or asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
+        DOUBLE-CHECK: Did the player narrate traveling with, bring, or invite the proposed person(s) (by name, rank/title like "commander", role in parentheses, OR plural "let's"/"we" while speaking to them) to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
+        - Answer "yes" for ANY genuine co-travel to \(destination)—no full name is needed when talking directly to them or narrating moving together: e.g. "<name/role> and I walk/step/head into ...", "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", ANY plural "Let's head to \(destination)" / "Let's go to \(destination)" / "Shall we head to \(destination)" spoken to someone tagged [currently talking with you] or [your tour companion] (even if addressed only as "commander", "chief", or with no name at all!), OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the co-traveling people in "keep" (exact full names without parentheses).
+        - Answer "no" (and "keep": []) if the player is leaving ALONE ("I'll head to \(destination)", "I head over to \(destination)") without plural "let's"/"we" or inviting anyone, merely turned to/greeted/praised/asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
         {"why":"one short sentence","invited":"yes or no","keep":["exact names from PROPOSED or empty"]}
@@ -2925,7 +2934,8 @@ final class StoryEngine {
                     proposedCompanions: parsed.companions,
                     destinationPeople: destPeople,
                     lastReply: recentGM,
-                    presentCards: presentCards
+                    presentCards: presentCards,
+                    engagedNames: engagedNames
                 )
                 let vq0 = Date()
                 let vraw = (try? await llm.complete(
@@ -4276,7 +4286,19 @@ final class StoryEngine {
                    let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
                     let isPersonPole = localPole.sourceKind == .person
                     let specialist = isPersonPole ? localPole.sourceName : ""
-                    if arrivedNow && !spokeOnArrival {
+                    let voiceDepartureOnly: Bool = {
+                        guard arrivedNow, localPole.stage == .unseen, (partsThisTurn?.did.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else { return false }
+                        if !isPersonPole {
+                            return !localPole.matchesObjectInspection(in: input, inspectedObjects: inquiryResult.targets.objects)
+                        }
+                        if !specialist.isEmpty,
+                           let specCard = a.cast.first(where: { $0.name.caseInsensitiveCompare(specialist) == .orderedSame }),
+                           Cards.mentions(specCard, in: input) {
+                            return false
+                        }
+                        return true
+                    }()
+                    if (arrivedNow && !spokeOnArrival) || voiceDepartureOnly {
                         let hooked = board.hookLocal(room: a.location, talkingTo: partnerNow, presentPeople: presentNames)
                         if !hooked.isEmpty, !specialist.isEmpty { polePartner = specialist }
                         newlyHooked += hooked
@@ -4469,7 +4491,8 @@ final class StoryEngine {
                     executingFinale: executingFinaleThisTurn,
                     warnEarlyAction: warnEarlyActionThisTurn,
                     missionInInquiry: missionInInquiry,
-                    commsTo: commsToThisTurn
+                    commsTo: commsToThisTurn,
+                    lingering: freshlyUnlocked.isEmpty && !missionInInquiry && !arrivedNow
                 )
             } else if !a.activeThreads.isEmpty {
                 events.append("ACTIVE THREADS YOU SET IN MOTION (gentle background gravity—keep living presence first, never nag or force a checklist, and never invent distractions that derail what the player is pursuing): " + a.activeThreads.joined(separator: "; "))
@@ -8588,31 +8611,74 @@ final class StoryEngine {
         VoiceCast.extractQuotes(text).contains { $0.contains("?") }
     }
 
+    /// Selects ordered speaker candidates for `attributeQuoteSpeakers`, excluding unmentioned
+    /// omnipresent voice systems (like Ship's Computer) unless they actually appear in `reply`
+    /// or are the active `defaultSpeaker`, and placing omnipresent voices last.
+    static func speakerCandidates(in reply: String, adventure a: Adventure, defaultSpeaker: String, commsSpeakers: [String] = []) -> [LoreEntry] {
+        let commsNames = Set(commsSpeakers.map { $0.lowercased() })
+        let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNames)
+        let lowReply = reply.lowercased()
+        let systemCue = lowReply.range(of: #"\b(computer|intercom|comm\s+speaker|pa\s+system|chime[sd]?|synthetic\s+voice|automated\s+voice)\b"#, options: .regularExpression) != nil
+        let present = a.cast.filter { c in
+            guard !c.isPlayer else { return false }
+            if hereNames.contains(c.name.lowercased()) { return true }
+            if c.omnipresent {
+                return c.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame
+                    || Cards.mentions(c, in: reply)
+                    || systemCue
+            }
+            return false
+        }
+        let people = present.isEmpty ? a.cast.filter { !$0.isPlayer && !$0.omnipresent } : present
+        let primary = people.filter { !defaultSpeaker.isEmpty && $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }
+        let physical = people.filter { !$0.omnipresent && (defaultSpeaker.isEmpty || $0.name.caseInsensitiveCompare(defaultSpeaker) != .orderedSame) }
+        let omni = people.filter { $0.omnipresent && (defaultSpeaker.isEmpty || $0.name.caseInsensitiveCompare(defaultSpeaker) != .orderedSame) }
+        return primary + physical + omni
+    }
+
+    /// Builds GBNF-allowed speaker strings including full names AND rankless/first-name aliases
+    /// (e.g. `"Ensign Seta Liri"` + `"Seta Liri"` + `"Seta"`) so constrained decoding never traps
+    /// a first letter like `"S"` into an unrelated choice like `"Ship's Computer"`.
+    static func speakerGrammarNames(for people: [LoreEntry]) -> [String] {
+        var out: [String] = []
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard t.count >= 2, !out.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return }
+            out.append(t)
+        }
+        let firstCounts = Dictionary(grouping: people.map { Cards.first($0.name).lowercased() }, by: { $0 }).mapValues(\.count)
+        let rankPat = #"^(?:captain|capt\.?|commander|cmdr\.?|lieutenant\s+commander|lt\.?\s*cmdr\.?|sub-?lieutenant|second\s+lieutenant|first\s+lieutenant|lieutenant|lt\.?|ensign|ens\.?|chief\s+engineer|chief|crewman|counselor|counsellor|doctor|dr\.?|professor|prof\.?|sergeant\s+major|company\s+sergeant\s+major|csm|lance[- ]corporal|corporal|cpl\.?|sergeant|sgt\.?|private|pvt\.?|admiral|commodore|helmsman|capcom|flight|eecom|fido|mr\.?|mrs\.?|ms\.?|miss|sir|lady|lord)\s+"#
+        for c in people {
+            add(c.name)
+            let bare = c.name.replacingOccurrences(of: rankPat, with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !bare.isEmpty && bare.caseInsensitiveCompare(c.name) != .orderedSame {
+                add(bare)
+            }
+            let first = Cards.first(c.name)
+            if first.count >= 3, firstCounts[first.lowercased()] == 1 {
+                add(first)
+            }
+        }
+        add(VoiceCast.narratorSpeakerSentinel)
+        return out
+    }
+
     /// One tiny batched LLM call that maps every numbered spoken quote in `reply` to the exact
     /// character speaking it (e.g. `{"1":"Walter Pruitt","2":"Dolores Vega","3":"Walter Pruitt"}`).
     /// Skipped (0 LLM calls) if the reply has no spoken quotes or fewer than two characters are present.
     private func attributeQuoteSpeakers(reply: String, adventure a: Adventure, defaultSpeaker: String) async -> [String] {
         let quotesWithCtx = VoiceCast.extractQuotesWithContext(reply)
         guard !quotesWithCtx.isEmpty else { return [] }
-        let commsNames = Set(commsSpeakersThisTurn.map { $0.lowercased() })
-        let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNames)
-        let present = a.cast.filter { !$0.isPlayer && ($0.omnipresent || hereNames.contains($0.name.lowercased())) }
-        let people = present.isEmpty ? a.cast.filter { !$0.isPlayer } : present
-        guard people.count >= 2 else {
-            let only = people.first?.name ?? defaultSpeaker
+        let orderedPeople = Self.speakerCandidates(in: reply, adventure: a, defaultSpeaker: defaultSpeaker, commsSpeakers: commsSpeakersThisTurn)
+        guard orderedPeople.count >= 2 else {
+            let only = orderedPeople.first?.name ?? defaultSpeaker
             return Array(repeating: only, count: quotesWithCtx.count)
         }
+        let people = orderedPeople
         let capped = Array(quotesWithCtx.prefix(12))
-        // Put the active conversation partner first so pronoun-only replies ("she says softly")
-        // never fall back to an unrelated character listed earlier.
-        let orderedPeople: [LoreEntry] = {
-            guard !defaultSpeaker.isEmpty else { return people }
-            let primary = people.filter { $0.name.caseInsensitiveCompare(defaultSpeaker) == .orderedSame }
-            let rest = people.filter { $0.name.caseInsensitiveCompare(defaultSpeaker) != .orderedSame }
-            return primary + rest
-        }()
         let choiceNames = orderedPeople.map(\.name)
-        let grammarNames = choiceNames + [VoiceCast.narratorSpeakerSentinel]
+        let grammarNames = Self.speakerGrammarNames(for: orderedPeople)
         func descFor(_ c: LoreEntry) -> String {
             let role = Continuity.roleLabel(c.role)
             let pron = Cards.pronoun(c.name, in: a)

@@ -262,14 +262,20 @@ final class TestRunner {
                     }
                 } else {
                     // Follow-up rounds explore stories autonomously (skipping any retired stories).
-                    let remaining = baselines.filter { !retiredKeys.contains(retireKey(story: $0.setup.title, id: "autonomous")) }
+                    // When Gemini live play is enabled and budget remains, let Gemini actually read
+                    // each reply and play like a real human to catch organic bugs; fall back cleanly
+                    // to the on-device player if the nightly budget cap is reached.
+                    let canUseGeminiLive = GeminiJudge.isActive && GeminiJudge.livePlayInPlaythroughs && geminiCallsUsed < callCap - 1
+                    let retireTag = canUseGeminiLive ? "gemini" : "autonomous"
+                    let remaining = baselines.filter { !retiredKeys.contains(retireKey(story: $0.setup.title, id: retireTag)) }
                     if remaining.isEmpty {
                         status = "All follow-up stories retired after early failures."
                         break
                     }
                     for base in remaining {
                         guard !Task.isCancelled, Date() < stopAt else { break }
-                        await runAutonomousSession(base: base, useGeminiPlayer: false, app: app, folder: folder, began: began)
+                        let liveNow = GeminiJudge.isActive && GeminiJudge.livePlayInPlaythroughs && geminiCallsUsed < callCap - 1
+                        await runAutonomousSession(base: base, useGeminiPlayer: liveNow, app: app, folder: folder, began: began)
                     }
                 }
             }
