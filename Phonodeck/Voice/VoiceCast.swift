@@ -168,7 +168,7 @@ struct VoiceCast {
 
     private static let invertedSpeechVerbs = #"(?:says|said|asks|asked|replies|replied|answers|answered|adds|added|mutters|muttered|whispers|whispered|murmurs|murmured|chuckles|chuckled|laughs|laughed|calls|called|continues|continued|repeats|repeated|grumbles|grumbled|sighs|sighed|speaks|spoke)"#
 
-    private static let transitiveVerbs = #"(?:watch|watches|watched|watching|eye|eyes|eyed|eyeing|see|sees|saw|seeing|notice|notices|noticed|noticing|hear|hears|heard|hearing|tell|tells|told|telling|ask|asks|asked|asking|hand|hands|handed|handing|pass|passes|passed|passing|offer|offers|offered|offering|show|shows|showed|showing|face|faces|faced|facing|ignore|ignores|ignored|ignoring|study|studies|studied|studying|leave|leaves|left|leaving|catch|catches|caught|catching|mention|mentions|mentioned|mentioning|address|addresses|addressed|addressing|remind|reminds|reminded|reminding|warn|warns|warned|warning|join|joins|joined|joining|follow|follows|followed|following|meet|meets|met|meeting|greet|greets|greeted|greeting)"#
+    private static let transitiveVerbs = #"(?:watch|watches|watched|watching|eye|eyes|eyed|eyeing|see|sees|saw|seeing|notice|notices|noticed|noticing|hear|hears|heard|hearing|tell|tells|told|telling|ask|asks|asked|asking|hand|hands|handed|handing|pass|passes|passed|passing|offer|offers|offered|offering|show|shows|showed|showing|face|faces|faced|facing|ignore|ignores|ignored|ignoring|study|studies|studied|studying|leave|leaves|left|leaving|catch|catches|caught|catching|mention|mentions|mentioned|mentioning|address|addresses|addressed|addressing|remind|reminds|reminded|reminding|warn|warns|warned|warning|join|joins|joined|joining|follow|follows|followed|following|meet|meets|met|meeting|greet|greets|greeted|greeting|acknowledge|acknowledges|acknowledged|acknowledging|confirm|confirms|confirmed|confirming|echo|echoes|echoed|echoing|reference|references|referenced|referencing|check|checks|checked|checking|read|reads|reading|second|seconds|seconded|seconding|back|backs|backed|backing)"#
 
     private static let subordinateClausePattern = #"\b(?:where|while|who|whom|whose|which|when|whenever|until|before|after|since|though|although|because|as)\b[^,;—–.!?]*"#
 
@@ -237,6 +237,10 @@ struct VoiceCast {
             for t in targetPatterns(for: c) {
                 let objPat = #"\b"# + Self.transitiveVerbs + #"\s+(?:the\s+(?:[a-z'-]+\s+){0,2}|a\s+|an\s+)?"# + t + #"(?:'s|’s)?\b"#
                 s = s.replacingOccurrences(of: objPat, with: " ", options: .regularExpression)
+                // Strip any present-participle object ("acknowledging Walt's assessment", "echoing Nadia's warning")
+                // so a mentioned colleague never overrides the sentence's grammatical subject.
+                let ingObjPat = #"\b[a-z]{3,}ing\s+(?:the\s+(?:[a-z'-]+\s+){0,2}|a\s+|an\s+)?"# + t + #"(?:'s|’s)?\b"#
+                s = s.replacingOccurrences(of: ingObjPat, with: " ", options: .regularExpression)
                 // Strip trailing absolute participial background clauses (", the friendly regular still humming").
                 let partPat = #"[,;—–]\s*(?:the\s+(?:[a-z'-]+\s+){0,2})?"# + t + #"\s+(?:still\s+|quietly\s+|softly\s+|slowly\s+)?[a-z]+ing\b[^,;—–.!?]*"#
                 s = s.replacingOccurrences(of: partPat, with: " ", options: .regularExpression)

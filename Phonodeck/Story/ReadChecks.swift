@@ -2666,8 +2666,8 @@ enum ReadChecks {
                             let talaOnly = orbitTalk33.whereabouts.filter { $0.name.contains("Tala") }
                             let talkG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: false, showReach: false).joined(separator: "\n")
                             let detailG = GridCheck.grounding(in: orbitTalk33, focused: talaOnly, detailed: true, showReach: false).joined(separator: "\n")
-                            check(talkG.contains("; wearing ") && !talkG.contains("Lanky 26-year-old")
-                                  && detailG.contains("; wearing ") && detailG.contains("Lanky 26-year-old"),
+                            check(talkG.contains("; wearing ") && !talkG.contains("Broad-shouldered, weathered tan")
+                                  && detailG.contains("; wearing ") && detailG.contains("Broad-shouldered, weathered tan"),
                                   "GridCheck.grounding must keep compact bystander outfits while omitting verbose looks on talk turns")
                         }
 
@@ -3282,6 +3282,72 @@ enum ReadChecks {
                                   && wizPrompt46.contains("Reverent, warm, wry, hopeful")
                                   && wizPrompt46.contains("\"minutes\": 45"),
                                   "authoringPrompt with StoryCreatorPreferences must bake in companion, feeling, and calibrated play minutes")
+                        }
+
+                        // v47: Permanent shared-moment memory, over-eager departure guards, richer openings,
+                        // eye-contact continuity ("With <Name>"), and VoiceCast participial object stripping.
+                        do {
+                            // 1. Filler filter, moment formatting, Codable persistence, takeMemory, and on-demand Inquiry recall.
+                            check(StoryEngine.isVagueBetweenFiller("You felt a shift in tone")
+                                  && StoryEngine.isVagueBetweenFiller("You experienced a quiet intensity")
+                                  && !StoryEngine.isVagueBetweenFiller("You held her hand and told her you loved her"),
+                                  "isVagueBetweenFiller must reject generic atmosphere filler while keeping real shared moments")
+                            let fmt47 = StoryEngine.formatSharedMoment("You held her hand and told her you loved her; she gently hesitated", location: "Ten Forward")
+                            check(fmt47 == "In Ten Forward: You held her hand and told her you loved her; she gently hesitated",
+                                  "formatSharedMoment must prepend room location when absent")
+                            if var orbit47 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                let partnerName = orbit47.cast.first?.name ?? "Commander Tala Reyes"
+                                orbit47.sharedMoments[partnerName.lowercased()] = [fmt47]
+                                if let encoded = try? JSONEncoder().encode(orbit47),
+                                   let decoded = try? JSONDecoder().decode(Adventure.self, from: encoded) {
+                                    check(decoded.sharedMoments[partnerName.lowercased()] == [fmt47],
+                                          "Adventure.sharedMoments must survive Codable encode/decode")
+                                    var copy47 = orbit47
+                                    copy47.sharedMoments = [:]
+                                    copy47.takeMemory(from: decoded)
+                                    check(copy47.sharedMoments[partnerName.lowercased()] == [fmt47],
+                                          "Adventure.takeMemory must preserve sharedMoments across background rebuilds")
+                                } else {
+                                    check(false, "Adventure with sharedMoments must encode and decode cleanly")
+                                }
+                                check(Inquiry.shouldRun(input: "Think back to what I told you in Ten Forward.", parts: nil),
+                                      "Inquiry.shouldRun must catch non-question recall cues like 'what I told you'")
+                                let inq47 = Inquiry.assemble(
+                                    in: orbit47,
+                                    partner: partnerName,
+                                    categories: [.pastDialogue],
+                                    targets: Inquiry.Targets(people: [], objects: [], recallQuery: ""),
+                                    recalledMemories: [],
+                                    input: "Remember what I said to you?"
+                                )
+                                let joined47 = inq47.sections.joined(separator: "\n")
+                                check(joined47.contains("In Ten Forward: You held her hand"),
+                                      "Inquiry.assemble(.pastDialogue) must surface permanent sharedMoments even on vague queries without keyword hits")
+
+                                // 2. Over-eager room departure guards and eye-contact continuity in TurnRouter.
+                                let mp47 = TurnRouter.movePrompt(in: orbit47, input: "OK, I'll do what we need to do next.", parts: nil)
+                                check(mp47.contains("OK, I'll do what we need to do next")
+                                      && mp47.contains("I look toward the town square")
+                                      && mp47.contains("Would you like to step outside for a little fresh air with me?"),
+                                      "TurnRouter.movePrompt must keep vague agreement, looking toward areas, and polite invitations as stay")
+                                let wp47 = TurnRouter.whoPrompt(in: orbit47, input: "What's our status?", parts: nil)
+                                check(wp47.contains("WAS TALKING WITH (current eye contact):")
+                                      && wp47.contains("RESPECT EYE CONTACT"),
+                                      "TurnRouter.whoPrompt must enforce eye-contact continuity with WAS TALKING WITH")
+
+                                // 3. Richer opening scene word budgets.
+                                check(Prompts.openingInstruction(simulator: false, short: false).contains("180 to 260 words")
+                                      && Prompts.openingInstruction(simulator: true, short: false).contains("130 to 190 words"),
+                                      "Prompts.openingInstruction must target richer 2-3 paragraph openings")
+
+                                // 4. VoiceCast participial/possessive object stripping (b30 t1 Diane/Walt regression).
+                                if let nasa47 = PrebuiltWorlds.adventure(for: CuratedExperiences.tranquilityLoop, player: pBlank35) {
+                                    let sample47 = "Diane glances up from her console, acknowledging Walt's assessment. \"Walt's right. We hold the burn.\""
+                                    let selfErr47 = TestRunner.hasSelfThirdPerson(reply: sample47, adventure: nasa47, focus: "Diane Mercer")
+                                    check(selfErr47 == nil,
+                                          "Diane referencing Walt's assessment before speaking 'Walt's right' must stay attributed to Diane (got: \(selfErr47 ?? "nil"))")
+                                }
+                            }
                         }
                     }
                 }

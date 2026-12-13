@@ -549,6 +549,11 @@ struct Adventure: Codable, Identifiable, Hashable {
     /// What has happened between each person and the player ("you bought him a drink"), newest
     /// last, by lowercased card name. Kept on their card so later moments remember it.
     var between: [String: [String]] = [:]
+    /// Permanent, un-trimmed archive of meaningful shared moments, player gestures, confessions,
+    /// promises, and turning points with each character (capped at 30 per character, keyed by
+    /// lowercased card name). Zero extra tokens on normal foveated turns; surfaced on-demand by
+    /// Inquiry (`past_dialogue` / `relationship`) whenever the player recalls earlier moments.
+    var sharedMoments: [String: [String]] = [:]
     /// A running summary of the player's talk with each person, older than the last few messages
     /// the storyteller sees word for word, by lowercased card name. At most about 80 words, so a
     /// long talk costs no more than a short one.
@@ -596,7 +601,7 @@ struct Adventure: Codable, Identifiable, Hashable {
              summarisedTurns, goalProgress, mood, transcript, minutes, elapsed, lastSendAt, turnTimes, left, ended, report, lastDirector,
              notes, notesTurn, notesStale, bibleTurn, places, links, sequelOf, link, facts, fixes, nextMove, scene,
              storyTime, timeline, whereabouts, gmWait, clock, carrying, things, placeThings, nameless, checks, frames, placeSeen,
-             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard, activeThreads, ledger, spatialFrame
+             pending, feelings, spot, ambience, wants, knows, body, feels, progress, placeClock, between, sharedMoments, rooms, roomID, coreFacts, talkSummary, talkSummarised, opened, openedAt, caseBoard, activeThreads, ledger, spatialFrame
     }
 
     /// Tolerant: stories saved by an older version (with "cast" instead of "lore") still open.
@@ -631,7 +636,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         frames = v(.frames, [WorldFrame]()); placeSeen = v(.placeSeen, [String: Int]())
         pending = v(.pending, [String]()); feelings = v(.feelings, [String: String]()); spot = v(.spot, ""); ambience = v(.ambience, [String: String]())
         wants = v(.wants, [String: String]()); knows = v(.knows, [String: [String]]()); body = v(.body, ""); feels = v(.feels, ""); progress = v(.progress, [String]())
-        placeClock = v(.placeClock, [String: Int]()); between = v(.between, [String: [String]]())
+        placeClock = v(.placeClock, [String: Int]()); between = v(.between, [String: [String]]()); sharedMoments = v(.sharedMoments, [String: [String]]())
         rooms = v(.rooms, [Room]()); roomID = try? c.decodeIfPresent(UUID.self, forKey: .roomID)
         caseBoard = try? c.decodeIfPresent(CaseBoard.self, forKey: .caseBoard)
         activeThreads = v(.activeThreads, [String]())
@@ -662,7 +667,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         try c.encode(frames, forKey: .frames); try c.encode(placeSeen, forKey: .placeSeen)
         try c.encode(pending, forKey: .pending); try c.encode(feelings, forKey: .feelings); try c.encode(spot, forKey: .spot); try c.encode(ambience, forKey: .ambience)
         try c.encode(wants, forKey: .wants); try c.encode(knows, forKey: .knows); try c.encode(body, forKey: .body); try c.encode(feels, forKey: .feels); try c.encode(progress, forKey: .progress)
-        try c.encode(placeClock, forKey: .placeClock); try c.encode(between, forKey: .between)
+        try c.encode(placeClock, forKey: .placeClock); try c.encode(between, forKey: .between); try c.encode(sharedMoments, forKey: .sharedMoments)
         try c.encode(rooms, forKey: .rooms); try c.encodeIfPresent(roomID, forKey: .roomID)
         try c.encodeIfPresent(caseBoard, forKey: .caseBoard)
         try c.encode(activeThreads, forKey: .activeThreads)
@@ -685,7 +690,7 @@ struct Adventure: Codable, Identifiable, Hashable {
         playerName = o.playerName; playerPronouns = o.playerPronouns; checks = o.checks
         frames = o.frames; placeSeen = o.placeSeen
         pending = o.pending; feelings = o.feelings; spot = o.spot; ambience = o.ambience
-        wants = o.wants; knows = o.knows; body = o.body; feels = o.feels; progress = o.progress; placeClock = o.placeClock; between = o.between
+        wants = o.wants; knows = o.knows; body = o.body; feels = o.feels; progress = o.progress; placeClock = o.placeClock; between = o.between; sharedMoments = o.sharedMoments
         rooms = o.rooms; roomID = o.roomID; caseBoard = o.caseBoard; ledger = o.ledger; spatialFrame = o.spatialFrame
         talkSummary = o.talkSummary; talkSummarised = o.talkSummarised; opened = o.opened; openedAt = o.openedAt
     }

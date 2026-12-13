@@ -71,7 +71,7 @@ enum Inquiry {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         if text.contains("?") { return true }
-        let cue = #"(?i)\b(who|what|where|when|whose|which|tell\s+me|describe|look\s+at|look\s+around|looks?\s+like|wearing|wears?|dressed\s+in|holding|doing\s+over|going\s+on|happening|anyone\s+else|anybody\s+else|who'?s\s+(here|that|she|he|over)|what'?s\s+(that|she|he|going|happening|around|outside|on\s+the|playing|the\s+time)|remember|earlier|before|last\s+time|you\s+said|she\s+said|he\s+said|mentioned|your\s+story|about\s+(yourself|her|him|them|that\s+(lady|woman|man|guy|girl|boy|person|fellow))|that\s+(pretty\s+|young\s+|old\s+)?(lady|woman|man|guy|girl|boy|fellow)\b|over\s+there|in\s+the\s+corner|outside|weather|rain(ing)?|storm|snow(ing)?|my\s+(pocket|bag|coat|things)|do\s+i\s+have|check\s+my)\b"#
+        let cue = #"(?i)\b(who|what|where|when|whose|which|tell\s+me|describe|look\s+at|look\s+around|looks?\s+like|wearing|wears?|dressed\s+in|holding|doing\s+over|going\s+on|happening|anyone\s+else|anybody\s+else|who'?s\s+(here|that|she|he|over)|what'?s\s+(that|she|he|going|happening|around|outside|on\s+the|playing|the\s+time)|remember|earlier|before|last\s+time|you\s+said|she\s+said|he\s+said|i\s+(?:said|told|promised|confessed|gave)|between\s+us|mentioned|your\s+story|about\s+(yourself|her|him|them|that\s+(lady|woman|man|guy|girl|boy|person|fellow))|that\s+(pretty\s+|young\s+|old\s+)?(lady|woman|man|guy|girl|boy|fellow)\b|over\s+there|in\s+the\s+corner|outside|weather|rain(ing)?|storm|snow(ing)?|my\s+(pocket|bag|coat|things)|do\s+i\s+have|check\s+my)\b"#
         return text.range(of: cue, options: .regularExpression) != nil
     }
 
@@ -463,7 +463,9 @@ enum Inquiry {
                     if let feels = a.feelings[c.name.lowercased()], !feels.isEmpty {
                         tieBits.append("Feels about you: " + feels)
                     }
-                    if let between = a.between[c.name.lowercased()], !between.isEmpty {
+                    if let moments = a.sharedMoments[c.name.lowercased()], !moments.isEmpty {
+                        tieBits.append("Shared moments with you: " + moments.suffix(5).joined(separator: "; "))
+                    } else if let between = a.between[c.name.lowercased()], !between.isEmpty {
                         tieBits.append("History with you: " + between.suffix(3).joined(separator: "; "))
                     }
                     if !tieBits.isEmpty { lines.append(tieBits.joined(separator: " ")) }
@@ -567,7 +569,25 @@ enum Inquiry {
         // 6. Past dialogue / recall inquiry.
         if catSet.contains(.pastDialogue) {
             let query = targets.recallQuery.isEmpty ? targets.people.joined(separator: " ") : targets.recallQuery
-            var mems = recalledMemories
+            var mems: [String] = []
+            // Always surface permanent sharedMoments (and fallback between/knows) for the current
+            // partner and any referenced people so vague queries ("Remember what I told you?")
+            // always recover player confessions, gestures, and promises even without exact keywords.
+            var recallPeople: [String] = []
+            if !partner.isEmpty { recallPeople.append(partner) }
+            for name in targets.people where !recallPeople.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                recallPeople.append(name)
+            }
+            for personName in recallPeople {
+                let key = personName.lowercased()
+                let archived = a.sharedMoments[key] ?? []
+                let recentBetween = archived.isEmpty ? (a.between[key] ?? []) : archived
+                for line in recentBetween.suffix(5) {
+                    let entry = "With \(personName): \(line)"
+                    if !mems.contains(entry) { mems.append(entry) }
+                }
+            }
+            for line in recalledMemories where !mems.contains(line) { mems.append(line) }
             if !query.isEmpty {
                 let ans = Looks.answer(Looks.Look(kind: .remember, target: query), in: a)
                 for line in ans.lines where !mems.contains(line) { mems.append(line) }
@@ -575,7 +595,7 @@ enum Inquiry {
             if mems.isEmpty {
                 res.sections.append("Recalled from earlier: nothing earlier on record about that; do not invent past conversations.")
             } else {
-                res.sections.append("Recalled from earlier in the story (true):\n" + mems.prefix(4).map { "  - " + Fovea.clip($0, 220) }.joined(separator: "\n"))
+                res.sections.append("Recalled from earlier in the story (true):\n" + mems.prefix(6).map { "  - " + Fovea.clip($0, 220) }.joined(separator: "\n"))
             }
             summaryParts.append("past: " + (query.isEmpty ? "earlier" : query))
         }

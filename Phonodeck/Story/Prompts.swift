@@ -89,12 +89,12 @@ enum Prompts {
 
     static func openingInstruction(simulator: Bool, short: Bool) -> String {
         if simulator {
-            return "Begin: the opening scene, short: about 80 to 120 words. Put the player right inside it, already there, in warm, specific detail that belongs only to this place: what they see, hear, smell and feel on their skin. It should feel completely real, as if they truly stepped into it. The people here are real people mid-life, not props: each has their own look, rhythm of speech and small habit, busy with their own thing before they notice the player. At most one person speaks, with a distinct voice and a touch of gentle humour. No threat, hook or mystery."
+            return "Begin: the opening scene, about 130 to 190 words (two unhurried paragraphs). Put the player right inside it, already there, in warm, specific detail that belongs only to this place: what they see, hear, smell and feel on their skin. It should feel completely real, as if they truly stepped into it. The people here are real people mid-life, not props: each has their own look, rhythm of speech and small habit, busy with their own thing before they notice the player. At most one person speaks, with a distinct voice and a touch of gentle humour. No threat, hook or mystery."
         }
         if short {
-            return "Begin: the opening scene, 100 to 150 words. One clear, vivid moment, one character with a distinct voice, the goal made obvious, and a simple hook at the end."
+            return "Begin: the opening scene, 120 to 180 words (two vivid paragraphs). One clear, grounded moment, one character with a distinct voice, the goal made obvious, and a simple hook at the end."
         }
-        return "Begin: the opening scene, 120 to 200 words. A vivid moment already in motion, at most one named character with a distinct voice, and an unresolved hook at the end."
+        return "Begin: the opening scene, 180 to 260 words (two to three vivid paragraphs). Immerse the player in the sights, sounds, and texture of this world already in motion, introduce at most one named character with a distinct voice, and end on a clear, unresolved hook."
     }
 
     // MARK: The Game Master's plan (a short private step before each reply)

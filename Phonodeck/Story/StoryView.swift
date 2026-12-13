@@ -495,13 +495,15 @@ struct StoryView: View {
         let here = a.whereabouts.filter { $0.here != false }
         let radioable = CastMap.radioablePeople(in: a)
         if !here.isEmpty || !radioable.isEmpty {
-            let active = here.first { $0.engaged == true }
+            let activeNames = Set(here.filter { $0.engaged == true }.map { $0.name.lowercased() })
+            let singleActive = activeNames.count == 1
             let trimmedAction = actionInput.trimmingCharacters(in: .whitespacesAndNewlines)
             let isRadioAction = trimmedAction.lowercased().hasPrefix("i radio ")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(here, id: \.name) { w in
-                        let isActive = w.name == active?.name && !isRadioAction
+                        let isEngaged = activeNames.contains(w.name.lowercased())
+                        let isActive = isEngaged && !isRadioAction
                         let label: String = {
                             let shown = a.nameless ? Continuity.unnamed(w.name, in: a) : w.name
                             return shown.caseInsensitiveCompare(w.name) == .orderedSame ? Cards.first(w.name) : shown
@@ -509,7 +511,7 @@ struct StoryView: View {
                         Button {
                             let target = label.hasPrefix("The ") ? "the " + String(label.dropFirst(4)) : label
                             if splitTyping {
-                                if w.name == active?.name {
+                                if isEngaged && singleActive {
                                     if isRadioAction || trimmedAction.lowercased().hasPrefix("i turn to ") {
                                         actionInput = ""
                                     }
@@ -518,7 +520,7 @@ struct StoryView: View {
                                 }
                                 focused = .say
                             } else {
-                                if w.name != active?.name {
+                                if !(isEngaged && singleActive) {
                                     input = "I turn to \(target). "
                                 }
                                 focused = .single
@@ -528,7 +530,7 @@ struct StoryView: View {
                                 Circle()
                                     .fill(isActive ? Theme.accent : Theme.dim.opacity(0.4))
                                     .frame(width: 6, height: 6)
-                                Text(w.name == active?.name ? "With " + label : "Turn to " + label)
+                                Text(isEngaged ? "With " + label : "Turn to " + label)
                                     .font(.caption.weight(isActive ? .semibold : .regular))
                                     .lineLimit(1)
                             }

@@ -1848,7 +1848,25 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v46"
+    static let build = "build 2026-12-13-ai-polish-v47"
+
+    /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
+    /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
+    /// `sharedMoments` store only concrete shared actions, confessions, promises, and turning points.
+    static func isVagueBetweenFiller(_ s: String) -> Bool {
+        let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fillerPat = #"^you\s+(?:felt|sensed|noticed|experienced|shared)\s+(?:a\s+|an\s+|the\s+)?(?:slight\s+|subtle\s+|quiet\s+|brief\s+|momentary\s+|palpable\s+)?(?:shift|change|tension|intensity|atmosphere|mood|silence|pause|undercurrent|air)\b"#
+        return low.range(of: fillerPat, options: .regularExpression) != nil
+    }
+
+    /// Formats a concrete shared moment for `Adventure.sharedMoments`, prepending the room name
+    /// when not already present so later recall remembers both what happened and where.
+    static func formatSharedMoment(_ line: String, location: String) -> String {
+        let clean = line.trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+        let loc = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !loc.isEmpty, !clean.lowercased().contains(loc.lowercased()) else { return clean }
+        return "In \(loc): \(clean)"
+    }
 
     /// Resolves a `What changed?` `from`/`to` holder label tolerantly, stripping parenthetical notes
     /// like `"Commander T'Seva (resting on armrest)"` so a character adjusting their grip on a held
@@ -2742,7 +2760,7 @@ final class StoryEngine {
         QUESTION: Where does the next moment take place? Check PLAYER PHYSICAL ACTION first!
         - "return": The player physically goes/walks/heads/hurries/steps/returns to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (PREVIOUS ROOM / STARTING ROOM), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn (e.g. "I hurry back up to Snag Trench Fire-Bay" + "Fire two flares..." -> "return" "Snag Trench Fire-Bay"; "I head back inside to where I started" + "Tell me more..." -> "return" STARTING ROOM). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list.
         - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": ONLY if the player did NOT physically leave \(a.location) and did NOT head to any destination—e.g. pure in-room talk, greeting, joking, politely asking ("Would you like to step outside?") without moving, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
+        - "stay": ONLY if the player did NOT physically leave \(a.location) and did NOT head to any destination—e.g. pure in-room talk, greeting, joking, politely asking ("Would you like to step outside?") without moving, merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -4206,7 +4224,8 @@ final class StoryEngine {
                 // - Speaking/acting while a local pole is unseen or hooked runs 1 fast think-first
                 //   engagement check: off-topic/quirky banter (e.g. wearing a pirate hat) stays in
                 //   Stage A with living presence; engaging the dilemma resolves Stage B→C → Stage D.
-                if !board.resolved, let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
+                if !board.resolved, !commsSummonedThisTurn, commsToThisTurn.isEmpty,
+                   let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
                     let isPersonPole = localPole.sourceKind == .person
                     let specialist = isPersonPole ? localPole.sourceName : ""
                     if arrivedNow && !spokeOnArrival {
@@ -4244,27 +4263,43 @@ final class StoryEngine {
                             newlyHooked += hooked
                         }
                     }
-                    if isPersonPole, !polePartner.isEmpty, polePartner.caseInsensitiveCompare(partnerNow) != .orderedSame,
+                    if isPersonPole, !polePartner.isEmpty, (!freshlyUnlocked.isEmpty || !newlyHooked.isEmpty),
+                       polePartner.caseInsensitiveCompare(partnerNow) != .orderedSame,
                        let idx = a.whereabouts.firstIndex(where: { $0.here != false && $0.name.caseInsensitiveCompare(polePartner) == .orderedSame }) {
-                        a.whereabouts[idx].engaged = true
+                        // Clean eye-contact handoff: when the pole specialist steps in and takes the
+                        // floor (without an explicit multi-person group address), switch `engaged`
+                        // and RoomGrid facing so the "With <Name>" pill matches who is speaking.
+                        if (read?.alsoTo ?? "").isEmpty {
+                            for j in a.whereabouts.indices where a.whereabouts[j].here != false {
+                                a.whereabouts[j].engaged = (j == idx)
+                            }
+                        } else {
+                            a.whereabouts[idx].engaged = true
+                        }
+                        if var r = a.room, let me = r.player {
+                            Placer.turn(&r, me.id, toward: polePartner)
+                            if let specThing = r.named(polePartner) {
+                                Placer.turn(&r, specThing.id, toward: "you")
+                            }
+                            a.room = r
+                            adventure?.rooms = a.rooms
+                        }
                         adventure?.whereabouts = a.whereabouts
-                        if !freshlyUnlocked.isEmpty || !newlyHooked.isEmpty {
-                            read?.to = polePartner
-                            focusThisTurn = polePartner
-                            // Re-foveate card bullets for the new pole specialist so the previous
-                            // addressee's bullets never appear under the specialist's header.
-                            let refreshedItems = Fovea.items(a, input: input, asking: playerAsks)
-                            let firstSpec = Cards.first(polePartner).lowercased()
-                            if firstSpec.count > 1 {
-                                let specPat = "\\b" + NSRegularExpression.escapedPattern(for: firstSpec) + "\\b"
-                                kept = refreshedItems.filter { item in
-                                    if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
-                                    return item.text.lowercased().range(of: specPat, options: .regularExpression) != nil
-                                }
-                                foveaYes = Set(kept.map(\.kind))
-                                foveaView = refreshedItems.map { item in
-                                    (kept.contains(where: { $0.text == item.text }) ? "  + " : "  - ") + Fovea.clip(item.text, 90)
-                                }
+                        read?.to = polePartner
+                        focusThisTurn = polePartner
+                        // Re-foveate card bullets for the new pole specialist so the previous
+                        // addressee's bullets never appear under the specialist's header.
+                        let refreshedItems = Fovea.items(a, input: input, asking: playerAsks)
+                        let firstSpec = Cards.first(polePartner).lowercased()
+                        if firstSpec.count > 1 {
+                            let specPat = "\\b" + NSRegularExpression.escapedPattern(for: firstSpec) + "\\b"
+                            kept = refreshedItems.filter { item in
+                                if item.kind == "other" || item.text.hasPrefix("Toward what you came for") { return false }
+                                return item.text.lowercased().range(of: specPat, options: .regularExpression) != nil
+                            }
+                            foveaYes = Set(kept.map(\.kind))
+                            foveaView = refreshedItems.map { item in
+                                (kept.contains(where: { $0.text == item.text }) ? "  + " : "  - ") + Fovea.clip(item.text, 90)
                             }
                         }
                     }
@@ -5472,11 +5507,11 @@ final class StoryEngine {
                     + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
                     + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
                     + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
-                    + "\"between\":\"if something meaningful passed between you and " + focus + " (a confidence shared, a kindness, a real laugh, a promise, a tension), summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or questions); otherwise empty\","
+                    + "\"between\":\"if something meaningful happened between you and " + focus + "—especially a concrete gesture, confession, promise, kindness, outing, or emotional turn (e.g. 'You held her hand and told her you loved her; she gently hesitated')—summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or write vague filler like 'You felt a shift in tone'); otherwise empty\","
                     + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
                     + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
                     + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","
-                    + "\"player_shared\":\"only if the player shared a real personal detail about themselves (hometown, work, family, past, feeling), one short line starting 'You'; otherwise empty\","
+                    + "\"player_shared\":\"only if the player shared a real personal detail, feeling, confession, or promise (hometown, work, family, past, love, loyalty), one short line starting 'You'; otherwise empty\","
                     + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
                     + "\"npc_to\":\"ONLY if npc_left is non-empty OR " + focus + " themselves is about to walk to another room (NEVER when " + focus + " tells or asks YOU to go somewhere, and NEVER a room YOU just arrived from); copy from CONNECTED ROOMS or a short place phrase, otherwise empty\","
                     + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
@@ -5547,11 +5582,15 @@ final class StoryEngine {
                     }
                     now.room = r
                 }
+                var recordedMilestone = ""
                 let betweenSaid = JSONExtract.text(m["between"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
                 if !soloDiff, betweenSaid.count > 6, !Self.echoesPrompt(betweenSaid),
+                   !Self.isVagueBetweenFiller(betweenSaid),
                    !betweenSaid.contains("?"), !betweenSaid.contains("\""), !betweenSaid.contains("“"),
                    !["nothing", "none", "n/a", "empty"].contains(betweenSaid.lowercased()),
                    Continuity.grounded(betweenSaid, in: Continuity.wordSet(playerSaid + " " + reply + " you your " + focus), share: 0.45) {
+                    let loc = start.location
+                    recordedMilestone = betweenSaid
                     commit { now in
                         let k = focus.lowercased()
                         var shared = now.between[k] ?? []
@@ -5560,13 +5599,22 @@ final class StoryEngine {
                             now.between[k] = Array(shared.suffix(6))
                             filed.append("Between you and " + focus + ": " + betweenSaid)
                         }
+                        var archive = now.sharedMoments[k] ?? []
+                        let formatted = Self.formatSharedMoment(clip(betweenSaid, 130), location: loc)
+                        if !archive.contains(where: { Self.similar($0, betweenSaid) || Self.similar($0, formatted) }) {
+                            archive.append(formatted)
+                            now.sharedMoments[k] = Array(archive.suffix(30))
+                        }
                     }
                 }
                 // AI-detected personal sharing from the player (replaces `toldAboutSelf` regex).
                 let sharedDetail = JSONExtract.text(m["player_shared"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
                 if !soloDiff, sharedDetail.count > 6, !Self.echoesPrompt(sharedDetail),
+                   !Self.isVagueBetweenFiller(sharedDetail),
                    !["nothing", "none", "n/a", "empty"].contains(sharedDetail.lowercased()),
                    Continuity.grounded(sharedDetail, in: Continuity.wordSet(playerSaid + " you your " + start.playerName), share: 0.45) {
+                    let loc = start.location
+                    if recordedMilestone.isEmpty { recordedMilestone = sharedDetail }
                     commit { now in
                         let k = focus.lowercased()
                         var known = now.knows[k] ?? []
@@ -5575,12 +5623,27 @@ final class StoryEngine {
                             now.knows[k] = Self.keepKnown(known)
                             filed.append(focus + " now knows: " + sharedDetail)
                         }
+                        var archive = now.sharedMoments[k] ?? []
+                        let formatted = Self.formatSharedMoment(clip(sharedDetail, 130), location: loc)
+                        if !archive.contains(where: { Self.similar($0, sharedDetail) || Self.similar($0, formatted) }) {
+                            archive.append(formatted)
+                            now.sharedMoments[k] = Array(archive.suffix(30))
+                        }
                     }
                 }
-                // AI-detected warmth → open the next layer of private depth (0 ms player wait).
+                // AI-detected warmth → open the next layer of private depth (0 ms player wait)
+                // and gently shift dynamic alliances when a genuine milestone passed between you.
                 let warmsUp = !soloDiff && JSONExtract.text(m["warms_up"]).lowercased().hasPrefix("y")
                 if warmsUp, let c = start.cast.first(where: { $0.name.caseInsensitiveCompare(focus) == .orderedSame }) {
                     maybeOpenUp(c, warmsUp: true)
+                    if !recordedMilestone.isEmpty {
+                        let reason = clip(recordedMilestone, 80)
+                        commit { now in
+                            if let shifted = now.ledger.shiftRelationship(from: focus, to: "You", delta: 1, reason: reason) {
+                                filed.append("Alliance shifted: " + shifted)
+                            }
+                        }
+                    }
                 }
                 // AI-detected NPC departure or heading on a quiet turn (routed through CastMap so
                 // characters NEVER disappear into limbo and always land in their destination room!).

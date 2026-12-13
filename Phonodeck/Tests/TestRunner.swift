@@ -1211,19 +1211,29 @@ final class TestRunner {
             let words = ctx.words(arg, in: after.cast)
             let low = reply.lowercased()
             var ok = words.contains { low.contains($0) }
-            // When the player just asked about an unnamed character by role ("Where's the lodge owner?"),
-            // a natural human answer like "She's over there... the woman across from you" is completely valid.
+            // When the player just asked about an unnamed character by role ("Where's the lodge owner?",
+            // "What is the shopkeeper wearing?"), a natural human answer like "She's in a plum wool gown"
+            // or "She wears a dark coat" is completely valid.
             if !ok, arg.hasPrefix("@"), let card = ctx.card(arg, in: after.cast) {
                 let fact = after.facts.first { $0.hasPrefix(card.name + " uses ") }?.lowercased() ?? ""
                 let roleWords = Cards.keywords(card.role).map { $0.lowercased() }
+                let wearWords = Cards.keywords(card.wears).map { $0.lowercased() }
                 if roleWords.contains(where: { low.contains($0) }) {
                     ok = true
-                } else if fact.contains("she"),
-                          low.range(of: #"\b(she's|she is|she has|she'd|woman|lady)\b"#, options: .regularExpression) != nil {
-                    ok = true
-                } else if fact.contains("he"),
-                          low.range(of: #"\b(he's|he is|he has|he'd|man|fellow|guy)\b"#, options: .regularExpression) != nil {
-                    ok = true
+                } else if fact.contains("she") {
+                    if low.range(of: #"\b(she['’]s|she['’]d|she\s+(?:is|has|was|wears|wore|keeps|holds|runs|owns|sits|stands)|woman|lady)\b"#, options: .regularExpression) != nil {
+                        ok = true
+                    } else if low.range(of: #"\b(she|her)\b"#, options: .regularExpression) != nil,
+                              wearWords.contains(where: { low.contains($0) }) {
+                        ok = true
+                    }
+                } else if fact.contains("he") {
+                    if low.range(of: #"\b(he['’]s|he['’]d|he\s+(?:is|has|was|wears|wore|keeps|holds|runs|owns|sits|stands)|man|fellow|guy)\b"#, options: .regularExpression) != nil {
+                        ok = true
+                    } else if low.range(of: #"\b(he|him|his)\b"#, options: .regularExpression) != nil,
+                              wearWords.contains(where: { low.contains($0) }) {
+                        ok = true
+                    }
                 }
             }
             return ("reply-mentions", "The reply", "mentions " + words.joined(separator: "/"), ok ? "yes" : "no", ok)
