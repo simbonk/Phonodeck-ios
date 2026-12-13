@@ -389,7 +389,7 @@ struct StoryView: View {
         } else {
             if let a = engine.adventure {
                 let speaker = a.whereabouts.first { $0.here != false && $0.engaged == true }?.name ?? ""
-                app.narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: speaker)
+                app.narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: speaker, worldHint: VoiceCast.worldHint(for: a))
             }
             app.narrator.speak(text)
         }

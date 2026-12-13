@@ -4706,8 +4706,7 @@ final class StoryEngine {
         }
         AmbientSoundscape.shared.setMood(AmbientSoundscape.mood(for: a))
         if shouldNarrate {
-            let worldHint = [a.setup.world, a.setup.dossier?.voiceAndVocabulary ?? "", a.setup.describe].joined(separator: " ")
-            narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker, worldHint: worldHint)
+            narrator.setCast(a.cast, facts: a.facts, defaultSpeaker: defaultVoiceSpeaker, worldHint: VoiceCast.worldHint(for: a))
             narrator.begin()
         }
         var reply = ""

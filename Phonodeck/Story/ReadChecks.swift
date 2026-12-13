@@ -3347,6 +3347,32 @@ enum ReadChecks {
                                     check(selfErr47 == nil,
                                           "Diane referencing Walt's assessment before speaking 'Walt's right' must stay attributed to Diane (got: \(selfErr47 ?? "nil"))")
                                 }
+
+                                // 5. Kokoro af_nicole reserved strictly for a targeted romantic interest in a romantic story.
+                                let crewCast47: [LoreEntry] = [
+                                    LoreEntry(name: "Commander Ines Halvorsen", kind: .person, desc: "First Officer.", role: "First Officer"),
+                                    LoreEntry(name: "Lt. Cmdr. Marguerite Dubois", kind: .person, desc: "Chief Engineer.", role: "Chief Engineer"),
+                                    LoreEntry(name: "Counselor Amaya Reyes", kind: .person, desc: "Ship's Counselor.", role: "Ship's Counselor"),
+                                    LoreEntry(name: "Ensign Nora Sato", kind: .person, desc: "Ops Ensign.", role: "Ops Ensign"),
+                                ]
+                                let crewFacts47 = crewCast47.map { "\($0.name) uses she/her." }
+                                let crewVC47 = VoiceCast.build(cast: crewCast47, facts: crewFacts47, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Commander Ines Halvorsen", worldHint: "Starship bridge commissioning day. Reverent, warm, wry.")
+                                check(!crewVC47.characters.contains(where: { $0.kokoroVoice == "af_nicole" }),
+                                      "Non-romantic cast must NEVER be cast with af_nicole (got: \(crewVC47.characters.map { "\($0.name)=\($0.kokoroVoice)" }))")
+
+                                let romCast47: [LoreEntry] = [
+                                    LoreEntry(name: "Clara Vance", kind: .person, desc: "Your romantic interest, secretly in love with you since the summer.", role: "Love interest"),
+                                    LoreEntry(name: "Marguerite Dubois", kind: .person, desc: "Chief Engineer keeping the engines humming.", role: "Chief Engineer"),
+                                ]
+                                let romFacts47 = romCast47.map { "\($0.name) uses she/her." }
+                                let romVC47 = VoiceCast.build(cast: romCast47, facts: romFacts47, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Clara Vance", worldHint: "A slow-burn romantic evening in Paris. Warm, romantic, wistful.")
+                                check(romVC47.character(named: "Clara Vance")?.kokoroVoice == "af_nicole"
+                                      && romVC47.character(named: "Marguerite Dubois")?.kokoroVoice != "af_nicole",
+                                      "Romantic story must assign af_nicole ONLY to the targeted romantic interest")
+
+                                let noRomVC47 = VoiceCast.build(cast: romCast47, facts: romFacts47, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: "Clara Vance", worldHint: "A romantic evening in Paris. [no_romance]")
+                                check(!noRomVC47.characters.contains(where: { $0.kokoroVoice == "af_nicole" }),
+                                      "Story with [no_romance] must NEVER assign af_nicole")
                             }
                         }
                     }

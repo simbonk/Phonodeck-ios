@@ -37,6 +37,19 @@ struct VoiceCast {
 
     static let empty = VoiceCast(characters: [], defaultSpeakerName: "")
 
+    /// Shared story-level hint for voice accent and casting tone (used by both live narration and tap-to-replay).
+    static func worldHint(for a: Adventure) -> String {
+        let noRomance = a.setup.romance.lowercased().contains("no romance") ? " [no_romance]" : ""
+        return [
+            a.setup.world,
+            a.setup.feeling,
+            a.setup.goal,
+            a.setup.hook,
+            a.setup.dossier?.voiceAndVocabulary ?? "",
+            a.setup.describe
+        ].joined(separator: " ") + noRomance
+    }
+
     /// Deterministically casts distinct voices for everyone in `cast`, avoiding collision with
     /// the user's chosen Narrator voice.
     @MainActor
@@ -45,7 +58,9 @@ struct VoiceCast {
             .sorted { $0.name.lowercased() < $1.name.lowercased() }
         guard !people.isEmpty else { return .empty }
 
-        let femaleUS = ["af_bella", "af_sarah", "af_nicole", "af_heart"]
+        // Reserve `af_nicole` (whispered/sultry) strictly for a targeted romantic interest in a
+        // romantic story; never put her in the general female pool for everyday/professional roles.
+        let femaleUS = ["af_bella", "af_sarah", "af_heart"]
         let femaleUK = ["bf_emma", "bf_isabella"]
         let maleUSDeep = ["am_adam", "am_fenrir", "am_michael"]
         let maleUSLight = ["am_fenrir", "am_adam", "am_michael"]
@@ -60,8 +75,19 @@ struct VoiceCast {
         let genericRoles: Set<String> = ["man", "woman", "girl", "boy", "lady", "person", "guy", "one", "figure", "stranger", "friend", "guest"]
         let ukPat = #"\b(british|english|england|scottish|scotland|irish|ireland|welsh|wales|london|yorkshire|durham|geordie|pitmatic|gateshead|chopwell|blaydon|high spen|tyneside|northumbrian|northumberland|northern|sunderland|darlington|cockney|posh|public[- ]school|received pronunciation|oxford|cambridge|lancashire|manchester|liverpool|scouse|birmingham|bristol|cornwall|cornish|devon|edinburgh|glasgow|belfast|victorian|edwardian|royal navy|raf|dli|uk)\b"#
         let nonUKPat = #"\b(american|u\.s\.|texas|texan|brooklyn|boston|new york|southern drawl|midwest|californian|french|québécois|quebecois|german|prussian|russian|italian|spanish|hungarian|norwegian|swedish|austrian|cape town|south african|australian|canadian|japanese|chinese|indian|vulcan|bajoran|bolian|tellarite|klingon)\b"#
+        let romanticStoryPat = #"\b(romanc(?:e|es|ing)|romantic|love\s+story|love\s+interest|falling\s+in\s+love|courtship|affair|passion(?:ate)?|flirt(?:ing|atious)?|seduction|seductive|first\s+date|blind\s+date|candlelit\s+date|lovers?)\b"#
+        let romanticTargetPat = #"\b(love\s+interest|romantic\s+(?:interest|lead|partner|tension|spark)|paramour|lover|crush|old\s+flame|sweetheart|fianc[eé]e?|girlfriend|seductive|sultry|flirt(?:atious|ing)?|secretly\s+in\s+love|pining\s+for|drawn\s+to\s+you)\b"#
+        let worldLow = worldHint.lowercased()
         let worldContext = (worldHint + " " + facts.joined(separator: " ")).lowercased()
         let worldWantsUK = worldContext.range(of: ukPat, options: .regularExpression) != nil
+        let romanceDisabled = worldLow.contains("[no_romance]") || worldLow.contains("no romance")
+        let storyIsRomantic = !romanceDisabled && worldLow.range(of: romanticStoryPat, options: .regularExpression) != nil
+
+        func isRomanticTarget(_ c: LoreEntry) -> Bool {
+            guard storyIsRomantic else { return false }
+            let profile = [c.role, c.desc, c.ties, c.wants, c.privateLife, c.voice].joined(separator: " ").lowercased()
+            return profile.range(of: romanticTargetPat, options: .regularExpression) != nil
+        }
 
         func pronoun(for c: LoreEntry) -> Gender {
             if let f = facts.first(where: { $0.hasPrefix(c.name + " uses ") }) {
@@ -77,11 +103,15 @@ struct VoiceCast {
             return .neutral
         }
 
-        func pickKokoro(gender: Gender, hint: String, index: Int) -> String {
+        func pickKokoro(gender: Gender, hint: String, romanticLead: Bool, index: Int) -> String {
             let low = hint.lowercased()
             let explicitNonUK = low.range(of: nonUKPat, options: .regularExpression) != nil
             let wantsUK = low.range(of: ukPat, options: .regularExpression) != nil || (worldWantsUK && !explicitNonUK)
             let wantsDeep = low.range(of: #"\b(deep|low|rough|gravel|gruff|clipped|steady|measured|baritone|calm|dry|serious|weathered)\b"#, options: .regularExpression) != nil
+            if gender == .female && romanticLead && !wantsUK && !usedKokoro.contains("af_nicole") {
+                usedKokoro.insert("af_nicole")
+                return "af_nicole"
+            }
             let primaryPool: [String]
             let overflowPool: [String]
             switch gender {
@@ -136,7 +166,7 @@ struct VoiceCast {
         for (i, c) in people.enumerated() {
             let g = pronoun(for: c)
             let hint = c.voice.isEmpty ? c.desc : c.voice
-            let kokoro = pickKokoro(gender: g, hint: hint, index: i)
+            let kokoro = pickKokoro(gender: g, hint: hint, romanticLead: isRomanticTarget(c), index: i)
             let qwenBase = (g == .male && i % 2 == 0) ? "Aiden" : "Ryan"
             let cleanHint = hint.trimmingCharacters(in: CharacterSet(charactersIn: ". \n"))
             let qwen = cleanHint.isEmpty ? qwenBase : "\(qwenBase), \(cleanHint.prefix(90))."
