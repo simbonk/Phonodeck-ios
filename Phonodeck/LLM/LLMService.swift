@@ -234,21 +234,26 @@ final class LLMService {
     /// The same reply through llama.cpp, for GGUF storytellers.
     private func streamLlama(_ entry: ModelEntry, system: String?, history: [ChatTurn], options: Options,
                              into continuation: AsyncThrowingStream<String, Error>.Continuation) async throws {
+        if AppActivity.shared.inBackground { throw LLMError.interrupted }
         let engine = try await ensureLlama(entry)
+        if AppActivity.shared.inBackground { throw LLMError.interrupted }
         let prompt = Self.llamaPromptWithinBudget(engine, system: system, history: history, maxTokens: options.maxTokens)
         let flag = CancelFlag()
         let speed = try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
+                if AppActivity.shared.inBackground { throw LLMError.interrupted }
                 var filter = ThinkFilter()
                 let speed = try await engine.generate(
                     prompt: prompt, maxTokens: options.maxTokens, temperature: options.temperature,
                     topP: options.topP, repetitionPenalty: options.repetitionPenalty, grammar: options.grammar,
                     yieldToUrgent: options.yieldToUrgent
                 ) { text in
+                    if AppActivity.shared.inBackground { return false }
                     let out = filter.feed(text)
                     if !out.isEmpty { continuation.yield(out) }
                     return !flag.isSet
                 }
+                if AppActivity.shared.inBackground { throw LLMError.interrupted }
                 let rest = filter.flush()
                 if !rest.isEmpty { continuation.yield(rest) }
                 return speed

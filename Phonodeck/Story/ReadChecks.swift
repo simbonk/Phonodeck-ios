@@ -3429,6 +3429,31 @@ enum ReadChecks {
                                 check(cp48.contains("greetings or polite self-introductions")
                                       && cp48.contains("This discovery is on an OBJECT (dedication plaque)"),
                                       "CaseBoard.collaborationPrompt for an object pole must reject polite self-introductions as no")
+
+                                // v49: Arrival person-pole framing must not attribute parting companion travel
+                                // remarks ("I'll take your lead commander") directly to the new room's specialist.
+                                let personPole49 = CaseClue(
+                                    id: "pole_eng",
+                                    title: "Main Engineering: The First Heartbeat",
+                                    hook: "Chief Mensah waits beside the standby warp core.",
+                                    detail: "Mensah explains he kept the warp core at standby for the captain.",
+                                    sourceKind: .person,
+                                    sourceName: "Lieutenant Commander Kofi Mensah",
+                                    room: "Main Engineering",
+                                    gateKind: .collaborate,
+                                    trigger: "Speak with Chief Mensah about the warp core or give the intermix order"
+                                )
+                                let cp49 = CaseBoard.collaborationPrompt(
+                                    clue: personPole49,
+                                    partner: "Lieutenant Commander Kofi Mensah",
+                                    input: "I say: \"I'll take your lead commander. Why don't you show me where we should go next\"",
+                                    alreadyHooked: false,
+                                    arrivedNow: true
+                                )
+                                check(cp49.contains("parting or travel remark to their companion before arriving")
+                                      && cp49.contains("I'll take your lead")
+                                      && !cp49.contains("SAYS DIRECTLY TO LIEUTENANT COMMANDER KOFI MENSAH"),
+                                      "CaseBoard.collaborationPrompt on arrival must not attribute parting travel remarks directly to the new room's specialist")
                             }
                         }
                     }

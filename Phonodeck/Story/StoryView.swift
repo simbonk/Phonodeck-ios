@@ -367,6 +367,20 @@ struct StoryView: View {
             .onChange(of: engine.pendingInput) {
                 if engine.pendingInput != nil { follow = true; withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
+            .onChange(of: engine.restoredInput) {
+                guard let raw = engine.consumeRestoredInput() else { return }
+                let split = TurnRouter.splitTurn(input: raw, parts: nil)
+                if splitTyping {
+                    if actionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !split.did.isEmpty {
+                        actionInput = split.did
+                    }
+                    if sayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !split.said.isEmpty {
+                        sayInput = split.said
+                    }
+                } else if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    input = split.did.isEmpty ? split.said : raw
+                }
+            }
             .onChange(of: engine.thinkingSince) { if follow { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             .overlay(alignment: .bottom) {

@@ -191,11 +191,16 @@ final class LlamaEngine: @unchecked Sendable {
         cached = []
         reused = shared
 
+        if AppActivity.shared.inBackground { throw LLMError.interrupted }
         var i = shared
         while i < prompt.count {
+            if AppActivity.shared.inBackground { throw LLMError.interrupted }
             var chunk = Array(prompt[i..<min(i + 512, prompt.count)])
             let r = chunk.withUnsafeMutableBufferPointer { llama_decode(ctx, llama_batch_get_one($0.baseAddress, Int32($0.count))) }
-            if r != 0 { throw Failure.decode(r) }
+            if r != 0 {
+                if AppActivity.shared.inBackground { throw LLMError.interrupted }
+                throw Failure.decode(r)
+            }
             i += 512
         }
         var seen = prompt
@@ -224,6 +229,7 @@ final class LlamaEngine: @unchecked Sendable {
         var pending: [UInt8] = []   // a character can be split across tokens
         var position = prompt.count
         while produced < maxTokens, position < contextTokens - 1 {
+            if AppActivity.shared.inBackground { throw LLMError.interrupted }
             var token = llama_sampler_sample(chain, ctx, -1)
             if llama_vocab_is_eog(vocab, token) { break }
             produced += 1
@@ -244,8 +250,12 @@ final class LlamaEngine: @unchecked Sendable {
                 if !onText(text) { break }
             }
 
+            if AppActivity.shared.inBackground { throw LLMError.interrupted }
             let r = llama_decode(ctx, llama_batch_get_one(&token, 1))
-            if r != 0 { throw Failure.decode(r) }
+            if r != 0 {
+                if AppActivity.shared.inBackground { throw LLMError.interrupted }
+                throw Failure.decode(r)
+            }
             seen.append(token)
             position += 1
             if yieldToUrgent, MLXGate.shared.hasUrgentWaiter {

@@ -45,6 +45,13 @@ final class StoryEngine {
     /// What the player just sent, shown in the transcript at once while the turn waits for the
     /// Game Master's review and recall (it joins the transcript proper when the reply starts).
     private(set) var pendingInput: String?
+    /// If a user turn is cancelled (Stop) or rolls back before producing a reply, its text is
+    /// handed back here so `StoryView` restores it to the composer instead of losing a dictated line.
+    private(set) var restoredInput: String?
+    func consumeRestoredInput() -> String? {
+        defer { restoredInput = nil }
+        return restoredInput
+    }
     var error: String?
 
     /// Names learned this turn, for the world check.
@@ -1730,14 +1737,33 @@ final class StoryEngine {
     func send(_ text: String) {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, !busy, let a = adventure, !a.ended else { return }
+        let storyID = a.id
+        let countBefore = a.transcript.count
         dictation.stop()
         dictation.clear()
+        restoredInput = nil
         if Self.soundsLikeCrisis(input) { showSupport = true }
         busy = true
         pendingInput = input   // shown at once, while the Game Master finishes its review
         currentTask = Task {
-            defer { busy = false; pendingInput = nil }
+            defer {
+                busy = false
+                pendingInput = nil
+                // Race-free auto-resume: if the app already returned to foreground while `runTurn`
+                // was unwinding an `LLMError.interrupted`, resume right now.
+                if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                    Task { @MainActor in self.resumeAfterBackground() }
+                }
+            }
             await runTurn(input: input, hidden: false)
+            // If a user-visible turn cancelled or rolled back without queuing an auto-resume,
+            // log why and hand their message back to the composer so dictated text is never lost.
+            if let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
+                if Task.isCancelled {
+                    trace("FLAGGED", "Turn cancelled before reply — restored your message to the composer")
+                }
+                restoredInput = input
+            }
         }
     }
 
@@ -1750,13 +1776,25 @@ final class StoryEngine {
 
     /// Back in the foreground: a reply that was cut off by leaving the app is written again.
     func resumeAfterBackground() {
-        guard let t = interruptedTurn, adventure != nil, !busy else { return }
+        guard let t = interruptedTurn, let a = adventure, !busy else { return }
+        let storyID = a.id
+        let countBefore = a.transcript.count
         interruptedTurn = nil
         busy = true
+        if !t.hidden { pendingInput = t.input }
         currentTask = Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                pendingInput = nil
+                if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                    Task { @MainActor in self.resumeAfterBackground() }
+                }
+            }
             await runTurn(input: t.input, hidden: t.hidden, forceFinal: t.forceFinal)
             if t.hidden { building = false; forge?.close() }
+            if !t.hidden, let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
+                restoredInput = t.input
+            }
         }
     }
 
@@ -1848,7 +1886,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v48"
+    static let build = "build 2026-12-13-ai-polish-v49"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -4808,7 +4846,7 @@ final class StoryEngine {
             }
             presence = f
         }
-        if interrupted {
+        if interrupted || (reply.isEmpty && AppActivity.shared.inBackground) {
             narrator.stop()
             ComputerSounds.shared.stopHum()
             stage = ""
@@ -4816,6 +4854,7 @@ final class StoryEngine {
             streaming = ""
             adventure = snapshot
             interruptedTurn = (input, hidden, forceFinal)
+            trace("FLAGGED", "Turn interrupted (app left foreground) — queued to resume automatically")
             return
         }
         if !shouldNarrate { ComputerSounds.shared.stopHum() }
@@ -4829,6 +4868,8 @@ final class StoryEngine {
         reply = Self.dropNameFromNarration(a.playerName, from: reply)
         reply = VoiceCast.repairQuotes(reply)
         guard !reply.isEmpty, !Task.isCancelled else {
+            let reason = Task.isCancelled ? "cancelled" : (self.error.map { "error: \($0)" } ?? "empty reply")
+            trace("FLAGGED", "Turn rolled back (\(reason))")
             streaming = ""
             adventure = snapshot
             return
