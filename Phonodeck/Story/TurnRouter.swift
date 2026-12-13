@@ -340,6 +340,18 @@ enum TurnRouter {
         return true
     }
 
+    /// Notable objects and interactive props inside the current room (small/clue items first) so
+    /// Stay/Go decisions know when the player is walking to inspect something ALREADY inside this room.
+    static func thingsHereLine(in a: Adventure) -> String {
+        guard let r = a.room else { return "" }
+        let objs = r.objects.filter { $0.icon != "rug" }
+        let small = objs.filter { $0.icon == "small" }.map(\.name)
+        let furniture = objs.filter { $0.icon != "small" }.map(\.name)
+        let ordered = small + furniture
+        guard !ordered.isEmpty else { return "" }
+        return Fovea.clip(ordered.prefix(16).joined(separator: "; "), 260)
+    }
+
     // MARK: - Individual Question 1: Dedicated Movement Check (~8 output tokens)
 
     static func movePrompt(in a: Adventure, input: String, parts: (did: String, said: String)?, lastReply: String = "") -> String {
@@ -349,6 +361,7 @@ enum TurnRouter {
             return a.spot.isEmpty ? "here" : a.spot
         }()
         let peopleHere = a.whereabouts.filter { $0.here != false }.map { labelFor($0.name, in: a) }
+        let thingsHere = thingsHereLine(in: a)
         let headings = a.whereabouts.filter { $0.here != false && !$0.heading.isEmpty }
             .map { "\($0.name) → \($0.heading)" }
         let prevPlace = previousPlace(in: a)
@@ -358,15 +371,18 @@ enum TurnRouter {
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 200)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 200))\""
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
-        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(220)), 220)
+        let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(380)), 380)
 
         var prompt = """
-        Decide ONLY whether the player stays put, moves inside \(place), or leaves \(place) for another room/outside.
+        Decide ONLY whether the player stays put, moves inside \(place), or physically leaves \(place) for another room/outside right now.
 
         PLACE: \(place)
         YOU NOW: \(youLine)
         PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: "; "))
         """
+        if !thingsHere.isEmpty {
+            prompt += "\nTHINGS HERE IN \(place) (already inside THIS room — approaching, inspecting, or sitting at these is \"walk_inside\" or \"stay\", NEVER \"leave_room\"): \(thingsHere)"
+        }
         if !headings.isEmpty {
             prompt += "\nACTIVE HEADING (ready to leave for): \(headings.joined(separator: "; "))"
         }
@@ -385,9 +401,9 @@ enum TurnRouter {
         let commsStayNote = CastMap.hasComms(in: a)
             ? " Hailing someone on radio/comms (\"Bridge to engineering...\", \"I radio Nadia\") or giving ship/helm orders (\"Can you take us out?\", \"Take us out\", \"Engage\", \"Get us underway\") is ALWAYS \"stay\"."
             : ""
-        let modeHint = split.did.isEmpty
-            ? "Voice mode (no separate action box — what the player says they are doing happens now): check PLAYER SPOKE and JUST SAID BEFORE THIS. Pick \"leave_room\" whenever the player explicitly says YOU are going/heading/walking/stepping to another room or exit—solo OR with others (\"I shall head to the ready room\", \"I'm heading to engineering\", \"I'll go check the lounge\", \"All right, everyone, to the galley, let's go!\", \"Let's head to the ready room!\", \"Let's step outside\") EVEN when they begin with polite words like \"Very well, thank you\"—OR gives a direct acceptance (\"Yes\", \"Sure\", \"Let's go\", \"Lead the way\") right after JUST SAID BEFORE THIS explicitly invited you to walk/head to another room right now (e.g. \"Shall we head there now?\"). Pick \"stay\" for ordinary chat, greetings (\"I wanted to meet the crew\"), jokes (\"Open sesame?\"), thanking someone without going anywhere, polite invitations/questions waiting for an answer (\"Would you like to step outside for a little fresh air with me?\", \"Want to go to Ten Forward?\"), merely looking/glancing toward another area, vague general willingness naming NO destination room (\"OK, I'll do what we need to do next\", \"Sounds good\", \"Alright\" — casual earlier mention of a room does NOT make general agreement a departure!), sending SOMEONE ELSE without you (\"Oren, go check engineering\"), or ship/helm/tactical orders naming NO destination room (\"Can you take us out?\", \"Take us out\", \"Engage!\")."
-            : "ACTION describes what YOU physically do right now! If ACTION walks, heads, goes, steps, or returns to another room, exit, outside, or an ELSEWHERE person (\"I head back to the bridge\", \"I head down to engineering\", \"I head over to see Sato\"), ALWAYS pick \"leave_room\"—EVEN when you also speak in SAID! Also pick \"leave_room\" if SAID explicitly states YOU are leaving or leads/orders leaving \(place) for a named destination room (\"I shall head to the ready room\", \"All right, everyone, to the galley, let's go!\", \"Let's head to the ready room!\"). Pick \"walk_inside\" if ACTION physically walks across \(place), moves to a chair/console/person inside \(place), sits down (\"I go to sit in my chair\", \"I sit at the bar\"), or stands up—EVEN when you also speak in SAID! Pick \"stay\" when ACTION is stationary in place (turning, nodding, looking/glancing toward another area, tapping a console, reading a padd) and SAID is chat, a polite invitation/question waiting for a reply (\"Would you like to step outside?\"), or vague agreement naming NO destination room (\"OK, I'll do what we need to do next\")."
+        let modeNote = split.did.isEmpty
+            ? "Voice mode (no separate action box — what the player says they are doing happens now)."
+            : "ACTION describes what YOU physically do right now: if ACTION walks/heads/steps/returns to another room, exit, outside, or ELSEWHERE person, ALWAYS pick \"leave_room\"—EVEN when you also speak in SAID! If ACTION walks/sits/stands inside \(place), pick \"walk_inside\"—EVEN when you also speak in SAID!"
         let turnBlock = split.did.isEmpty
             ? "PLAYER SPOKE (voice mode): \(saidLine)"
             : "ACTION: \(actionLine)\nSAID: \(saidLine)"
@@ -395,10 +411,13 @@ enum TurnRouter {
 
         \(turnBlock)
 
-        \(modeHint) Pick ONE value for "move":
-        - "stay" (DEFAULT): YOU remain where you are in \(place) without walking or changing seat—talking, greeting, joking, thanking someone (without heading to another room), asking/answering questions, ship/helm or tactical commands naming NO destination room ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"), polite invitations/questions waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Want to grab a drink in Ten Forward?"), merely looking/glancing/peering toward another area ("I look toward the town square", "I gaze toward the wharves"), vague general agreement naming NO destination ("OK, I'll do what we need to do next", "Sounds good") when no immediate departure was just invited, sending SOMEONE ELSE without you ("Oren, go check engineering", "Report to the bridge"), turning/nodding/sipping, or stationary hand actions and operating controls right here (inserting/playing a chip, reading a padd, tapping a console).\(commsStayNote)
-        - "walk_inside": YOU physically stand up, sit down ("I go to sit in my chair", "I sit down"), cross \(place), or walk over beside someone in PEOPLE HERE or a seat/console/table/bar ALREADY INSIDE \(place)—EVEN when you also speak in SAID. NEVER pick "walk_inside" if the player names a chair, desk, or station located in a DIFFERENT room (e.g. "I sit down in the captain's chair on the bridge" while currently in \(place) when \(place) is not Bridge → ALWAYS "leave_room"!).
-        - "leave_room": YOU physically exit \(place) right now for another room/place—ACTION heading/going/walking/returning to another room or exit ("I head back to the bridge", "I head down to engineering", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), going to sit down or work at a chair/console located in ANOTHER room ("I sit down in the captain's chair on the bridge" while not in Bridge), going outside, going to see someone in ELSEWHERE ("I head over to see Sato"), ANY spoken departure explicitly naming a destination room—solo OR group ("I shall head to the ready room", "I'm heading to engineering", "All right, everyone, to the galley, let's go!", "Let's head to the ready room!", even with minor typos like "goto" or a polite "Very well, thank you" before it), OR a direct acceptance ("Yes", "Let's go", "Lead the way") ONLY right after JUST SAID BEFORE THIS explicitly invited you to leave \(place) right now.
+        \(modeNote)
+        FIRST, in "why", identify what specific thing, person, or place the player wants to move toward right now (or "none") and whether it is INSIDE \(place) or OUTSIDE \(place). THEN pick ONE value for "move":
+        - "stay" (DEFAULT): YOU remain in place in \(place) without walking or changing seat—ordinary chat, greetings, introductions, jokes, thanking someone, asking/answering questions, ship/helm or tactical commands naming NO destination room ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"), polite invitations/questions waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Want to go to Ten Forward?"), merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next", "Sounds good"), sending SOMEONE ELSE without you ("Oren, go check engineering"), turning/nodding/sipping, or stationary hand actions and operating controls right here (inserting/playing a chip, reading a padd, tapping a console).\(commsStayNote)
+        - "walk_inside": YOU stand up, sit down ("I go to sit in my chair", "I sit down"), cross \(place), or walk over to look at, inspect, or join someone in PEOPLE HERE or something in THINGS HERE ALREADY INSIDE \(place)—EVEN when you also speak in SAID (e.g. "What did you want to show me about the inscription? Let's go take a look" when a plaque/console/chair is in \(place)). Even if JUST SAID BEFORE THIS mentioned another room for *later* in a tour, walking to look at something HERE first is ALWAYS "walk_inside", NEVER "leave_room"! NEVER pick "walk_inside" if the player names a chair, desk, or station located in a DIFFERENT room (e.g. "I sit down in the captain's chair on the bridge" while currently in \(place) when \(place) is not Bridge → ALWAYS "leave_room"!).
+        - "leave_room": YOU physically exit \(place) RIGHT NOW for a place OUTSIDE \(place)—ONLY when:
+          1. ACTION or spoken words explicitly move YOU (solo OR group) to another room, exit, outside, unlisted room ("All right, everyone, to the galley, let's go!"), PREVIOUS ROOM ("head back inside", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), a chair/console in ANOTHER room, or an ELSEWHERE person ("I head over to see Sato", "I shall head to the ready room", "Let's head to Engineering", even with minor typos like "goto" or a polite "Very well, thank you" before it); OR
+          2. The player gives a bare, direct departure acceptance ("Yes", "Sure", "Let's go", "Lead the way") naming NO in-room object right after JUST SAID BEFORE THIS ended with a single-step invitation to leave \(place) for another room RIGHT NOW (NEVER when the prior line offered a multi-step tour starting with something HERE in \(place)!).
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "move":
         {"why":"one short sentence","move":"stay, walk_inside, or leave_room"}

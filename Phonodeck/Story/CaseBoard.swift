@@ -740,14 +740,17 @@ struct CaseBoard: Codable, Hashable {
             return "PLAYER ACTION: \(Fovea.clip(input, 260))"
         }()
         let engageHint = isObjectPole
-            ? "explicitly interacting with, inserting, playing, reading, activating, or directly examining \(targetLabel)"
+            ? "explicitly mentioning, asking about, inspecting, reading, touching, activating, or accepting an offer to look at \(targetLabel)"
             : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, acting on what \(targetLabel) just asked, or offering hands-on help"
+        let objectRule = isObjectPole
+            ? "\nIMPORTANT: This discovery is on an OBJECT (\(targetLabel))—answer \"yes\" ONLY if the player actually mentions, asks about, looks at, touches, reads, or agrees to inspect \(targetLabel) (or its inscription/contents). Merely introducing yourself, greeting an officer, or standing in the same room is ALWAYS \"no\"!"
+            : ""
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         \(priorContextLine)\(playerBlock)
 
-        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, announcing that they are heading/proceeding to this room ("Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), a bare one-word greeting/acknowledgment ("Sir?", "Hello", "Morning"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, announcing that they are heading/proceeding to this room ("Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), greetings or polite self-introductions ("Sir?", "Hello", "Morning", "My name is Captain…", "Pleasure to meet you"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").\(objectRule)
         The player uses voice dictation, so forgive obvious speech-to-text typos that clearly fit the moment (e.g., "I sigh the paper" right after being asked to sign an indent → "yes").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":

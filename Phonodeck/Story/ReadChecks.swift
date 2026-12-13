@@ -3375,6 +3375,62 @@ enum ReadChecks {
                                       "Story with [no_romance] must NEVER assign af_nicole")
                             }
                         }
+
+                        // v48: Stay/Go room-object awareness (THINGS HERE), multi-step tour vs immediate
+                        // exit distinction, sceneTransitionPrompt stay gatekeeper, and object-pole intro guard.
+                        do {
+                            if let orbit48 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                let things48 = TurnRouter.thingsHereLine(in: orbit48)
+                                check(!things48.isEmpty,
+                                      "TurnRouter.thingsHereLine must expose objects already inside the current room")
+                                let vesperTourReply = "She gestures subtly toward the dedication plaque near the tactical station, then sweeps a gentle hand toward the empty captain's chair. \"Since we are at the threshold of operations, perhaps you might allow me to show you what I have learned about this vessel? I would like to walk beside you through everything—beginning with this inscription, and perhaps making our way toward Ten Forward before orbital dawn at 2220.\""
+                                let mp48 = TurnRouter.movePrompt(
+                                    in: orbit48,
+                                    input: "I say: \"What did you wanna show me about the inscription? Let's go take a look\"",
+                                    parts: (did: "", said: "What did you wanna show me about the inscription? Let's go take a look"),
+                                    lastReply: vesperTourReply
+                                )
+                                check(mp48.contains("THINGS HERE IN ")
+                                      && mp48.contains("gestures subtly toward the dedication plaque")
+                                      && mp48.contains("multi-step tour starting with something HERE")
+                                      && mp48.contains("INSIDE \(orbit48.location) or OUTSIDE \(orbit48.location)"),
+                                      "movePrompt must expose THINGS HERE, preserve 380-char prior context, reason INSIDE vs OUTSIDE, and keep multi-step tours starting here from leaving")
+
+                                let stp48 = StoryEngine.sceneTransitionPrompt(
+                                    in: orbit48,
+                                    input: "I say: \"What did you wanna show me about the inscription? Let's go take a look\"",
+                                    parts: (did: "", said: "What did you wanna show me about the inscription? Let's go take a look"),
+                                    peopleHereLine: "Commander Tala Reyes (First Officer)",
+                                    visitedLine: "Engineering Deck (DIRECT EXIT); Sensor Bay",
+                                    recentGM: vesperTourReply
+                                )
+                                check(stp48.contains("THINGS HERE IN ")
+                                      && stp48.contains("FIRST CHECK:")
+                                      && stp48.contains("gestures subtly toward the dedication plaque"),
+                                      "sceneTransitionPrompt must expose THINGS HERE, preserve 380-char prior context, and include the FIRST CHECK stay gatekeeper")
+
+                                let objPole48 = CaseClue(
+                                    id: "pole_plaque",
+                                    title: "Main Bridge: The Blank Line",
+                                    hook: "Vesper gestures toward the dedication plaque.",
+                                    detail: "The motto line is blank.",
+                                    sourceKind: .object,
+                                    sourceName: "dedication plaque",
+                                    room: "Main Bridge",
+                                    gateKind: .collaborate,
+                                    trigger: "Inspect the dedication plaque or ask about its blank line"
+                                )
+                                let cp48 = CaseBoard.collaborationPrompt(
+                                    clue: objPole48,
+                                    partner: "",
+                                    input: "I say: \"My name is Captain Simon Chiu. It's a pleasure to meet you\"",
+                                    alreadyHooked: false
+                                )
+                                check(cp48.contains("greetings or polite self-introductions")
+                                      && cp48.contains("This discovery is on an OBJECT (dedication plaque)"),
+                                      "CaseBoard.collaborationPrompt for an object pole must reject polite self-introductions as no")
+                            }
+                        }
                     }
                 }
             }
