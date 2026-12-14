@@ -108,7 +108,17 @@ final class ChatEngine {
 
     func send(_ text: String) {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, !generating else { return }
+        guard !generating else { return }
+        if input.isEmpty {
+            dictation.clear()
+            if handsFree {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    self.listenIfReady()
+                }
+            }
+            return
+        }
         dictation.stop()
         dictation.clear()
         error = nil

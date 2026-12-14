@@ -591,7 +591,7 @@ enum CuratedExperiences {
                     room: "Main Bridge",
                     gateKind: .collaborate,
                     trigger: "Read the plaque aloud and ask Vesper why the motto line is blank, or take the captain's chair for the first time and ask her what she did with her first night aboard.",
-                    pull: "Chief Mensah has kept the star-drive core at standby all evening so the captain can order its first full-power intermix. The starboard deck lift runs down to Main Engineering.",
+                    pull: "The dedication motto waits until the end of the tour in the Forward Lounge—you need to meet the ship and her crew first before choosing those words. Right now Chief Mensah has kept the star-drive core at standby all evening so the captain can order its first full-power intermix; the starboard deck lift runs down to Main Engineering.",
                     objectKeywords: ["plaque", "dedication", "motto", "chair", "blank"],
                     nextPoles: ["pole_2"]
                 ),

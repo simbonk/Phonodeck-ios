@@ -490,7 +490,20 @@ final class StoryEngine {
             // Any brand-new spoken sentence replaces the pending confirmation naturally.
             pendingIntent = nil
         }
-        guard handsFree, Self.doThenSay else { send(trimmed); return }
+        guard handsFree, Self.doThenSay else {
+            if trimmed.isEmpty {
+                dictation.clear()
+                if handsFree {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(500))
+                        self.listenIfReady()
+                    }
+                }
+                return
+            }
+            send(trimmed)
+            return
+        }
         part(trimmed)
     }
 
@@ -2019,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-14-ai-polish-v55"
+    static let build = "build 2026-12-14-ai-polish-v56"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -4386,7 +4399,13 @@ final class StoryEngine {
             // truth from room grid, outfits, sightlines, ties, objects, or earlier dialogue.
             let partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
             var inquiryResult = Inquiry.Result()
-            let shouldInquire = routedThisTurn.map { $0.inquiry } ?? Inquiry.shouldRun(input: input, parts: partsThisTurn)
+            let asksWhatNext: Bool = {
+                guard a.caseBoard != nil else { return false }
+                let low = input.lowercased()
+                let pat = #"\b(?:what\s+(?:do|should|are)\s+(?:we|i)\s+(?:need\s+to\s+|supposed\s+to\s+)?do\s+next|what\s+we\s+need\s+to\s+do\s+next|what(?:'s|’s|\s+is|\s+comes)\s+next|where\s+(?:do|should)\s+(?:we|i)\s+go\s+next|wait\s+(?:until|till)\s+the\s+end)\b"#
+                return low.range(of: pat, options: .regularExpression) != nil
+            }()
+            let shouldInquire = asksWhatNext || (routedThisTurn.map { $0.inquiry } ?? Inquiry.shouldRun(input: input, parts: partsThisTurn))
             if !arrivedNow, shouldInquire {
                 lapFrom = Date()
                 inquiryResult = await runInquiry(a, input: input, partner: partnerNow)

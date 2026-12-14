@@ -406,7 +406,9 @@ enum TurnRouter {
 
         let low = trimmed.lowercased()
         let firstPersonPhysicalPat = #"(?i)\bi\s+(?:walk|step|head|go|turn|sit|stand|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|hold|wave|point)\b"#
+        let physicalIntentPat = #"(?i)\b(?:i|i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|let['’]?s|lets|we|we['’]?re|we['’]?ll|we\s+should|we\s+can)\s+(?:just\s+|quickly\s+|quietly\s+|slowly\s+|going\s+to\s+|gonna\s+|about\s+to\s+|want\s+to\s+|wanna\s+|need\s+to\s+)?(?:walk|walking|step|stepping|head|heading|go|going|turn|turning|sit|sitting|stand|standing|pick\s+up|picking\s+up|grab|grabbing|take|taking|hand|handing|give|giving|put|putting|set|setting|place|placing|open|opening|close|closing|look\s+at|looking\s+at|look\s+around|looking\s+around|glance|examine|inspect|read|reading|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|leaving|exit|enter|follow|following|climb|move|moving|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|checking|hold|holding|wave|point|bring|carry|show|visit)\b"#
         let hasFirstPersonPhysical = low.range(of: firstPersonPhysicalPat, options: .regularExpression) != nil
+        let hasPhysicalIntent = hasFirstPersonPhysical || low.range(of: physicalIntentPat, options: .regularExpression) != nil
         let ambiguousIntentPrefix = #"(?i)^(?:i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|i\s+want|i\s+need|i\s+should|i\s+think|let['’]?s|lets|we\s+should|we\s+can|we['’]?ll)\b"#
         let startsAmbiguous = low.range(of: ambiguousIntentPrefix, options: .regularExpression) != nil
 
@@ -421,21 +423,16 @@ enum TurnRouter {
             return nil
         }
 
-        // 4. Clearly pure speech: no first-person physical narration, no ambiguous movement intent,
-        //    and either a question, greeting/ack, or dialogue with no imperative physical verb at the start.
-        if !hasFirstPersonPhysical && !startsAmbiguous {
+        // 4. Clearly pure speech: zero physical action / movement verbs anywhere in the line,
+        //    and not starting with a bare imperative physical command ("Walk to...", "Look at...").
+        if !hasPhysicalIntent {
             let imperativePhysicalStart = #"(?i)^(?:walk|step|head|go|turn|sit|stand|pick|grab|take|hand|give|put|set|place|open|close|look|examine|inspect|read|knock|radio|hail|nod|shrug|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|touch|tap|press|pull|push|check)\b"#
             let startsImperativePhysical = low.range(of: imperativePhysicalStart, options: .regularExpression) != nil
             if trimmed.hasSuffix("?") {
                 return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct spoken question", usedAI: false)
             }
-            let speechStartPat = #"(?i)^(?:yes|no|yeah|yep|nope|okay|ok|sure|thanks|thank\s+you|hello|hi|hey|good\s+morning|good\s+afternoon|good\s+evening|goodnight|goodbye|please|sorry|excuse\s+me|wait|hold\s+on|alright|right|well|actually|listen|tell\s+me|what|where|who|why|when|how|can|could|would|will|do|does|did|is|are|have|has|may|shall|captain|commander|chief|ensign|lieutenant|doctor|counselor|computer|sir|ma['’]?am)\b"#
-            if !startsImperativePhysical, low.range(of: speechStartPat, options: .regularExpression) != nil {
-                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct conversational speech", usedAI: false)
-            }
-            // No first-person "I" and not an imperative physical command → ordinary spoken line.
-            if !startsImperativePhysical, low.range(of: #"(?i)\bi(?:['’][a-z]+)?\b"#, options: .regularExpression) == nil {
-                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Spoken statement", usedAI: false)
+            if !startsImperativePhysical {
+                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Conversational speech", usedAI: false)
             }
         }
 
@@ -964,7 +961,7 @@ enum TurnRouter {
         let split = splitTurn(input: input, parts: parts)
         let actionLine = split.did.isEmpty ? "(none)" : Fovea.clip(split.did, 180)
         let saidLine = split.said.isEmpty ? "(nothing)" : "\"\(Fovea.clip(split.said, 180))\""
-        let missionInq = a.caseBoard != nil ? ", mission status/options/clues/what to do next (e.g. \"what do I do next?\", \"what should I do now?\")" : ""
+        let missionInq = a.caseBoard != nil ? ", mission status/options/clues/what to do next (even inside a longer chatty reply, e.g. \"I'm wondering what we need to do next\", \"what comes next?\", \"should we do this now or wait?\")" : ""
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let recentTail = recent.isEmpty ? "" : Fovea.clip(String(recent.suffix(180)), 180)
 

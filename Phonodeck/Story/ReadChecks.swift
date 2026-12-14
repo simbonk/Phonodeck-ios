@@ -3776,6 +3776,27 @@ enum ReadChecks {
                                       && hfPrompt.contains("HANDS-FREE VOICE")
                                       && hfPrompt.contains(#"MUST be """#),
                                       "GeminiJudge.nextAutonomousMovePrompt must include objectsHere and hands-free single-box directive")
+
+                                // v56: 1-word hands-free dictation ("Unity" → "Make it so") must commit instead of
+                                // getting erased; conversational chat with no physical verbs takes 0 ms fast-path;
+                                // Halcyon Pole 1 explicitly defers the motto until Forward Lounge.
+                                check(Dictation.restarted(from: "Unity", to: "Make it so", phrase: "make it so")
+                                      && Dictation.restarted(from: "Yes", to: "make it so", phrase: "make it so")
+                                      && !Dictation.restarted(from: "You", to: "Unity", phrase: "make it so")
+                                      && !Dictation.restarted(from: "Due", to: "Do you two know each other", phrase: "make it so"),
+                                      "Dictation.restarted must commit 1-word answers before send phrase without breaking live revisions")
+                                let fpChat1 = TurnRouter.fastParseSingleTurn("That's good to hear, Commander I'm curious about how the rest of this day continues")
+                                let fpChat2 = TurnRouter.fastParseSingleTurn("Oh, I think it's comforting to know that you are reading up on everybody.")
+                                let fpUnity = TurnRouter.fastParseSingleTurn("Unity")
+                                check(fpChat1?.did == "" && fpChat1?.said.contains("curious") == true
+                                      && fpChat2?.did == "" && fpChat2?.said.contains("comforting") == true
+                                      && fpUnity?.did == "" && fpUnity?.said == "Unity"
+                                      && TurnRouter.fastParseSingleTurn("Let's go to Main Engineering") == nil
+                                      && TurnRouter.fastParseSingleTurn("I'll check the dedication plaque") == nil,
+                                      "fastParseSingleTurn must fast-path pure conversational speech (0ms) while still escalating movement/action intent")
+                                check(CuratedExperiences.firstLightHalcyonBoard.clues.first?.pull.contains("Forward Lounge") == true
+                                      && CuratedExperiences.firstLightHalcyonBoard.clues.first?.pull.contains("Main Engineering") == true,
+                                      "Halcyon Pole 1 pull must defer choosing the motto to Forward Lounge and point next to Main Engineering")
                             }
                         }
                     }

@@ -228,7 +228,9 @@ final class Dictation {
     private func sendNow() {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         sent += 1
-        if !message.isEmpty || sendsEmpty { onSend?(message) }
+        // Always notify onSend (even when empty) so hands-free mode can reopen the microphone
+        // instead of stalling permanently if the user said only the send phrase.
+        onSend?(message)
     }
 
     func clear() {
@@ -271,14 +273,31 @@ final class Dictation {
         }
     }
 
+    /// True when `text` starts with or ends with the hands-free send phrase (e.g. "Make it so").
+    static func matchesSendPhrase(_ text: String, phrase: String = sendPhrase) -> Bool {
+        let parts = phrase.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+        guard !parts.isEmpty else { return false }
+        let pat = "\\b" + parts.joined(separator: "[\\s,]+") + "\\b"
+        return text.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// True when a new partial result is a fresh transcription rather than a revision of the last one:
-    /// it is shorter and does not begin the way the last one did.
-    static func restarted(from old: String, to new: String) -> Bool {
+    /// it is shorter and does not begin the way the last one did — or a completed 1-word answer
+    /// (like "Unity") followed by the send phrase ("Make it so") or after sentence punctuation.
+    static func restarted(from old: String, to new: String, phrase: String = sendPhrase) -> Bool {
         func words(_ s: String) -> [String] {
             s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         }
         let a = words(old), b = words(new)
-        guard a.count >= 2 else { return false }
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a.count == 1 {
+            let w0 = a[0], w1 = b[0]
+            let related = w0 == w1 || w1.hasPrefix(w0) || w0.hasPrefix(w1)
+            guard !related else { return false }
+            let trimmedOld = old.trimmingCharacters(in: .whitespacesAndNewlines)
+            let endedSentence = trimmedOld.last.map { ".!?".contains($0) } ?? false
+            return matchesSendPhrase(new, phrase: phrase) || (endedSentence && b.count >= 2)
+        }
         // Shorter and starting differently: a fresh start. Not shorter but with a different first
         // word after a long stretch ("I move to the empty seat across from Walter" then "And I
         // introduce myself as Simon, the traveller"): also a fresh start, so the first half is kept.
