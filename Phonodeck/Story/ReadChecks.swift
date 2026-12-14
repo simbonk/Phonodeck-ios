@@ -166,7 +166,7 @@ enum ReadChecks {
         }
 
         // All curated PrebuiltWorlds load with valid maps, casts, doors, clocks, and clean city · year badges.
-        check(CuratedExperiences.all.count == 7, "Expected 7 curated experiences, got \(CuratedExperiences.all.count)")
+        check(CuratedExperiences.all.count == 8, "Expected 8 curated experiences, got \(CuratedExperiences.all.count)")
         for exp in CuratedExperiences.all {
             let built = PrebuiltWorlds.adventure(for: exp, player: PlayerDetails(name: "", age: 0, gender: "", interest: ""))
             check(built != nil, "PrebuiltWorlds missing for \(exp.title)")
@@ -582,10 +582,11 @@ enum ReadChecks {
                   "Civil War Park room.soundscape should resolve to .forest (got \(AmbientSoundscape.mood(for: park)))")
         }
 
-        // Guided Multi-Room Adventures: The Quiet Orbit, Flight Director: Tranquility Loop, Butte de Warlencourt
-        check(CuratedExperiences.guidedAdventures.count == 3 && CuratedExperiences.openExperiences.count == 4
-              && CuratedExperiences.guidedAdventures.count + CuratedExperiences.openExperiences.count == CuratedExperiences.all.count,
-              "CuratedExperiences should cleanly partition into 3 guided adventures and 4 open experiences")
+        // Guided Multi-Room Adventures: First Light on the Halcyon (#1), The Quiet Orbit, Flight Director: Tranquility Loop, Butte de Warlencourt
+        check(CuratedExperiences.guidedAdventures.count == 4 && CuratedExperiences.openExperiences.count == 4
+              && CuratedExperiences.guidedAdventures.count + CuratedExperiences.openExperiences.count == CuratedExperiences.all.count
+              && CuratedExperiences.guidedAdventures.first?.id == CuratedExperiences.firstLightHalcyon.id,
+              "CuratedExperiences should cleanly partition into 4 guided adventures (Halcyon #1) and 4 open experiences")
         check(Cards.first("Dr. Emil Sato") == "Emil"
               && Cards.first("Chief Engineer Nadia Koval") == "Nadia"
               && Cards.first("Commander Tala Reyes") == "Tala"
@@ -3514,6 +3515,113 @@ enum ReadChecks {
                                 check(GeminiJudge.Model.flash.maxCalls(forBudgetDollars: 1.00) == 1538
                                       && GeminiJudge.Model.pro.maxCalls(forBudgetDollars: 1.00) == 263,
                                       "GeminiJudge USD budget cap must compute conservative hard call caps accurately")
+
+                                // v51: First Light on the Halcyon flagship story, smart one-way vs round-trip departures,
+                                // and 1-NPC intercom/recording voice attribution cues.
+                                let halcyonExp = CuratedExperiences.firstLightHalcyon
+                                check(CuratedExperiences.all.first?.id == halcyonExp.id
+                                      && CuratedExperiences.guidedAdventures.first?.id == halcyonExp.id,
+                                      "First Light on the Halcyon must be the #1 signature curated experience")
+                                if var halcyon51 = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35) {
+                                    check(halcyon51.rooms.count == 3
+                                          && halcyon51.rooms.map(\.name) == ["Main Bridge", "Main Engineering", "Forward Lounge"],
+                                          "Halcyon prebuilt must compile all 3 decks: \(halcyon51.rooms.map(\.name))")
+                                    let vesper51 = halcyon51.cast.first(where: { $0.name == "Commander Vesper Hale" })
+                                    check(vesper51 != nil
+                                          && vesper51!.looks.lowercased().contains("pale porcelain-white skin")
+                                          && vesper51!.looks.lowercased().contains("gold eyes")
+                                          && vesper51!.wears.lowercased().contains("shoulders"),
+                                          "Commander Vesper Hale must have pale porcelain-white skin, gold eyes, and shoulder pips")
+                                    let halcyonCorpus = [
+                                        halcyonExp.title, halcyonExp.describe, halcyonExp.world, halcyonExp.place,
+                                        halcyonExp.goal, halcyonExp.allies,
+                                        halcyonExp.dossier?.voiceAndVocabulary ?? "",
+                                        halcyonExp.dossier?.directorNotes ?? "",
+                                        (halcyonExp.dossier?.realismFacts ?? []).joined(separator: " "),
+                                        (halcyonExp.dossier?.characters ?? []).map { [$0.name, $0.role, $0.looks, $0.wears, $0.backstory, $0.ties].joined(separator: " ") }.joined(separator: " "),
+                                        halcyonExp.caseBoard?.finalePrompt ?? "",
+                                        (halcyonExp.caseBoard?.clues ?? []).map { [$0.title, $0.hook, $0.detail, $0.pull].joined(separator: " ") }.joined(separator: " ")
+                                    ].joined(separator: " ").lowercased()
+                                    for forbidden in ["starfleet", "utopia planitia", "stardate", "lcars", "turbolift", "ten forward", "vulcan", "cardassian", "bajoran", "isolinear", "tricorder", "jefferies", "galaxy-class"] {
+                                        check(!halcyonCorpus.contains(forbidden),
+                                              "Built-in Halcyon must not contain Star Trek term '\(forbidden)'")
+                                    }
+
+                                    // One-way voluntary exit (Abel saying goodnight in Forward Lounge) must NOT boomerang back.
+                                    if let lounge = halcyon51.rooms.first(where: { $0.name == "Forward Lounge" }) {
+                                        halcyon51.location = lounge.name
+                                        halcyon51.roomID = lounge.id
+                                        CastMap.ensureInitialized(&halcyon51)
+                                        if let ai = halcyon51.whereabouts.firstIndex(where: { $0.name == "Abel Fontaine" }) {
+                                            halcyon51.whereabouts[ai].place = .inRoom("Forward Lounge")
+                                            CastMap.syncLegacyFlags(&halcyon51.whereabouts[ai], playerLocation: halcyon51.location)
+                                        }
+                                        _ = CastMap.depart(
+                                            &halcyon51,
+                                            name: "Abel Fontaine",
+                                            to: "Main Engineering",
+                                            contextText: "Abel wishes them both goodnight and leaves through the aft deck lift.",
+                                            task: "",
+                                            elapsedMinutes: 1,
+                                            returning: false
+                                        )
+                                        let abelAfter = halcyon51.whereabouts.first(where: { $0.name == "Abel Fontaine" })
+                                        check(abelAfter?.here == false && abelAfter?.errand == nil,
+                                              "One-way exit (returning: false) must clear errand so Abel stays gone")
+                                        for _ in 0..<4 {
+                                            let p = CastMap.advanceErrands(&halcyon51)
+                                            check(!p.returningNow.contains(where: { $0.name == "Abel Fontaine" }),
+                                                  "One-way exited NPC must NEVER boomerang back in advanceErrands")
+                                        }
+                                    }
+
+                                    // Legacy nil-returning privacy exit also stays one-way when no errand/fetch cue is present.
+                                    if var halcyon51b = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35),
+                                       let lounge = halcyon51b.rooms.first(where: { $0.name == "Forward Lounge" }) {
+                                        halcyon51b.location = lounge.name
+                                        halcyon51b.roomID = lounge.id
+                                        CastMap.ensureInitialized(&halcyon51b)
+                                        if let ai = halcyon51b.whereabouts.firstIndex(where: { $0.name == "Abel Fontaine" }) {
+                                            halcyon51b.whereabouts[ai].place = .inRoom("Forward Lounge")
+                                            CastMap.syncLegacyFlags(&halcyon51b.whereabouts[ai], playerLocation: halcyon51b.location)
+                                        }
+                                        _ = CastMap.depart(
+                                            &halcyon51b,
+                                            name: "Abel Fontaine",
+                                            to: "Main Engineering",
+                                            contextText: "He wishes you goodnight and leaves you alone to enjoy the dawn.",
+                                            elapsedMinutes: 1
+                                        )
+                                        let abelNil = halcyon51b.whereabouts.first(where: { $0.name == "Abel Fontaine" })
+                                        check(abelNil?.here == false && abelNil?.errand == nil,
+                                              "Voluntary goodnight/privacy exit with returning: nil must also leave errand == nil")
+                                    }
+                                }
+
+                                // Explicit returning: true errand MUST still schedule a round-trip Errand and return!
+                                if var orbit51 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35) {
+                                    _ = CastMap.depart(
+                                        &orbit51,
+                                        name: "Commander Tala Reyes",
+                                        to: "Engineering Deck",
+                                        contextText: "Head down to Engineering to check on Nadia's deflector rig and report back.",
+                                        task: "checking the deflector rig",
+                                        elapsedMinutes: 1,
+                                        returning: true
+                                    )
+                                    let talaAfter = orbit51.whereabouts.first(where: { $0.name == "Commander Tala Reyes" })
+                                    check(talaAfter?.errand != nil && talaAfter?.errand?.targetRoom == "Engineering Deck",
+                                          "Round-trip errand (returning: true) must still schedule an active Errand")
+                                }
+
+                                // stateDiff GBNF grammar includes npc_returning, and external voice cue detects intercom/recordings.
+                                let diffG51 = JSONGrammar.stateDiff(steps: ["a moment"], holders: ["you"])
+                                check(diffG51.contains("npc_returning"),
+                                      "JSONGrammar.stateDiff must include npc_returning field")
+                                check(StoryEngine.hasExternalVoiceCue(in: "Ares Orbital Yard Control hails over the overhead speakers: \"Attention all decks.\"")
+                                      && StoryEngine.hasExternalVoiceCue(in: "Vesper plays the recorded message from Dr. Miriam Hale.")
+                                      && !StoryEngine.hasExternalVoiceCue(in: "Vesper looks out at Mars and smiles softly. \"I think I am home.\""),
+                                      "hasExternalVoiceCue must catch intercom/yard-control/recordings without firing on normal 1-NPC dialogue")
                             }
                         }
                     }

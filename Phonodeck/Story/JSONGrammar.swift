@@ -446,6 +446,7 @@ enum JSONGrammar {
                 key("player_shared") + " s100",
                 key("npc_left") + " s40",
                 key("npc_to") + " s40",
+                key("npc_returning") + " yn",
                 key("posture_you") + " post",
                 key("posture_npc") + " post",
                 key("gave_name") + " s40",

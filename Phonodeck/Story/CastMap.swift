@@ -357,7 +357,8 @@ enum CastMap {
         task: String = "",
         elapsedMinutes: Int = 0,
         fetchItem: String = "",
-        bringBack: String = ""
+        bringBack: String = "",
+        returning: Bool? = nil
     ) -> String {
         ensureInitialized(&a)
         guard let idx = index(of: name, in: a) else { return "" }
@@ -382,13 +383,15 @@ enum CastMap {
         // when someone goes on a fetch/check errand to an undrawn room of the setting, keep them
         // on an active Errand so they appear on the Cast Map and walk back when done!
         let permanentExitCue = #"(?i)\b(home|night|rain|street|outside|gone out|away|leaving the (ship|building|bar|shop)|for the (night|evening))\b"#
+        let fetchCue = #"(?i)\b(get|fetch|grab|bring|check|pick up|find|pour|make|retrieve|report back|be right back|back in a (minute|moment|sec))\b"#
+        let voluntaryExitCue = #"(?i)\b(good\s?night|leave you (two |both )?alone|leave them alone|give you (some |two )?(privacy|alone|the room)|excuses? (him|her|them)self|retir(?:e|es|ing) for the (night|evening)|turn(?:s|ing)? in for the night|closing up for the night|belongs to the two of (you|them)|leaving you to)\b"#
         let looksLikeErrandRoom: Bool = {
             guard knownRoom == nil, !explicitDest.isEmpty,
                   explicitDest.caseInsensitiveCompare(fromRoom) != .orderedSame,
                   !["none", "nothing", "gone out", "left", "away"].contains(explicitDest.lowercased()),
                   explicitDest.range(of: permanentExitCue, options: .regularExpression) == nil else { return false }
-            if !cleanFetch.isEmpty || !bringBack.isEmpty { return true }
-            let fetchCue = #"(?i)\b(get|fetch|grab|bring|check|pick up|find|pour|make|retrieve)\b"#
+            if !cleanFetch.isEmpty || !bringBack.isEmpty || returning == true { return true }
+            if returning == false { return false }
             return (contextText + " " + task).range(of: fetchCue, options: .regularExpression) != nil
         }()
 
@@ -409,32 +412,52 @@ enum CastMap {
             return ""
         }()
 
+        // Decide whether this departure expects the NPC to report/walk back (round-trip Errand)
+        // or is a one-way exit (goodnight, giving privacy, excusing themselves, turning in).
+        let expectsReturn: Bool = {
+            if !cleanFetch.isEmpty || !resolvedBringBack.isEmpty { return true }
+            if let explicit = returning { return explicit }
+            // Legacy/direct callers (`returning == nil`): detect clear voluntary/privacy exits when
+            // no errand/fetch cue is present, while keeping task departures ("Head down to engineering...") returning.
+            let combined = contextText + " " + task
+            if combined.range(of: voluntaryExitCue, options: .regularExpression) != nil
+                && combined.range(of: fetchCue, options: .regularExpression) == nil {
+                return false
+            }
+            return true
+        }()
+
         let clockNow = a.clock
         let timeTag = clockNow.map { " at " + Continuity.clockText($0) } ?? ""
 
         if let destRoom = errandDestRoom {
-            let arriveImmediately = elapsedMinutes >= 3
-            let cleanTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
-            let defaultTask: String = {
-                if !cleanFetch.isEmpty { return "getting \(cleanFetch)" }
-                if !resolvedBringBack.isEmpty { return "bringing \(resolvedBringBack) back" }
-                return a.whereabouts[idx].doing.isEmpty ? "handling things in \(destRoom)" : a.whereabouts[idx].doing
-            }()
-            let errandTask = cleanTask.isEmpty ? defaultTask : cleanTask
-            let eta = clockNow.map { $0 + 2 }
-            let errand = Errand(
-                task: errandTask,
-                originRoom: fromRoom,
-                targetRoom: destRoom,
-                phase: arriveImmediately ? .working : .enRoute,
-                startedClock: clockNow,
-                arriveAtClock: arriveImmediately ? clockNow : eta,
-                turnsElapsed: 0,
-                hasReported: false,
-                fetchItem: cleanFetch,
-                bringBack: resolvedBringBack
-            )
-            a.whereabouts[idx].errand = errand
+            let arriveImmediately = elapsedMinutes >= 3 || !expectsReturn
+            if expectsReturn {
+                let cleanTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+                let defaultTask: String = {
+                    if !cleanFetch.isEmpty { return "getting \(cleanFetch)" }
+                    if !resolvedBringBack.isEmpty { return "bringing \(resolvedBringBack) back" }
+                    return a.whereabouts[idx].doing.isEmpty ? "handling things in \(destRoom)" : a.whereabouts[idx].doing
+                }()
+                let errandTask = cleanTask.isEmpty ? defaultTask : cleanTask
+                let eta = clockNow.map { $0 + 2 }
+                let errand = Errand(
+                    task: errandTask,
+                    originRoom: fromRoom,
+                    targetRoom: destRoom,
+                    phase: arriveImmediately ? .working : .enRoute,
+                    startedClock: clockNow,
+                    arriveAtClock: arriveImmediately ? clockNow : eta,
+                    turnsElapsed: 0,
+                    hasReported: false,
+                    fetchItem: cleanFetch,
+                    bringBack: resolvedBringBack
+                )
+                a.whereabouts[idx].errand = errand
+            } else {
+                // One-way relocation: clear any errand so `advanceErrands` never marches them back.
+                a.whereabouts[idx].errand = nil
+            }
             a.whereabouts[idx].engaged = false
             a.whereabouts[idx].posture = .standing
             a.whereabouts[idx].seatName = nil
@@ -446,6 +469,7 @@ enum CastMap {
                 a.whereabouts[idx].at = destRoom
                 a.whereabouts[idx].lastMovedNote = fromRoom.isEmpty ? "arrived\(timeTag)" : "went there from \(fromRoom)\(timeTag)"
             } else {
+                let eta = clockNow.map { $0 + 2 }
                 a.whereabouts[idx].place = .inTransit(from: fromRoom, to: destRoom, arriveAt: eta)
                 a.whereabouts[idx].heading = destRoom
                 a.whereabouts[idx].at = "on the way to " + destRoom

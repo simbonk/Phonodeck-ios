@@ -5,6 +5,7 @@ import Foundation
 /// and room-drawing passes (~40 LLM calls) and jumps straight into the opening narration.
 enum PrebuiltWorlds {
     static let supportedIDs: Set<UUID> = [
+        CuratedExperiences.firstLightHalcyon.id,
         CuratedExperiences.speakeasy.id,
         CuratedExperiences.leftBankBookshop.id,
         CuratedExperiences.civilWarPark.id,
@@ -15,6 +16,7 @@ enum PrebuiltWorlds {
     ]
 
     static let guidedMissionIDs: Set<UUID> = [
+        CuratedExperiences.firstLightHalcyon.id,
         CuratedExperiences.quietOrbit.id,
         CuratedExperiences.tranquilityLoop.id,
         CuratedExperiences.warlencourt.id,
@@ -40,6 +42,8 @@ enum PrebuiltWorlds {
 
     static func summary(for id: UUID) -> String? {
         switch id {
+        case CuratedExperiences.firstLightHalcyon.id:
+            return "3 connected ship decks (Main Bridge · Main Engineering · Forward Lounge) · android first officer & crew · eve-of-launch story"
         case CuratedExperiences.speakeasy.id:
             return "8×6 m speakeasy · the bartender behind the mahogany bar & the regular in the corner booth"
         case CuratedExperiences.leftBankBookshop.id:
@@ -60,6 +64,10 @@ enum PrebuiltWorlds {
     }
 
     static func summary(for experience: Experience) -> String? {
+        let isUnmodifiedBuiltIn = supportedIDs.contains(experience.id) && experience.basePrebuiltID == nil
+        if isUnmodifiedBuiltIn, let builtIn = summary(for: experience.id) {
+            return builtIn
+        }
         if let builtIn = summary(for: experience.basePrebuiltID ?? experience.id),
            (experience.blueprint?.rooms.isEmpty ?? true) {
             return builtIn
@@ -103,6 +111,18 @@ enum PrebuiltWorlds {
         }
         let templateID = setup.basePrebuiltID ?? setup.id
         switch templateID {
+        case CuratedExperiences.firstLightHalcyon.id:
+            var resolved = setup
+            if resolved.blueprint?.rooms.isEmpty ?? true {
+                resolved.blueprint = CuratedExperiences.firstLightHalcyon.blueprint
+            }
+            if resolved.caseBoard == nil {
+                resolved.caseBoard = CuratedExperiences.firstLightHalcyonBoard
+            }
+            if resolved.dossier == nil {
+                resolved.dossier = CuratedExperiences.firstLightHalcyonDossier
+            }
+            return adventureFromBlueprint(setup: resolved, player: player)
         case CuratedExperiences.speakeasy.id:
             return speakeasy(setup: setup, player: player)
         case CuratedExperiences.leftBankBookshop.id:

@@ -3,7 +3,7 @@ import Foundation
 /// Curated experiences offered in the set-up. Each is an `Experience`, the same format people
 /// can export and share.
 enum CuratedExperiences {
-    static let all: [Experience] = [speakeasy, leftBankBookshop, civilWarPark, victorianLondon, quietOrbit, tranquilityLoop, warlencourt]
+    static let all: [Experience] = [firstLightHalcyon, quietOrbit, tranquilityLoop, warlencourt, speakeasy, leftBankBookshop, civilWarPark, victorianLondon]
     /// Multi-room guided adventures with missions, clues, story nudges, and a climax/ending.
     static var guidedAdventures: [Experience] { all.filter { !$0.simulator } }
     /// Freeform open experiences with no plot or pushes — just atmosphere and living conversation.
@@ -569,6 +569,478 @@ enum CuratedExperiences {
                     blocksExit: true,
                     directive: "Corporal Alfie Briggs catches your greatcoat sleeve before you can climb over the sandbag parapet into machine-gun fire: tell the Sergeant straight that going over before B Battery's barrage is shifted is suicide—get Jack on the Fullerphone first.",
                     oneShot: false
+                )
+            ]
+        )
+        return e
+    }
+
+    // MARK: - First Light on the Halcyon (Signature Guided Adventure)
+
+    static var firstLightHalcyonBoard: CaseBoard {
+        CaseBoard(
+            objective: "On the eve of the Halcyon's maiden voyage, tour your new ship beside Commander Vesper Hale and, before orbital dawn, choose with her the words for the blank line on the dedication plaque.",
+            clues: [
+                CaseClue(
+                    id: "pole_1",
+                    title: "Main Bridge: The Blank Line",
+                    hook: "The brushed-silver dedication plaque on the aft bulkhead gives the ship's name, registry and builders, but the line where the motto belongs is empty. A few steps away stands the captain's chair, which nobody has ever sat in.",
+                    detail: "Vesper explains that Fleet Command leaves the motto to the commissioning captain and first officer. Then she quietly admits that she walked every deck last night and learned all 1,012 names, children included, because she wanted to know who the words would be for. Brandt shyly confirms it: he passed her on Deck 8 at 0300, and she was speaking softly to an empty corridor.",
+                    sourceKind: .object,
+                    sourceName: "dedication plaque",
+                    room: "Main Bridge",
+                    gateKind: .collaborate,
+                    trigger: "Read the plaque aloud and ask Vesper why the motto line is blank, or take the captain's chair for the first time and ask her what she did with her first night aboard.",
+                    pull: "Chief Mensah has kept the star-drive core at standby all evening so the captain can order its first full-power intermix. The starboard deck lift runs down to Main Engineering.",
+                    objectKeywords: ["plaque", "dedication", "motto", "chair", "blank"],
+                    nextPoles: ["pole_2"]
+                ),
+                CaseClue(
+                    id: "pole_2",
+                    title: "Main Engineering: The First Heartbeat",
+                    hook: "The star-drive core glows a dim, patient standby blue. Chief Mensah stands at the master systems display with his thumb over the intermix control, waiting for the captain's word, and keeps a careful distance from Vesper.",
+                    detail: "The core blooms from pale standby into a deep, pulsing blue, and the deck begins to hum underfoot like a heartbeat while Seta murmurs her blessing. Mensah admits he has never known whether to call a core a machine or the ship's heart, says he feels the same uncertainty about Vesper, and apologizes for it. Vesper watches the light climb the core and asks you softly: 'Captain, when did you first know you were alive?'",
+                    sourceKind: .person,
+                    sourceName: "Lieutenant Commander Kofi Mensah",
+                    room: "Main Engineering",
+                    gateKind: .collaborate,
+                    trigger: "Order the first full-power intermix, or invite Vesper to give the order alongside you, and ask Mensah honestly what he sees when he looks at her.",
+                    pull: "She does not want to hear the answer among the consoles. The Forward Lounge on Deck 10 is closed until launch and faces Mars, and she wants to show it to you before orbital dawn at 2230. The forward-starboard deck lift goes straight there.",
+                    objectKeywords: ["core", "intermix", "ignition", "display", "panel", "power"],
+                    nextPoles: ["pole_3"]
+                ),
+                CaseClue(
+                    id: "pole_3",
+                    title: "Forward Lounge: The Sealed Message",
+                    hook: "The Forward Lounge is dim and almost empty, and Mars fills the long forward windows. Beside an uncorked bottle on the bar, a small sealed memory crystal rests on a folded napkin: something Vesper left in Abel's keeping last night.",
+                    detail: "Vesper tells you about Dr. Miriam Hale, who built her, taught her to name her own feelings and died two years ago. The crystal holds Hale's last message, sealed with a single instruction: open it when you have found somewhere you belong. Vesper says she thinks she has, and asks whether you will stay with her while she listens.",
+                    sourceKind: .item,
+                    sourceName: "sealed memory crystal",
+                    room: "Forward Lounge",
+                    gateKind: .collaborate,
+                    trigger: "Answer Vesper's question honestly by telling her when you first knew you were alive, then ask her what the crystal is.",
+                    pull: "Play the message together at the window table for two as dawn gathers on the rim of Mars, then find the words for the blank line on the plaque.",
+                    objectKeywords: ["crystal", "memory", "chip", "message", "napkin", "bar"],
+                    nextPoles: []
+                )
+            ],
+            readyThreshold: 3,
+            finalePrompt: "Mars turns beneath the forward windows and the sun is about to clear its rim. Vesper plays Dr. Hale's message, and her creator's warm, tired voice tells her that being alive was never a matter of having a heartbeat; it is about what you choose to keep faith with. Vesper turns to you with gold eyes bright in a way she cannot explain and asks the question the whole night has been leading to: what words should the Halcyon carry on her plaque, for 1,012 people and one android who has finally stopped counting the minutes? Whatever the two of you decide becomes the ship's motto. Orbital dawn floods the Forward Lounge with copper and gold while you sit with it together: quiet, hopeful, home.",
+            signpost: "Start at the dedication plaque on the Main Bridge with Vesper. In Main Engineering, Chief Mensah is holding the star-drive core at standby until you give the order. The tour ends in the Forward Lounge, closed and quiet above Mars, where Abel Fontaine is keeping something for Vesper."
+        )
+    }
+
+    static var firstLightHalcyonDossier: WorldDossier {
+        WorldDossier(
+            voiceAndVocabulary: "24th-century deep-space Fleet speech: courteous, precise and warm. Officers always address the player as 'Captain', and shipboard words (intermix, glass-ribbon panel, data slate, deck, deck lift, forward/aft/port/starboard) come up lightly and naturally. Vesper speaks with exact, unhurried android clarity and avoids contractions until something genuinely moves her; then one slips out.",
+            realismFacts: [
+                "The ESV Halcyon (HS-75220) is a newly built Horizon-class deep-space explorer docked at Ares Orbital Yards in Mars orbit. She leaves on her shakedown cruise at 0800 tomorrow.",
+                "1,012 crew and family members are assigned aboard, 41 of them children. With launch hours away the ship runs a reduced evening watch, and the Forward Lounge on Deck 10 stays officially closed until she is underway.",
+                "Commander Vesper Hale is a synthetic Fleet officer—an android with pale porcelain-white skin, silver-white hair and luminous gold eyes. She does not sleep, eat or breathe, though she can taste, and she was built with an adaptive emotional lattice that she is still learning to read.",
+                "Fleet duty uniforms are tailored deep charcoal and slate-navy with division piping and metallic rank pips worn on the shoulders.",
+                "Room connections: the Main Bridge's starboard deck lift runs down to Main Engineering. Main Engineering's forward-port deck lift goes back up to the Main Bridge, and its forward-starboard deck lift rises to the Forward Lounge. The Forward Lounge's aft deck lift returns to Main Engineering.",
+                "The dedication plaque on the bridge's aft bulkhead lists the ship's name, registry and Ares Orbital Yards builders. One line is left blank for a motto, which the commissioning captain and first officer choose before launch.",
+                "Tradition gives the captain the order for a new star-drive core's first full-power intermix. Until then the core idles at a pale standby glow.",
+                "The Ship's Voice answers in every room when addressed as 'Ship' or 'Computer'.",
+                "Tonight's orbital dawn, when the sun clears the rim of Mars as seen from the ship, comes at 2230 hours. The Forward Lounge's forward windows give the best view aboard."
+            ],
+            characters: [
+                .init(
+                    name: "Commander Vesper Hale",
+                    role: "First Officer, ESV Halcyon (android)",
+                    pronouns: "she/her",
+                    room: "Main Bridge",
+                    looks: "A tall, composed android woman in her mid-thirties with pale porcelain-white skin that catches the amber bridge light, close-cropped silver-white hair, and luminous gold eyes that brighten almost imperceptibly when she is moved. Her stillness between gestures makes her synthetic nature unmistakable.",
+                    wears: "Immaculate deep charcoal-and-slate Fleet command tunic with crisp silver piping and three brushed-gold commander pips on the shoulders; a worn brass stylus that belonged to Dr. Hale is clipped at her collar",
+                    voice: "Clear, gentle mezzo with exact, unhurried diction and no contractions until something genuinely moves her—then one slips out",
+                    habit: "Tilts her head a few degrees and goes utterly still—neither blinking nor breathing—when something moves her, and touches the brass stylus at her collar when she thinks of Dr. Hale",
+                    wants: "To walk beside the captain from room to room for the entire tour. She shares what she learned on her night walk, banters gently with the crew in every room, shows the captain orbital dawn from the Forward Lounge, and finds out at last whether she has found a place where she belongs.",
+                    backstory: "Cyberneticist Dr. Miriam Hale built and activated her thirty-one years ago and raised her more like a daughter than a project; Vesper chose Hale's surname as her own. Dr. Hale died two years ago and left her a sealed final message, which she has never opened. She came aboard the Halcyon a day early and spent the night walking every deck, learning all 1,012 names.",
+                    ties: "You: she requested this posting after reading your service record, and she walks at your side through the whole tour with quiet observations and wry asides. Lt. Brandt: fond of his nervous chatter. Ensign Nira Vane: they trade precise, dry exchanges as fellow logicians. Chief Mensah: she senses his unease and hopes to earn his trust. Abel Fontaine: she sat at his bar all last night and left something precious in his keeping."
+                ),
+                .init(
+                    name: "Ship's Voice",
+                    role: "ESV Halcyon main computer (shipwide voice interface)",
+                    pronouns: "she/her",
+                    room: "Every room",
+                    omnipresent: true,
+                    looks: "No physical form. A soft two-tone chirp and the brightening of the nearest glass-ribbon panel show when she is listening.",
+                    wears: "Nothing; she is the ship's voice",
+                    voice: "Crisp, calm, measured synthetic alto",
+                    habit: "Chirps twice before every answer",
+                    wants: "To serve the crew with exact, timely information",
+                    backstory: "She was brought fully online three days ago. Tonight will be the first time she logs the ship's complement as complete.",
+                    ties: "Commander Vesper Hale: the two exchanged diagnostics for much of last night, and she routes Vesper's requests with unusual promptness."
+                ),
+                .init(
+                    name: "Lieutenant Teodor Brandt",
+                    role: "Operations Officer",
+                    pronouns: "he/him",
+                    room: "Main Bridge",
+                    looks: "A lanky man in his late twenties with freckles, an eager open face and sandy hair that keeps falling into his eyes",
+                    wears: "Deep charcoal-and-navy operations tunic with burnished bronze piping and two metallic lieutenant pips on the shoulders, sleeves pushed slightly up",
+                    voice: "Quick, earnest tenor that speeds up when he is nervous",
+                    habit: "Drums two fingers on the edge of the ops console while diagnostics run",
+                    wants: "To impress his new captain by finishing the final pre-launch diagnostic without a single fault",
+                    backstory: "This is his first posting as a department head. His grandmother was a welder at these yards and helped lay the Halcyon's keel before she retired.",
+                    ties: "Commander Hale: at 0300 he came upon her on Deck 8, speaking softly to an empty corridor, and he has not asked why. Ensign Vane: he is always trying to make her laugh and has never managed it."
+                ),
+                .init(
+                    name: "Ensign Nira Vane",
+                    role: "Helm Officer",
+                    pronouns: "she/her",
+                    room: "Main Bridge",
+                    looks: "A composed young woman in her mid-twenties with sleek black hair cut in a precise blunt fringe, dark watchful eyes and crisp posture",
+                    wears: "Deep charcoal-and-slate command tunic with crisp silver piping and a single ensign's pip on each shoulder",
+                    voice: "Low, level contralto with exact, unhurried phrasing",
+                    habit: "Steeples her fingers before answering any question she finds interesting",
+                    wants: "To plot the most elegant departure vector Ares Orbital Yards has ever logged",
+                    backstory: "She chose deep-space Fleet service over the Lunar Science Conservatory, a choice her father still calls impractical. In private she keeps a journal of things she finds beautiful.",
+                    ties: "Lt. Brandt: she tolerates his jokes with what he insists is secret fondness. Commander Hale: she finds her the most interesting conversationalist aboard and has told her so."
+                ),
+                .init(
+                    name: "Lieutenant Commander Kofi Mensah",
+                    role: "Chief Engineer",
+                    pronouns: "he/him",
+                    room: "Main Engineering",
+                    looks: "A broad, solidly built Ghanaian man in his fifties with a close-trimmed grey beard, reading glasses pushed up on his forehead and an old burn scar across the back of his left hand",
+                    wears: "Deep charcoal-and-navy engineering tunic with burnished bronze piping, sleeves rolled, two full and one hollow lieutenant commander pips on the shoulders, and a hand scanner on his hip",
+                    voice: "Deep, rolling, unhurried baritone with a teacher's patience",
+                    habit: "Lays his palm flat on the nearest bulkhead as if he were feeling for a pulse",
+                    wants: "For the captain to give the word for the star-drive core's first full-power intermix, as tradition demands, and to settle how he really feels about an android first officer",
+                    backstory: "He has spent thirty years in engine rooms. A ship-core cascade failure on an earlier vessel nearly killed his crew, and he has never fully trusted thinking machines since, even though he talks to his engines like old friends.",
+                    ties: "Commander Hale: she walked his engine room alone at 0400 and touched nothing, only listened, and that unsettles him more than tampering would have. Ensign Seta Liri: his protégée, whom he teases like a niece."
+                ),
+                .init(
+                    name: "Ensign Seta Liri",
+                    role: "Drive-Field Specialist",
+                    pronouns: "she/her",
+                    room: "Main Engineering",
+                    looks: "A small, quick woman in her early twenties with dark curls pinned back, bright restless eyes and a tiny brass star-charm pinned inside her collar",
+                    wears: "Deep charcoal-and-navy engineering tunic with burnished bronze piping, a single ensign's pip on each shoulder and a smudge of coolant on one cuff",
+                    voice: "Bright, rapid alto that drops almost to a whisper when she talks about the core",
+                    habit: "Murmurs an old spacer's blessing under her breath before any major systems change",
+                    wants: "To watch the core come alive and remember every second of it",
+                    backstory: "She grew up on a dim outer-belt rationing station where power and light were strictly metered. She joined the Fleet to be near the brightest thing she could find.",
+                    ties: "Chief Mensah: she adores him and teases him right back. Commander Hale: she thinks the commander is the most alive person she has ever met, and she wants Mensah to see it too."
+                ),
+                .init(
+                    name: "Abel Fontaine",
+                    role: "Forward Lounge Host (civilian)",
+                    pronouns: "he/him",
+                    room: "Forward Lounge",
+                    looks: "A silver-haired Québécois man in his seventies with deep laugh lines, a slight stoop and large weathered hands",
+                    wears: "Charcoal waistcoat over a soft collarless shirt, sleeves gartered, a linen bar towel over one shoulder",
+                    voice: "Warm, gravelly baritone with a soft French-Canadian lilt",
+                    habit: "Slowly polishes the same glass while he listens and sets it down only when he has something important to say",
+                    wants: "To close up for the night once he has seen the commander come back with the someone she was waiting for",
+                    backstory: "He cooked aboard long-haul merchant freighters for forty years. After his wife died he took the Forward Lounge post, because a ship full of families felt like the nearest thing to a home.",
+                    ties: "Commander Hale: she sat at his bar all last night asking how humans know when they are home. He told her she would know when she stopped counting the minutes. She left a sealed memory crystal with him 'until I return with someone I trust.'"
+                )
+            ],
+            directorNotes: "Deep reverence, hope, love. This is a story about a ship and an android both coming alive. Keep the stakes gentle and human: no red alerts, no villains. Vesper stays at the captain's side the whole way. Her pale porcelain skin, luminous gold eyes and unblinking stillness make her unmistakably synthetic, yet deeply felt. She should play off Brandt's nervous chatter, trade dry precision with Nira Vane, earn Mensah's trust and accept Abel's quiet kindness. She reveals herself in layers: her night walk on the bridge, her question in Engineering, the sealed message in the Forward Lounge. Leave room for silence. The love in this story is love for a crew, a ship and a life, together with whatever the player makes of the bond with Vesper, kept tender and dignified. Allow generous time per room; orbital dawn at 2230 is a soft poetic horizon, never a punishment."
+        )
+    }
+
+    static var firstLightHalcyon: Experience {
+        var e = Experience()
+        e.id = UUID(uuidString: "6B1F0A52-0D52-4B3B-9E47-1A0000000018")!
+        e.title = "First Light on the Halcyon"
+        e.simulator = false
+        e.minutes = 35
+        e.feeling = "Deep reverence, hope, love"
+        e.describe = "It is the night before the maiden voyage of the ESV Halcyon, and you have just come aboard as her first captain. Commander Vesper Hale, your pale, gold-eyed android first officer, arrived a day early and spent the whole night walking the ship while it slept; now she wants to show you everything she found. The tour ends in a closed, quiet Forward Lounge above Mars, where a talk about what it means to be alive turns into the first words the Halcyon will ever carry."
+        e.world = "ESV Halcyon, Ares Orbital Yards, Mars orbit, 2370"
+        e.vibe = "Deep reverence, hope, love: hushed new corridors, warm consoles, and the stillness of a ship about to come alive"
+        e.who = "The newly appointed captain of the ESV Halcyon, aboard for the first time on the eve of launch"
+        e.playerPronouns = "they/them"
+        e.traits = "Steady and curious, a leader who listens first; treats every member of the crew, organic or synthetic, as a person; privately has a few unanswered questions of their own about what a life is for"
+        e.place = "The Halcyon's main bridge on evening watch. The lighting is soft amber, the curved timber tactical rail still smells faintly of new varnish, and the glass-ribbon panels glow pale gold and lavender. Mars fills the main viewscreen, huge and rust-red between the drydock gantries. Nobody has ever sat in the captain's chair."
+        e.goal = "Take the tour beside Vesper and meet the people who will crew this ship. Give the order that brings the star-drive core to full power for the first time. Then, before orbital dawn, choose with her the words for the blank line on the dedication plaque."
+        e.allies = "Commander Vesper Hale is your android first officer and steady companion: pale porcelain-white skin, luminous gold eyes, precise and quietly searching. Lieutenant Teodor Brandt is at ops and Ensign Nira Vane at the helm. Chief Engineer Kofi Mensah and Ensign Seta Liri keep watch over the star-drive core. Abel Fontaine is the old civilian host of the Forward Lounge, and the Ship's Voice answers from every room."
+        e.play = "Slow, reverent discovery with gentle stakes and distinct voices. Every room deepens the bond between you and Vesper, and the climax is a conversation, not a fight."
+        e.caseBoard = firstLightHalcyonBoard
+        e.dossier = firstLightHalcyonDossier
+        e.blueprint = WorldBlueprint(
+            clock: WorldClockConfig(
+                startDate: "Orbit Day 214, 2370 · ESV Halcyon, Ares Orbital Yards, Mars Orbit",
+                startMinute: 1290,
+                spatialFrame: .shipboard
+            ),
+            rooms: [
+                RoomSpec(
+                    name: "Main Bridge",
+                    type: "bridge",
+                    width: 11,
+                    depth: 10,
+                    description: "The Halcyon's brand-new Horizon-class bridge is a broad oval command deck in warm slate and brushed bronze, with a curved timber tactical rail, glass-ribbon panels glowing pale gold and lavender, and Mars filling the main viewscreen between the drydock gantries.",
+                    inside: "Soft evening-watch lighting, the clean ozone-and-new-carpet smell of a ship that has never flown, faint warmth rising from fresh consoles",
+                    outside: "On the viewscreen, Mars turns vast and rust-red beneath the lattice of Ares Orbital Yards' drydock, with the sun hidden just behind its rim",
+                    ambience: "The low hum of a ship at standby, soft console chirps, the occasional murmur of a finished diagnostic; hushed and reverent, like an empty cathedral before its first service",
+                    doors: [
+                        .init(wall: .east, leadsTo: "Main Engineering", at: 8)
+                    ],
+                    windows: [],
+                    objects: [
+                        .init(name: "main viewscreen", icon: "shelf", zone: "across the forward bulkhead", x: 3, y: 0, w: 5, d: 1),
+                        .init(name: "ops console", icon: "desk", zone: "forward, to port of centre", x: 2, y: 2, w: 2, d: 1),
+                        .init(name: "ops chair", icon: "chair", zone: "behind the ops console", x: 3, y: 3),
+                        .init(name: "helm console", icon: "desk", zone: "forward, to starboard of centre", x: 7, y: 2, w: 2, d: 1),
+                        .init(name: "helm chair", icon: "chair", zone: "behind the helm console", x: 7, y: 3),
+                        .init(name: "port command chair", icon: "chair", zone: "the command area, port of the captain's chair", x: 4, y: 5),
+                        .init(name: "captain's chair", icon: "chair", zone: "the centre of the command area", x: 5, y: 5),
+                        .init(name: "first officer's chair", icon: "chair", zone: "the command area, starboard of the captain's chair", x: 6, y: 5),
+                        .init(name: "tactical station", icon: "counter", zone: "along the curved timber rail behind the command area", x: 4, y: 7, w: 3, d: 1),
+                        .init(name: "science station 1", icon: "desk", zone: "along the aft bulkhead, port side", x: 1, y: 9, w: 2, d: 1),
+                        .init(name: "science station 2", icon: "desk", zone: "along the aft bulkhead, port of centre", x: 3, y: 9, w: 2, d: 1),
+                        .init(name: "dedication plaque", icon: "small", zone: "mounted on the aft bulkhead, dead centre", x: 5, y: 9),
+                        .init(name: "environmental station", icon: "desk", zone: "along the aft bulkhead, starboard of centre", x: 6, y: 9, w: 2, d: 1),
+                        .init(name: "engineering station", icon: "desk", zone: "along the aft bulkhead, starboard side", x: 8, y: 9, w: 2, d: 1)
+                    ],
+                    isStartingRoom: true,
+                    playerZone: "before the dedication plaque on the aft bulkhead",
+                    playerFacing: "dedication plaque",
+                    playerDoing: "standing before the dedication plaque with Vesper at your shoulder, having just stepped off the starboard deck lift",
+                    playerX: 5,
+                    playerY: 8,
+                    people: [
+                        .init(
+                            name: "Commander Vesper Hale",
+                            zone: "at your shoulder before the dedication plaque",
+                            facing: "you",
+                            doing: "watching you read the plaque with a small, careful smile",
+                            holding: ["launch-readiness slate"],
+                            x: 6,
+                            y: 8
+                        ),
+                        .init(
+                            name: "Lieutenant Teodor Brandt",
+                            zone: "in the ops chair",
+                            facing: "forward",
+                            doing: "running the final pre-launch systems diagnostic",
+                            holding: ["mug of cooling coffee"],
+                            x: 3,
+                            y: 3
+                        ),
+                        .init(
+                            name: "Ensign Nira Vane",
+                            zone: "in the helm chair",
+                            facing: "forward",
+                            doing: "plotting the departure vector out of Ares Orbital Yards",
+                            holding: [],
+                            x: 7,
+                            y: 3
+                        )
+                    ]
+                ),
+                RoomSpec(
+                    name: "Main Engineering",
+                    type: "engineering",
+                    width: 12,
+                    depth: 10,
+                    description: "A two-storey cathedral of engineering built around the towering star-drive core, which glows pale with standby light. The master systems display shines at its feet, and consoles line every wall.",
+                    inside: "Cool recycled air with a faint tang of coolant and warm metal; the deck plates are still unscuffed",
+                    outside: "No viewports, only the deep, patient thrum of a heart waiting to beat",
+                    ambience: "A low, resonant standby hum from the core, chirping consoles and the distant hiss of plasma conduits. Once the intermix comes up, a slow pulse you can feel in your chest.",
+                    doors: [
+                        .init(wall: .north, leadsTo: "Main Bridge", at: 2),
+                        .init(wall: .north, leadsTo: "Forward Lounge", at: 9)
+                    ],
+                    windows: [],
+                    objects: [
+                        .init(name: "master systems display", icon: "table", zone: "the centre, in front of the star-drive core", x: 4, y: 3, w: 4, d: 2),
+                        .init(name: "intermix control panel", icon: "small", zone: "on the master systems display", x: 5, y: 3),
+                        .init(name: "star-drive core", icon: "pillar", zone: "aft of centre, rising through the deck", x: 5, y: 7, w: 2, d: 2),
+                        .init(name: "port engineering console 1", icon: "desk", zone: "by the port bulkhead, forward", x: 0, y: 2, w: 1, d: 2),
+                        .init(name: "port console stool", icon: "stool", zone: "beside port engineering console 1", x: 1, y: 2),
+                        .init(name: "port engineering console 2", icon: "desk", zone: "by the port bulkhead, aft", x: 0, y: 5, w: 1, d: 2),
+                        .init(name: "starboard engineering console 1", icon: "desk", zone: "by the starboard bulkhead, forward", x: 11, y: 2, w: 1, d: 2),
+                        .init(name: "starboard engineering console 2", icon: "desk", zone: "by the starboard bulkhead, aft", x: 11, y: 5, w: 1, d: 2),
+                        .init(name: "starboard console stool", icon: "stool", zone: "beside starboard engineering console 2", x: 10, y: 5),
+                        .init(name: "service conduit hatch", icon: "small", zone: "low on the starboard bulkhead", x: 11, y: 8),
+                        .init(name: "chief engineer's desk", icon: "desk", zone: "the port aft corner", x: 1, y: 8, w: 2, d: 1),
+                        .init(name: "chief engineer's chair", icon: "chair", zone: "behind the chief engineer's desk", x: 2, y: 9),
+                        .init(name: "memory crystal rack", icon: "shelf", zone: "along the aft bulkhead, starboard of the core", x: 8, y: 9, w: 2, d: 1),
+                        .init(name: "spare parts crate", icon: "crate", zone: "the starboard aft corner", x: 10, y: 9)
+                    ],
+                    isStartingRoom: false,
+                    people: [
+                        .init(
+                            name: "Lieutenant Commander Kofi Mensah",
+                            zone: "at the forward edge of the master systems display",
+                            facing: "star-drive core",
+                            doing: "holding his thumb just above the intermix control, waiting for the captain's word",
+                            holding: ["engineering slate"],
+                            x: 5,
+                            y: 2
+                        ),
+                        .init(
+                            name: "Ensign Seta Liri",
+                            zone: "on the port console stool",
+                            facing: "port engineering console 1",
+                            doing: "watching the plasma containment readings hold steady",
+                            holding: ["hand scanner"],
+                            x: 1,
+                            y: 2
+                        )
+                    ]
+                ),
+                RoomSpec(
+                    name: "Forward Lounge",
+                    type: "lounge",
+                    width: 14,
+                    depth: 8,
+                    description: "The ship's forward lounge on Deck 10: a long, curving room wrapped in floor-to-ceiling windows, with low tables and a polished bar. It is closed until launch and dimmed to a soft glow, and Mars fills the forward windows.",
+                    inside: "Low amber table light, the smell of polished wood and a single uncorked bottle of wine, quiet enough to hear your own breath",
+                    outside: "Mars lies vast and copper beneath the window line, the drydock gantries are drawing back, and the first thin gold of orbital dawn is gathering at the planet's rim",
+                    ambience: "Near-silence: the faint hum of the ship, the clink of a glass set down, the soft settling of the hull. It is the most intimate room aboard.",
+                    doors: [
+                        .init(wall: .south, leadsTo: "Main Engineering", at: 11)
+                    ],
+                    windows: [
+                        .init(wall: .north, view: "The rust-red curve of Mars beneath the skeletal arms of Ares Orbital Yards", at: 2),
+                        .init(wall: .north, view: "Mars filling the glass edge to edge, with the sun's first gold gathering just behind its rim", at: 7),
+                        .init(wall: .north, view: "A sister explorer under construction in the next berth, sparks of welding light drifting across the dark", at: 11)
+                    ],
+                    objects: [
+                        .init(name: "port window table", icon: "table", zone: "by the forward windows, port side", x: 2, y: 1),
+                        .init(name: "port window chair", icon: "chair", zone: "beside the port window table", x: 1, y: 1),
+                        .init(name: "inner port window chair", icon: "chair", zone: "beside the port window table", x: 3, y: 1),
+                        .init(name: "window table for two", icon: "table", zone: "by the centre forward window", x: 7, y: 1),
+                        .init(name: "window table port chair", icon: "chair", zone: "beside the window table for two", x: 6, y: 1),
+                        .init(name: "window table starboard chair", icon: "chair", zone: "beside the window table for two", x: 8, y: 1),
+                        .init(name: "amber table lamp", icon: "small", zone: "on the window table for two", x: 7, y: 1),
+                        .init(name: "starboard window table", icon: "table", zone: "by the forward windows, starboard side", x: 11, y: 1),
+                        .init(name: "inner starboard window chair", icon: "chair", zone: "beside the starboard window table", x: 10, y: 1),
+                        .init(name: "starboard window chair", icon: "chair", zone: "beside the starboard window table", x: 12, y: 1),
+                        .init(name: "port lounge table", icon: "table", zone: "the port side of the room", x: 2, y: 3),
+                        .init(name: "port lounge chair", icon: "chair", zone: "beside the port lounge table", x: 1, y: 3),
+                        .init(name: "starboard lounge table", icon: "table", zone: "the starboard side of the room", x: 11, y: 3),
+                        .init(name: "starboard lounge chair", icon: "chair", zone: "beside the starboard lounge table", x: 12, y: 3),
+                        .init(name: "port bar stool", icon: "stool", zone: "at the forward edge of the bar", x: 5, y: 4),
+                        .init(name: "centre bar stool", icon: "stool", zone: "at the forward edge of the bar", x: 7, y: 4),
+                        .init(name: "starboard bar stool", icon: "stool", zone: "at the forward edge of the bar", x: 8, y: 4),
+                        .init(name: "the bar", icon: "bar", zone: "aft of centre", x: 5, y: 5, w: 4, d: 1),
+                        .init(name: "bottle of Tharsis Valley red", icon: "small", zone: "on the bar", x: 6, y: 5),
+                        .init(name: "sealed memory crystal", icon: "small", zone: "on the bar, resting on a folded napkin", x: 7, y: 5),
+                        .init(name: "back-bar bottle shelf", icon: "shelf", zone: "along the aft bulkhead behind the bar", x: 5, y: 7, w: 4, d: 1),
+                        .init(name: "port potted fern", icon: "plant", zone: "the port aft corner", x: 0, y: 6),
+                        .init(name: "starboard potted fern", icon: "plant", zone: "the starboard aft corner", x: 13, y: 6)
+                    ],
+                    isStartingRoom: false,
+                    people: [
+                        .init(
+                            name: "Abel Fontaine",
+                            zone: "behind the bar",
+                            facing: "forward",
+                            doing: "slowly polishing a wine glass and waiting up for the commander",
+                            holding: ["linen bar towel", "wine glass"],
+                            x: 6,
+                            y: 6
+                        )
+                    ]
+                )
+            ],
+            events: [
+                ScheduledEvent(
+                    id: "evt_gantry_release",
+                    title: "The last drydock gantry lets go",
+                    offsetMinutes: 12,
+                    whatHappens: "Ares Orbital Yard Control hails the whole ship over the overhead speakers to announce that the final gantry arm is retracting. A long, gentle shudder passes through every deck; only her umbilicals hold the Halcyon now, and it feels as if the ship has taken her first breath on her own.",
+                    setsFlag: "gantry_released",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: false
+                ),
+                ScheduledEvent(
+                    id: "evt_complement_complete",
+                    title: "The ship's complement is complete",
+                    offsetMinutes: 14,
+                    whatHappens: "The Ship's Voice sounds a soft two-tone chirp on every deck. The last shuttle has brought the ship's schoolteacher and her two young children aboard, and the Halcyon's complement now stands complete at 1,012 crew and families.",
+                    requiresFlag: "gantry_released",
+                    setsFlag: "complement_complete",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: false
+                ),
+                ScheduledEvent(
+                    id: "evt_orbital_dawn",
+                    title: "Orbital dawn over Mars",
+                    offsetMinutes: 60,
+                    whatHappens: "The Ship's Voice marks orbital dawn on every deck. The sun breaks over the rim of Mars, and every viewport and display aboard fills with copper-gold light: the Halcyon's first sunrise.",
+                    cancelIfFlag: "mission_resolved",
+                    isPrimaryDeadline: true
+                )
+            ],
+            relationships: [
+                RelationshipEdge(id: "rel_vesper_you", from: "Commander Vesper Hale", to: "You", stance: .allied, trust: 2,
+                                 note: "Already loyal and quietly hopeful; she walks beside you for the entire tour"),
+                RelationshipEdge(id: "rel_brandt_you", from: "Lieutenant Teodor Brandt", to: "You", stance: .warm, trust: 1,
+                                 note: "Eager to impress his first captain"),
+                RelationshipEdge(id: "rel_vane_you", from: "Ensign Nira Vane", to: "You", stance: .neutral, trust: 0,
+                                 note: "Reserving judgment with calm precision"),
+                RelationshipEdge(id: "rel_mensah_vesper", from: "Lieutenant Commander Kofi Mensah", to: "Commander Vesper Hale", stance: .wary, trust: 0,
+                                 note: "Respects her competence but is unsure whether to treat her as a colleague or a system, and is ashamed of not being sure"),
+                RelationshipEdge(id: "rel_seta_vesper", from: "Ensign Seta Liri", to: "Commander Vesper Hale", stance: .warm, trust: 2,
+                                 note: "Finds the commander luminous and wants the chief to see her the same way"),
+                RelationshipEdge(id: "rel_abel_vesper", from: "Abel Fontaine", to: "Commander Vesper Hale", stance: .warm, trust: 2,
+                                 note: "Kept her company all last night and is holding her most precious possession")
+            ],
+            knowledge: [
+                KnowledgeFact(id: "k_hale_message", fact: "The sealed memory crystal holds Dr. Miriam Hale's final message to Vesper, recorded before her death with one instruction: open it only when you have found somewhere you belong. Vesper has never opened it.", knownBy: ["Commander Vesper Hale"], secret: true),
+                KnowledgeFact(id: "k_chip_in_keeping", fact: "Last night Vesper left the sealed memory crystal with Abel and asked him to keep it until she came back with someone she trusts.", knownBy: ["Commander Vesper Hale", "Abel Fontaine"], secret: true),
+                KnowledgeFact(id: "k_night_walk", fact: "Vesper spent last night walking every deck of the Halcyon, learning the names, faces and duty stations of all 1,012 people assigned aboard, including the 41 children.", knownBy: ["Commander Vesper Hale", "Ship's Voice"], secret: false),
+                KnowledgeFact(id: "k_plaque", fact: "The motto line on the bridge's dedication plaque is blank; Fleet Command leaves it to the commissioning captain and first officer to choose before launch.", knownBy: ["Commander Vesper Hale", "Lieutenant Teodor Brandt", "Ensign Nira Vane"], secret: false),
+                KnowledgeFact(id: "k_intermix", fact: "Chief Mensah is keeping the star-drive core at standby so the captain can order its first full-power intermix, as tradition demands.", knownBy: ["Lieutenant Commander Kofi Mensah", "Ensign Seta Liri", "Commander Vesper Hale"], secret: false)
+            ],
+            triggers: [
+                WorldTrigger(
+                    id: "trig_vesper_welcome",
+                    title: "Vesper offers the tour",
+                    when: .onFirstMeet,
+                    target: "Commander Vesper Hale",
+                    actor: "Commander Vesper Hale",
+                    blocksExit: false,
+                    directive: "Vesper welcomes the captain aboard formally, then, with the faintest smile, offers to show them the ship she spent the night getting to know, starting with the plaque and the empty chair. She makes it clear she means to walk beside them the whole way and would like to reach the Forward Lounge before orbital dawn at 2230.",
+                    oneShot: true
+                ),
+                WorldTrigger(
+                    id: "trig_meet_mensah",
+                    title: "The chief engineer waits on the captain",
+                    when: .onFirstMeet,
+                    target: "Lieutenant Commander Kofi Mensah",
+                    actor: "Lieutenant Commander Kofi Mensah",
+                    blocksExit: false,
+                    directive: "Mensah wipes his hands and greets the captain warmly, then gives Vesper a polite nod that stops just short of warmth. He tells the captain that the core has been waiting for them all evening.",
+                    oneShot: true
+                ),
+                WorldTrigger(
+                    id: "trig_forward_lounge_alone",
+                    title: "Abel leaves them alone",
+                    when: .entersRoom,
+                    target: "Forward Lounge",
+                    actor: "Abel Fontaine",
+                    blocksExit: false,
+                    directive: "Abel welcomes them, pours two glasses of Tharsis Valley red, and slides the sealed memory crystal on its napkin toward Vesper, saying gently that he kept his promise. He tells her she seems to have stopped counting the minutes, wishes them both goodnight, and leaves through the aft deck lift to retire for the night. From then on the Forward Lounge belongs to the two of them.",
+                    oneShot: true
+                ),
+                WorldTrigger(
+                    id: "trig_topic_hale",
+                    title: "Vesper's creator",
+                    when: .mentionsTopic,
+                    target: "Dr. Hale",
+                    actor: "Commander Vesper Hale",
+                    blocksExit: false,
+                    directive: "Vesper goes perfectly still and touches the brass stylus at her collar. If they are not yet in the Forward Lounge, she asks softly to tell the captain about Dr. Hale somewhere quieter, before dawn. If they are already there, she begins to tell the story.",
+                    oneShot: false
+                ),
+                WorldTrigger(
+                    id: "trig_topic_motto",
+                    title: "Forty-seven discarded mottos",
+                    when: .mentionsTopic,
+                    target: "motto",
+                    actor: "Commander Vesper Hale",
+                    blocksExit: false,
+                    directive: "Vesper admits with dry, faintly embarrassed precision that she drafted forty-seven possible mottos overnight and discarded every one, because none of them were hers to choose alone.",
+                    oneShot: true
                 )
             ]
         )

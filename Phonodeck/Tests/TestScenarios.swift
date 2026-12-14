@@ -224,6 +224,35 @@ enum TestScenarios {
 ? mission-resolved
 ? no-confirm-loop
 
+# halcyon-full | First Light on the Halcyon: full 3-deck tour beside Vesper, core intermix, Abel stays gone, and orbital dawn motto | playthroughs | First Light on the Halcyon
+> I read the dedication plaque on the aft bulkhead and look to Vesper. || Why is the motto line blank, Commander—and what did you do on your first night aboard?
+? stayed
+? clue pole_1
+? here @Commander Vesper Hale
+> I gesture toward the starboard deck lift. || Let's head down to Main Engineering together, Commander.
+? in-room Main Engineering
+? here @Commander Vesper Hale
+? here @Lieutenant Commander Kofi Mensah
+? max-qs 9
+> I step beside Chief Mensah at the master systems display. || Chief, bring the star-drive core to full-power intermix—and tell me honestly what you see when you look at Commander Hale.
+? stayed
+? clue pole_2
+? here @Commander Vesper Hale
+> I turn to Vesper. || Let's take the forward-starboard deck lift up to the Forward Lounge before dawn.
+? in-room Forward Lounge
+? here @Commander Vesper Hale
+? max-qs 9
+> I sit across from Vesper at the window table for two. || I first knew I was alive the first night I stood watch under unfamiliar stars and realized the crew trusted me with their sleep. What is that sealed memory crystal?
+? stayed
+? clue pole_3
+? mission-ready
+? here @Commander Vesper Hale
+> I nod gently as the first light touches Mars. || Play Dr. Hale's message—I'm right here. And for the dedication plaque: "Together in faith."
+? stayed
+? gone @Abel Fontaine
+? mission-resolved
+? no-confirm-loop
+
 # exp-living-session | Experience Simulator: intro, dual-POV inquiry, seating, opening up, and venue hop | playthroughs | open
 > || Hi there, just call me Sam. Quiet evening, isn't it?
 ? stayed

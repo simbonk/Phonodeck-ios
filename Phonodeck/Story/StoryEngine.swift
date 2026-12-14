@@ -1886,7 +1886,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v50"
+    static let build = "build 2026-12-13-ai-polish-v51"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -4760,7 +4760,8 @@ final class StoryEngine {
                 guard let sep = tail.range(of: "\n\n") else { break }
                 let paraRaw = String(currentReply[startIdx..<sep.lowerBound])
                 let hasQuotes = paraRaw.contains("\"") || paraRaw.contains("“") || paraRaw.contains("”")
-                if needsMultiNPCVoicePass && hasQuotes {
+                let needsVoiceAttr = needsMultiNPCVoicePass || (VoiceCast.enabled && Self.hasExternalVoiceCue(in: paraRaw))
+                if needsVoiceAttr && hasQuotes {
                     hitQuotedParaInMultiNPC = true
                     break
                 }
@@ -4919,14 +4920,18 @@ final class StoryEngine {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             let remainingReply = finalParas.dropFirst(min(streamedParaCount, finalParas.count)).joined(separator: "\n\n")
-            if needsMultiNPCVoicePass, !remainingReply.isEmpty {
-                let speakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
+            let finalNeedsVoiceAttr = needsMultiNPCVoicePass || (VoiceCast.enabled && Self.hasExternalVoiceCue(in: remainingReply))
+            if finalNeedsVoiceAttr, !remainingReply.isEmpty {
+                let allSpeakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
                 guard !Task.isCancelled else {
                     streaming = ""
                     adventure = snapshot
                     return
                 }
-                narrator.speakAttributed(remainingReply, quoteSpeakers: speakers)
+                let streamedPrefix = finalParas.prefix(min(streamedParaCount, finalParas.count)).joined(separator: "\n\n")
+                let skippedQuotes = streamedPrefix.isEmpty ? 0 : VoiceCast.extractQuotesWithContext(streamedPrefix).count
+                let tailSpeakers = skippedQuotes < allSpeakers.count ? Array(allSpeakers.dropFirst(skippedQuotes)) : allSpeakers
+                narrator.speakAttributed(remainingReply, quoteSpeakers: tailSpeakers)
             } else {
                 if !remainingReply.isEmpty {
                     narrator.feed(remainingReply + "\n\n")
@@ -5587,6 +5592,7 @@ final class StoryEngine {
                     + "\"player_shared\":\"only if the player shared a real personal detail, feeling, confession, or promise (hometown, work, family, past, love, loyalty), one short line starting 'You'; otherwise empty\","
                     + "\"npc_left\":\"exact name from HERE NOW ONLY if that character physically walked out of THIS room in this reply (never someone who already left earlier); otherwise empty\","
                     + "\"npc_to\":\"ONLY if npc_left is non-empty OR " + focus + " themselves is about to walk to another room (NEVER when " + focus + " tells or asks YOU to go somewhere, and NEVER a room YOU just arrived from); copy from CONNECTED ROOMS or a short place phrase, otherwise empty\","
+                    + "\"npc_returning\":\"yes ONLY if npc_left is non-empty AND they left on an errand, fetch, or check to return or report back; no if they said goodnight, excused themselves, left you alone, or departed permanently\","
                     + "\"posture_you\":\"stays unless the player explicitly sat down ('sitting') or stood up ('standing') in this reply\","
                     + "\"posture_npc\":\"stays unless " + focus + " explicitly sat down ('sitting') or stood up ('standing') in this reply\","
                     + "\"gave_name\":\"exact name ONLY if a character plainly said their own name aloud in this reply; otherwise empty\","
@@ -5722,6 +5728,8 @@ final class StoryEngine {
                 // characters NEVER disappear into limbo and always land in their destination room!).
                 let leftRaw = JSONExtract.text(m["npc_left"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
                 let toRaw = JSONExtract.text(m["npc_to"]).trimmingCharacters(in: CharacterSet(charactersIn: " .\n"))
+                let returningRaw = JSONExtract.text(m["npc_returning"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let npcReturning: Bool? = returningRaw.hasPrefix("y") ? true : (returningRaw.hasPrefix("n") ? false : nil)
                 let passedRaw = JSONExtract.text(m["passed"]).lowercased()
                 let elapsedMin = Self.timeSteps.first(where: { $0.0 == passedRaw })?.1 ?? 1
                 let doingHint = JSONExtract.text(m["doing"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5729,15 +5737,17 @@ final class StoryEngine {
                    let leftCard = start.cast.first(where: { $0.name.caseInsensitiveCompare(leftName) == .orderedSame }),
                    Cards.mentions(leftCard, in: reply) {
                     let fetchHint = pendingFetchItemThisTurn
+                    let leaverTask = leftName.caseInsensitiveCompare(focus) == .orderedSame ? doingHint : ""
                     commit { now in
                         let note = CastMap.depart(
                             &now,
                             name: leftName,
                             to: toRaw.isEmpty ? nil : toRaw,
                             contextText: playerSaid + " " + reply,
-                            task: doingHint,
+                            task: leaverTask,
                             elapsedMinutes: elapsedMin,
-                            fetchItem: fetchHint
+                            fetchItem: fetchHint,
+                            returning: npcReturning
                         )
                         if !note.isEmpty { filed.append("Cast map: " + note) }
                     }
@@ -8611,14 +8621,22 @@ final class StoryEngine {
         VoiceCast.extractQuotes(text).contains { $0.contains("?") }
     }
 
+    /// True when prose contains an intercom, PA announcement, shipwide hail, or recorded-message
+    /// cue that may introduce a second voice (Narrator/system/recording) even in a 1-NPC room.
+    static func hasExternalVoiceCue(in text: String) -> Bool {
+        let low = text.lowercased()
+        let cue = #"\b(intercom|comm\s+(?:speaker|panel|channel|grid|hail)|hails?\b|over\s+the\s+(?:comm|speakers?|pa|intercom|radio)|overhead\s+speaker|pa\s+system|yard\s+control|traffic\s+control|all\s+decks|recording|recorded\s+(?:message|voice)|playback|play(?:s|ing)?\s+(?:the\s+)?(?:message|recording)|disembodied\s+voice|automated\s+voice|synthetic\s+voice|two-tone\s+chirp|ship['’]s\s+(?:voice|computer)|chime[sd]?\s+across)\b"#
+        return low.range(of: cue, options: .regularExpression) != nil
+    }
+
     /// Selects ordered speaker candidates for `attributeQuoteSpeakers`, excluding unmentioned
-    /// omnipresent voice systems (like Ship's Computer) unless they actually appear in `reply`
+    /// omnipresent voice systems (like Ship's Voice / Computer) unless they actually appear in `reply`
     /// or are the active `defaultSpeaker`, and placing omnipresent voices last.
     static func speakerCandidates(in reply: String, adventure a: Adventure, defaultSpeaker: String, commsSpeakers: [String] = []) -> [LoreEntry] {
         let commsNames = Set(commsSpeakers.map { $0.lowercased() })
         let hereNames = Set(a.whereabouts.filter { $0.here != false }.map { $0.name.lowercased() }).union(commsNames)
         let lowReply = reply.lowercased()
-        let systemCue = lowReply.range(of: #"\b(computer|intercom|comm\s+speaker|pa\s+system|chime[sd]?|synthetic\s+voice|automated\s+voice)\b"#, options: .regularExpression) != nil
+        let systemCue = lowReply.range(of: #"\b(computer|ship['’]s\s+voice|two-tone\s+chirp|intercom|comm\s+speaker|overhead\s+speaker|pa\s+system|chime[sd]?|synthetic\s+voice|automated\s+voice)\b"#, options: .regularExpression) != nil
         let present = a.cast.filter { c in
             guard !c.isPlayer else { return false }
             if hereNames.contains(c.name.lowercased()) { return true }
@@ -8666,12 +8684,13 @@ final class StoryEngine {
 
     /// One tiny batched LLM call that maps every numbered spoken quote in `reply` to the exact
     /// character speaking it (e.g. `{"1":"Walter Pruitt","2":"Dolores Vega","3":"Walter Pruitt"}`).
-    /// Skipped (0 LLM calls) if the reply has no spoken quotes or fewer than two characters are present.
+    /// Skipped (0 LLM calls) if the reply has no spoken quotes or only 1 character with no external voice cue.
     private func attributeQuoteSpeakers(reply: String, adventure a: Adventure, defaultSpeaker: String) async -> [String] {
         let quotesWithCtx = VoiceCast.extractQuotesWithContext(reply)
         guard !quotesWithCtx.isEmpty else { return [] }
         let orderedPeople = Self.speakerCandidates(in: reply, adventure: a, defaultSpeaker: defaultSpeaker, commsSpeakers: commsSpeakersThisTurn)
-        guard orderedPeople.count >= 2 else {
+        let hasExternalVoice = Self.hasExternalVoiceCue(in: reply)
+        guard orderedPeople.count >= 2 || (orderedPeople.count == 1 && hasExternalVoice) else {
             let only = orderedPeople.first?.name ?? defaultSpeaker
             return Array(repeating: only, count: quotesWithCtx.count)
         }
@@ -8707,7 +8726,7 @@ final class StoryEngine {
         QUOTES:
         \(quoteLines)
 
-        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick exact names from PEOPLE, or pick "\(VoiceCast.narratorSpeakerSentinel)" if a quote is spoken by an automated/system/disembodied voice (such as a ship's computer, intercom announcement, PA system, or unnamed outsider not in PEOPLE).
+        QUESTION: Who speaks each numbered quote in STORY MOMENT? Pay close attention to the [before:] and [after:] cues—an explicit speaker tag right after a quote (like [after: "Tala calls out..."] or [after: "Oren says..."]) ALWAYS wins over whoever was mentioned before the quote—and match he/she/they pronouns to PEOPLE. Pick exact names from PEOPLE, or pick "\(VoiceCast.narratorSpeakerSentinel)" if a quote is spoken by an automated/system/disembodied voice (such as a ship's computer, intercom/yard-control announcement, PA system, recorded message playback, or unnamed outsider not in PEOPLE).
         Output ONLY one JSON object — first write 1 short sentence in "why" noting the speaker cues, THEN assign one exact name per number:
         \(exampleObj)
         The form:
