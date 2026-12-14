@@ -3713,6 +3713,69 @@ enum ReadChecks {
                                 let kl54 = led54.knowledgeGroundingLines(forSpeaker: "Signaller Jack Mercer", present: ["Signaller Jack Mercer"]).joined(separator: "\n")
                                 check(!kl54.hasPrefix("Jack knows:") && kl54.contains("200 yards short"),
                                       "WorldLedger knowledge lines must not start with '<First> knows:' prompt-echo trap: \(kl54)")
+
+                                // v55: Smart Single-Box (*action* / "quote" in both Do→Say and Say→Do orders),
+                                // confidence-gated intent JSON parsing, Say→Do Fovea.playerTurn, turnIntent GBNF,
+                                // and Gemini PlaytestPersona prompts.
+                                let fpDoSay = TurnRouter.fastParseSingleTurn("*I nod.* \"Good evening, Vesper.\"")
+                                check(fpDoSay?.did == "I nod." && fpDoSay?.said == "Good evening, Vesper." && fpDoSay?.order == .doThenSay && fpDoSay?.confidence == .high,
+                                      "fastParseSingleTurn must parse *action* \"quote\" in Do→Say order: \(String(describing: fpDoSay))")
+                                let fpSayDo = TurnRouter.fastParseSingleTurn("\"See you on the bridge.\" *I step into the lift.*")
+                                check(fpSayDo?.did == "I step into the lift." && fpSayDo?.said == "See you on the bridge." && fpSayDo?.order == .sayThenDo && fpSayDo?.confidence == .high,
+                                      "fastParseSingleTurn must parse \"quote\" *action* in Say→Do order: \(String(describing: fpSayDo))")
+                                let fpLabeled = TurnRouter.fastParseSingleTurn("Action: I pick up the crystal Say: What is on this?")
+                                check(fpLabeled?.did == "I pick up the crystal" && fpLabeled?.said == "What is on this?",
+                                      "fastParseSingleTurn must parse Action:/Say: labels: \(String(describing: fpLabeled))")
+                                let fpSpeech = TurnRouter.fastParseSingleTurn("What does the dedication plaque say?")
+                                check(fpSpeech?.did == "" && fpSpeech?.said == "What does the dedication plaque say?",
+                                      "fastParseSingleTurn must fast-path direct spoken questions: \(String(describing: fpSpeech))")
+                                let fpAction = TurnRouter.fastParseSingleTurn("I walk down to Main Engineering.")
+                                check(fpAction?.did == "I walk down to Main Engineering." && fpAction?.said == "",
+                                      "fastParseSingleTurn must fast-path pure physical actions: \(String(describing: fpAction))")
+                                check(TurnRouter.fastParseSingleTurn("I'm heading to engineering") == nil
+                                      && TurnRouter.fastParseSingleTurn("I walk over to Vesper and ask how she feels") == nil,
+                                      "fastParseSingleTurn must return nil for ambiguous or mixed turns so Gemma analyzes them")
+                                let aiLow = TurnRouter.parseSingleTurnIntent(
+                                    #"{"why":"Could be announcing intent or walking out now.","did":"I head to Main Engineering","said":"I'm heading to engineering","order":"say_then_do","confidence":"low"}"#,
+                                    originalInput: "I'm heading to engineering"
+                                )
+                                check(aiLow.confidence == .low && aiLow.order == .sayThenDo
+                                      && aiLow.formattedDisplay == "\"I'm heading to engineering\" *I head to Main Engineering*"
+                                      && aiLow.swappedToSpeech().did == "" && aiLow.swappedToAction().said == "",
+                                      "parseSingleTurnIntent must parse order, low confidence, formattedDisplay, and 1-tap swaps: \(aiLow)")
+                                let spStar = TurnRouter.splitTurn(input: "\"Goodnight.\" *I step outside.*", parts: nil)
+                                check(spStar.did == "I step outside." && spStar.said == "Goodnight.",
+                                      "TurnRouter.splitTurn must split star/quote turns in Say→Do order: \(spStar)")
+                                let foveaSayDo = Fovea.playerTurn(
+                                    input: "\"Goodnight.\" *I set my cup down.*",
+                                    parts: (did: "I set my cup down", said: "Goodnight."),
+                                    to: "Vesper",
+                                    also: "",
+                                    sayThenDo: true
+                                )
+                                check(foveaSayDo.hasPrefix("I say to Vesper: \"Goodnight.\"") && foveaSayDo.contains("Then I set my cup down."),
+                                      "Fovea.playerTurn(sayThenDo: true) must place speech before physical action: \(foveaSayDo)")
+                                check(JSONGrammar.turnIntent.contains("do_then_say") && JSONGrammar.turnIntent.contains("confidence"),
+                                      "JSONGrammar.turnIntent must define order and confidence choices")
+                                let hfPrompt = GeminiJudge.nextAutonomousMovePrompt(
+                                    storyTitle: "First Light on the Halcyon",
+                                    role: "Captain",
+                                    currentRoom: "Main Bridge",
+                                    peopleHere: ["Commander Vesper Hale"],
+                                    connectedRooms: ["Main Engineering"],
+                                    statusLine: "Guided mission",
+                                    turnInSession: 2,
+                                    lastPlayerInput: "",
+                                    lastStoryReply: "Mars glows amber on the main viewscreen.",
+                                    recentTurns: [],
+                                    elsewhereRoster: [],
+                                    objectsHere: ["dedication plaque (readable)"],
+                                    persona: .handsFreeVoice
+                                )
+                                check(hfPrompt.contains("OBJECTS IN ROOM: dedication plaque (readable)")
+                                      && hfPrompt.contains("HANDS-FREE VOICE")
+                                      && hfPrompt.contains(#"MUST be """#),
+                                      "GeminiJudge.nextAutonomousMovePrompt must include objectsHere and hands-free single-box directive")
                             }
                         }
                     }

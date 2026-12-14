@@ -1124,6 +1124,24 @@ enum JSONGrammar {
         capped("s180", 180),
         common,
     ].joined(separator: "\n")
+
+    /// Think-first Smart Single-Box intent analyzer grammar: splits one freeform typed or spoken
+    /// turn into physical `did` and spoken `said`, preserves their order, and reports confidence.
+    static let turnIntent: String = [
+        "root ::= \"{\" ws " + [
+            key("why") + " s140",
+            key("did") + " s240",
+            key("said") + " s320",
+            key("order") + " ord",
+            key("confidence") + " conf",
+        ].joined(separator: " \",\" ws ") + " ws \"}\"",
+        choice("ord", ["do_then_say", "say_then_do"]),
+        choice("conf", ["high", "medium", "low"]),
+        capped("s140", 140),
+        capped("s240", 240),
+        capped("s320", 320),
+        common,
+    ].joined(separator: "\n")
 }
 
 

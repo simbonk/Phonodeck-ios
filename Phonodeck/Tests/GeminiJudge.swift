@@ -51,6 +51,67 @@ enum GeminiJudge {
         }
     }
 
+    /// Realistic player archetypes rotated across overnight live Gemini playtests so every night
+    /// stress-tests Smart Single-Box voice dictation, deep object/memory exploration, off-script
+    /// social detours, and impatient out-of-order play.
+    enum PlaytestPersona: String, CaseIterable, Codable, Sendable {
+        case handsFreeVoice = "hands_free_voice"
+        case deepExplorer = "deep_explorer"
+        case offScriptDetour = "off_script_detour"
+        case impatientCaptain = "impatient_leader"
+
+        var label: String {
+            switch self {
+            case .handsFreeVoice: return "Hands-Free Voice"
+            case .deepExplorer: return "Deep Explorer"
+            case .offScriptDetour: return "Off-Script Detour"
+            case .impatientCaptain: return "Impatient Leader"
+            }
+        }
+
+        /// True for personas that should discover the next step organically from dialogue & props
+        /// instead of being spoon-fed the CaseBoard's `nextStepLead`.
+        var withholdsLeadHint: Bool {
+            switch self {
+            case .deepExplorer, .offScriptDetour: return true
+            case .handsFreeVoice, .impatientCaptain: return false
+            }
+        }
+
+        var directive: String {
+            switch self {
+            case .handsFreeVoice:
+                return """
+                PLAYSTYLE — HANDS-FREE VOICE (Smart Single-Box test):
+                - You are speaking into an iPhone microphone in one natural blurb per turn (no separate boxes!).
+                - Put your ENTIRE turn inside "say" and ALWAYS leave "do" as "" (empty string).
+                - Mix natural actions and speech in the same spoken sentence (e.g., "I step closer to look at the brass plaque and ask Vesper what the blank line is for", "Good evening everyone, I take a seat at the bar", "Alright, I head down to Main Engineering to check on the core", or "See you on the bridge, I walk out into the corridor").
+                - Occasionally test ambiguous phrasing like "I'm heading to engineering" or speak-then-act turns to stress-test single-box intent parsing.
+                """
+            case .deepExplorer:
+                return """
+                PLAYSTYLE — DEEP EXPLORER (Object details, lingering & long-term memory):
+                - You are curious, observant, and unhurried. Never rush through rooms.
+                - Pick up, inspect, or ask to read interesting objects listed under OBJECTS IN ROOM (especially plaques, bottles, notes, crystals, instruments).
+                - After uncovering a discovery in a room, linger 1–2 extra turns to react emotionally, ask personal follow-up questions, or share a quiet moment before moving on.
+                - Around turns 6–12, explicitly test long-term memory by bringing up an earlier confession, promise, or shared moment from a previous room (e.g., "Remember what you told me earlier?").
+                """
+            case .offScriptDetour:
+                return """
+                PLAYSTYLE — OFF-SCRIPT DETOUR (Spatial, invitation & comms edge cases):
+                - Play like a creative human who goes slightly off the rails while staying grounded in the world.
+                - Test polite invitation questions ("Would you like to step outside for a moment?") without necessarily leaving immediately, visit at least one unlisted/spontaneous spot (e.g. galley, alley, corner café, corridor) and return cleanly to the main story, try radioing or asking someone in another room if comms exist, and occasionally test gentle reality boundaries.
+                """
+            case .impatientCaptain:
+                return """
+                PLAYSTYLE — IMPATIENT LEADER (Out-of-order & early-finale stress test):
+                - You are crisp, decisive, and sometimes jump ahead of the script.
+                - Visit a connected room out of order early on, ask direct blunt questions, or try giving a final command / shortcut early to test whether characters naturally redirect you, hold boundaries, and recover smoothly once you do the groundwork.
+                """
+            }
+        }
+    }
+
     struct ArcReview: Codable, Equatable, Sendable {
         var block: Int
         var story: String
@@ -64,6 +125,10 @@ enum GeminiJudge {
         var wentRight: String
         var feltOff: String
         var topFix: String
+        /// Optional persona tag for live Gemini playtests (backward compatible with older logs).
+        var persona: String? = nil
+        /// True when this arc review was escalated to Gemini 2.5 Pro.
+        var escalatedToPro: Bool? = nil
     }
 
     /// One reactive playtester turn: grades what the on-device model just replied, decides whether
@@ -88,6 +153,7 @@ enum GeminiJudge {
     static let maxCallsKey = "geminiMaxCallsPerRun"
     static let maxBudgetDollarsKey = "geminiMaxBudgetDollars"
     static let livePlayInPlaythroughsKey = "geminiLivePlayInPlaythroughs"
+    static let includeCustomStoriesKey = "geminiIncludeCustomStories"
     static let budgetPresets: [Double] = [0.25, 0.50, 1.00, 2.00]
 
     static var apiKey: String? {
@@ -120,6 +186,12 @@ enum GeminiJudge {
     static var livePlayInPlaythroughs: Bool {
         get { UserDefaults.standard.object(forKey: livePlayInPlaythroughsKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: livePlayInPlaythroughsKey) }
+    }
+
+    /// When true, overnight tests also include the user's saved/imported `.phonodeck` stories from Library.
+    static var includeCustomStories: Bool {
+        get { UserDefaults.standard.object(forKey: includeCustomStoriesKey) as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: includeCustomStoriesKey) }
     }
 
     /// Hard overnight USD budget cap (default $1.00/night).
@@ -158,7 +230,8 @@ enum GeminiJudge {
             model: model,
             prompt: "Reply with the single word READY.",
             jsonMode: false,
-            maxOutputTokens: 32
+            maxOutputTokens: 32,
+            thinkingBudget: 0
         )
         switch res {
         case .success:
@@ -168,7 +241,10 @@ enum GeminiJudge {
         }
     }
 
-    /// Evaluates one completed playthrough arc or autonomous session like a thoughtful human playtester.
+    /// Evaluates one completed playthrough arc or autonomous session like a sharp human playtester
+    /// with full Engine X-Ray visibility (VoiceCast, shared moments, alliances, CastMap, single-box parses).
+    /// Uses Flash with thinking enabled (`thinkingBudget: 1024`) for routine reviews, and escalates to
+    /// `gemini-2.5-pro` when `escalateToPro` is true (failed checks, rough runs, or early retirements).
     @MainActor
     static func reviewArc(
         block: Int,
@@ -178,38 +254,47 @@ enum GeminiJudge {
         isGuided: Bool,
         passedChecks: Bool,
         firstIssue: String,
-        transcript: String
+        transcript: String,
+        xray: String = "",
+        persona: PlaytestPersona? = nil,
+        escalateToPro: Bool = false
     ) async -> ArcReview? {
         guard isActive, let key = apiKey else { return nil }
-        let model = selectedModel.rawValue
+        let usePro = escalateToPro
+        let model = usePro ? Model.pro.rawValue : selectedModel.rawValue
         let modeDesc = isGuided
             ? "Guided Multi-Room Adventure (sequential 3-discovery plot + climax finale, while also allowing open-wilderness room visits like going to the ship's galley or village square)"
             : "Open-Ended Experience Simulator (freeform atmosphere, living two-way conversation, spatial grounding, and spontaneous venue/outdoor transitions)"
         let checkNote = passedChecks
             ? "Deterministic code checks: ALL PASSED."
             : "Deterministic code checks: FAILED (\(firstIssue.isEmpty ? "see transcript" : firstIssue))."
-        let clippedTranscript = transcript.count > 11_000
-            ? String(transcript.prefix(4_000)) + "\n\n…[middle turns trimmed]…\n\n" + String(transcript.suffix(6_800))
+        let clippedTranscript = transcript.count > 12_500
+            ? String(transcript.prefix(4_500)) + "\n\n…[middle turns trimmed]…\n\n" + String(transcript.suffix(7_800))
             : transcript
+        let personaLine = persona.map { "\nPLAYTEST PERSONA: \($0.label)" } ?? ""
+        let xrayBlock = xray.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ""
+            : "\n\nENGINE X-RAY (internal VoiceCast, memory, alliances, CastMap & single-box intent state):\n\(String(xray.prefix(3_000)))"
 
         let prompt = """
-        You are a sharp, empathetic human playtester reviewing an automated voice-story playthrough from Phonodeck (an offline iPhone interactive audio story engine running a 4B local model).
+        You are a sharp, empathetic human playtester and story-engine critic reviewing an automated voice-story playthrough from Phonodeck (an offline iPhone interactive audio story engine running a 4B local model).
 
         STORY: \(storyTitle)
         MODE: \(modeDesc)
-        SCENARIO: \(arcID) — \(arcTitle)
+        SCENARIO: \(arcID) — \(arcTitle)\(personaLine)
         CODE CHECKS: \(checkNote)
 
         SESSION TRANSCRIPT:
-        \(clippedTranscript)
+        \(clippedTranscript)\(xrayBlock)
 
-        Judge this playthrough the way a discerning human player would—focusing on nuances deterministic checks miss:
+        Judge this playthrough across 5 concrete axes—focusing on subtle bugs deterministic checks miss:
         1. Clarity vs. Obfuscation: Was it natural to tell what was happening and what to ask/do in each room, or did moments feel either spoon-fed ("too easy") or vague/withheld ("too obfuscated")?
-        2. Pacing & Stalling: Did characters actually reveal discoveries, stop replaying already-completed steps when asked "what next?", and complete the finale cleanly, or did anyone stall, repeat themselves, or drag out the ending?
-        3. Spatial, Comms & Cast Map Grounding: Did room transitions, remote comms hails (voice-only vs. physical arrival), offscreen errands, and reality pushback feel physically grounded with no vanished or teleporting characters?
-        4. Human Warmth: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers?
+        2. Pacing & Stalling: Did characters actually reveal discoveries, stop replaying already-completed steps when asked "what next?", respect lingering/inspection turns, and complete the finale cleanly?
+        3. Spatial, Comms & Cast Map Grounding: Did room transitions, polite invitations ("would you like to step outside?"), remote comms hails, offscreen errands (one-way vs round-trip), and reality pushback feel physically grounded with no vanished or teleporting characters?
+        4. Human Warmth & Two-Way Agency: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers, without echoing player speech or narrating player actions?
+        5. Engine X-Ray (VoiceCast, Memory & Single-Box Intent): Inspect the ENGINE X-RAY — did spoken quotes map to the right characters, did shared moments/alliances record meaningful interactions, and did any single-box voice turns mis-split actions vs. dialogue?
 
-        IMPORTANT: Ignore turn generation latency / seconds in the headers (an offline iPhone 4B model naturally takes 30–120s on complex room builds, and background rebuild runs while audio plays). Do NOT lower scores or recommend "optimize inference speed"—focus 100% on narrative quality, grounding, character voices, memory, and plot logic.
+        IMPORTANT: Ignore turn generation latency / seconds in the headers (an offline iPhone 4B model naturally takes 30–120s on complex room builds, and background rebuild runs while audio plays). Do NOT lower scores or recommend "optimize inference speed"—focus 100% on narrative quality, grounding, character voices, memory, single-box intent, and plot logic.
 
         Return ONLY one JSON object matching this exact schema:
         {
@@ -217,40 +302,114 @@ enum GeminiJudge {
           "verdict": "smooth | minor_friction | rough",
           "summary": "One crisp sentence capturing how this run felt to play.",
           "went_right": "1-2 short concrete things that worked well.",
-          "felt_off": "Specific turn numbers and moments that felt unnatural, stalled, too easy, too obfuscated, or ungrounded (or 'None' if genuinely clean).",
+          "felt_off": "Specific turn numbers and moments that felt unnatural, stalled, mis-attributed a voice, dropped memory, mis-parsed single-box intent, or broke grounding (or 'None' if genuinely clean).",
           "top_fix": "Single highest-impact story/prompt/engine improvement suggested by this run (never 'optimize speed'; or 'None needed')."
         }
         """
 
-        let response = await generate(key: key, model: model, prompt: prompt, jsonMode: true, maxOutputTokens: 1400)
-        guard case .success(let text) = response else { return nil }
-        return parseReview(text, block: block, story: storyTitle, arc: arcID, model: model)
+        let response = await generate(
+            key: key,
+            model: model,
+            prompt: prompt,
+            jsonMode: true,
+            maxOutputTokens: usePro ? 2800 : 1800,
+            temperature: 0.2,
+            thinkingBudget: usePro ? nil : 1024,
+            timeoutInterval: usePro ? 90 : 50
+        )
+        let text: String
+        switch response {
+        case .success(let t):
+            text = t
+        case .failure:
+            // Graceful fallback to selectedModel if Pro temporarily errored.
+            guard usePro else { return nil }
+            let fb = await generate(key: key, model: selectedModel.rawValue, prompt: prompt, jsonMode: true, maxOutputTokens: 1600, temperature: 0.2, thinkingBudget: 1024, timeoutInterval: 50)
+            guard case .success(let t) = fb else { return nil }
+            text = t
+        }
+        guard var parsed = parseReview(text, block: block, story: storyTitle, arc: arcID, model: model) else { return nil }
+        parsed.persona = persona?.label
+        parsed.escalatedToPro = usePro ? true : nil
+        return parsed
     }
 
-    /// Runs at most ONCE at the end of an overnight run to distill all per-arc reviews into a concise
-    /// morning action list at the top of `report.md`.
-    static func synthesizeMorningTakeaways(reviews: [ArcReview], storyModel: String, suite: String) async -> String? {
+    /// Runs ONCE at the end of an overnight run on `gemini-2.5-pro` to synthesize ALL per-arc reviews,
+    /// deterministic check failure clusters, `ReadChecks` failures, and per-turn friction notes into a
+    /// ranked Morning Engineering Triage brief at the top of `report.md`.
+    static func synthesizeMorningTakeaways(
+        reviews: [ArcReview],
+        storyModel: String,
+        suite: String,
+        checkFailureDigest: String = "",
+        readCheckFailures: [String] = [],
+        minorIssueNotes: [String] = []
+    ) async -> String? {
         guard isActive, let key = apiKey, reviews.count >= 2 else { return nil }
-        let model = selectedModel.rawValue
-        let digest = reviews.prefix(20).map { r in
-            "- [b\(r.block) · \(r.story) · \(r.arc)] \(r.score)/5 (\(r.verdict)): \(r.summary) | Went right: \(r.wentRight) | Felt off: \(r.feltOff) | Fix: \(r.topFix)"
+        let sorted = reviews.sorted {
+            if $0.score != $1.score { return $0.score < $1.score }
+            return $0.block < $1.block
+        }
+        let digest = sorted.prefix(80).map { r in
+            let pTag = r.persona.map { " [\($0)]" } ?? ""
+            let proTag = r.escalatedToPro == true ? " (Pro)" : ""
+            return "- [b\(r.block) · \(r.story) · \(r.arc)\(pTag)\(proTag)] \(r.score)/5 (\(r.verdict)): \(r.summary) | Off: \(r.feltOff) | Fix: \(r.topFix)"
         }.joined(separator: "\n")
 
-        let prompt = """
-        You are summarizing an overnight iPhone playtest run of Phonodeck (on-device model: \(storyModel), suite: \(suite)).
-        Here are your per-arc playtest notes across \(reviews.count) sessions:
+        let failSection = checkFailureDigest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Deterministic check failures: None (100% pass)."
+            : "Deterministic check failure clusters:\n\(String(checkFailureDigest.prefix(2_500)))"
+        let readSection = readCheckFailures.isEmpty
+            ? "Zero-LLM ReadChecks: All passed."
+            : "Zero-LLM ReadChecks FAILED (\(readCheckFailures.count)):\n" + readCheckFailures.prefix(10).map { "- \($0)" }.joined(separator: "\n")
+        let minorSection = minorIssueNotes.isEmpty
+            ? ""
+            : "\n\nPer-turn live playtester friction notes (\(minorIssueNotes.count) total, sample):\n"
+                + minorIssueNotes.prefix(25).map { "- \($0)" }.joined(separator: "\n")
 
+        let prompt = """
+        You are the lead story-engine engineer triaging an overnight iPhone playtest run of Phonodeck (on-device model: \(storyModel), suite: \(suite)).
+        You have ALL \(reviews.count) arc reviews (sorted roughest first), deterministic check clusters, and live playtester notes:
+
+        \(failSection)
+
+        \(readSection)\(minorSection)
+
+        ALL ARC REVIEWS (\(reviews.count) total):
         \(digest)
 
-        Write 3 to 5 concise Markdown bullet points (`- **Headline:** detail`) for the developer's morning coffee read:
-        - Start with overall human-feel quality and what is working best across Guided Adventures and Open Experiences.
-        - Call out the top 1–2 recurring narrative/pacing/grounding/logic rough edges (with concrete story/arc examples). Ignore on-device generation speed/latency.
-        - End with the single highest-leverage next story or engine polish step (or confirm if the build feels ship-ready).
-        Keep it under 180 words total, direct and specific, with no preamble.
+        Write a sharp, actionable **Morning Engineering Triage** in clean Markdown (~250–400 words, no preamble):
+        1. **Overall Build Health:** 1–2 crisp sentences on human-feel quality, Guided Adventures vs. Open Experiences, and how well Smart Single-Box voice play, object inspection, and memory held up.
+        2. **Top Ranked Fixes (3 to 5 bullets, highest impact first):** Group recurring bugs cleanly and explicitly label each as `[Engine Bug]`, `[Single-Box / Voice]`, `[Story Polish]`, or `[Test Harness]` so the developer knows where to act. Cite concrete block numbers, stories, and root causes. Ignore on-device generation latency/speed.
+        3. **Next Move Today:** One decisive recommendation for what to fix first before tonight's run (or clearly state if the build is ready to ship).
         """
 
-        let response = await generate(key: key, model: model, prompt: prompt, jsonMode: false, maxOutputTokens: 1100)
-        guard case .success(let text) = response else { return nil }
+        let proResp = await generate(
+            key: key,
+            model: Model.pro.rawValue,
+            prompt: prompt,
+            jsonMode: false,
+            maxOutputTokens: 2800,
+            temperature: 0.2,
+            thinkingBudget: nil,
+            timeoutInterval: 95
+        )
+        if case .success(let text) = proResp {
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        // Fallback to selectedModel if Pro temporarily timed out or errored.
+        let fbResp = await generate(
+            key: key,
+            model: selectedModel.rawValue,
+            prompt: prompt,
+            jsonMode: false,
+            maxOutputTokens: 1600,
+            temperature: 0.2,
+            thinkingBudget: 1024,
+            timeoutInterval: 55
+        )
+        guard case .success(let text) = fbResp else { return nil }
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : cleaned
     }
@@ -313,6 +472,67 @@ enum GeminiJudge {
         )
     }
 
+    /// Builds the prompt for `nextAutonomousMove` (exposed statically for deterministic `ReadChecks`).
+    static func nextAutonomousMovePrompt(
+        storyTitle: String,
+        role: String,
+        currentRoom: String,
+        peopleHere: [String],
+        connectedRooms: [String],
+        statusLine: String,
+        turnInSession: Int,
+        lastPlayerInput: String,
+        lastStoryReply: String,
+        recentTurns: [String],
+        elsewhereRoster: [String] = [],
+        objectsHere: [String] = [],
+        persona: PlaytestPersona = .deepExplorer
+    ) -> String {
+        let recentBlock = recentTurns.isEmpty ? "" : "\nRECENT PLAYER TURNS (do NOT repeat): " + recentTurns.joined(separator: " | ")
+        let elsewhereBlock = elsewhereRoster.isEmpty ? "" : "\nELSEWHERE ON CAST MAP: " + elsewhereRoster.joined(separator: "; ")
+        let objectsBlock = objectsHere.isEmpty ? "" : "\nOBJECTS IN ROOM: " + objectsHere.prefix(12).joined(separator: ", ")
+        let prevInputBlock = lastPlayerInput.isEmpty ? "(opening scene — no player turn yet)" : lastPlayerInput
+        let moveInstruction: String = persona == .handsFreeVoice
+            ? """
+               - "do": MUST be "" (empty string) because you are testing hands-free single-box voice input.
+               - "say": 1–2 crisp natural spoken sentences reacting to the scene, combining any movement/inspection/action and speech naturally into one spoken utterance (never repeat a recent turn).
+            """
+            : """
+               - "do": short physical action (e.g. "I inspect the brass plaque.", "I head down to engineering.", "I turn to Emil.", or "" if just speaking).
+               - "say": 1–2 crisp natural spoken sentences reacting to the character or advancing the story (never repeat a recent turn).
+            """
+
+        return """
+        You are a realistic human voice playtester playing Phonodeck (an iPhone interactive audio story running a local 4B model).
+        STORY: \(storyTitle) · TURN \(turnInSession)
+        YOUR ROLE: \(role)
+        ROOM NOW: \(currentRoom)
+        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: ", "))\(objectsBlock)\(elsewhereBlock)
+        OTHER ROOMS: \(connectedRooms.isEmpty ? "(explore / outside)" : connectedRooms.joined(separator: ", "))
+        STATUS: \(statusLine)\(recentBlock)
+
+        \(persona.directive)
+
+        WHAT YOU JUST DID/SAID:
+        \(prevInputBlock)
+
+        WHAT THE ON-DEVICE MODEL JUST REPLIED:
+        \(String(lastStoryReply.suffix(1400)))
+
+        TASK (two parts in one tiny JSON):
+        1. Judge the reply above honestly:
+           - "good": grounded, natural, responds to what you did/said.
+           - "minor_issue": small prose quirk, mild repetition, ignored a detail you asked about, or slightly off beat, but still playable.
+           - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
+           Set "abort_story": true ONLY if "quality" is "broken" so the tester stops this story right away and moves on to another story.
+        2. If NOT aborting, write your next short, natural playtester move reacting directly to what the model just said:
+        \(moveInstruction)
+
+        Output ONLY one JSON object:
+        {"quality":"good | minor_issue | broken","reason":"1 short sentence if minor_issue or broken, else empty","abort_story":false,"do":"...","say":"..."}
+        """
+    }
+
     /// One compact Gemini call that both evaluates the on-device model's latest reply AND picks
     /// the next natural voice-player move (or aborts immediately if the story broke/stalled).
     @MainActor
@@ -327,50 +547,37 @@ enum GeminiJudge {
         lastPlayerInput: String,
         lastStoryReply: String,
         recentTurns: [String],
-        elsewhereRoster: [String] = []
+        elsewhereRoster: [String] = [],
+        objectsHere: [String] = [],
+        persona: PlaytestPersona = .deepExplorer
     ) async -> AutonomousMove? {
         guard isActive, let key = apiKey else { return nil }
         let model = selectedModel.rawValue
-        let recentBlock = recentTurns.isEmpty ? "" : "\nRECENT PLAYER TURNS (do NOT repeat): " + recentTurns.joined(separator: " | ")
-        let elsewhereBlock = elsewhereRoster.isEmpty ? "" : "\nELSEWHERE ON CAST MAP: " + elsewhereRoster.joined(separator: "; ")
-        let prevInputBlock = lastPlayerInput.isEmpty ? "(opening scene — no player turn yet)" : lastPlayerInput
-
-        let prompt = """
-        You are a realistic human voice playtester playing Phonodeck (an iPhone interactive audio story running a local 4B model).
-        STORY: \(storyTitle) · TURN \(turnInSession)
-        YOUR ROLE: \(role)
-        ROOM NOW: \(currentRoom)
-        PEOPLE HERE: \(peopleHere.isEmpty ? "(nobody)" : peopleHere.joined(separator: ", "))\(elsewhereBlock)
-        OTHER ROOMS: \(connectedRooms.isEmpty ? "(explore / outside)" : connectedRooms.joined(separator: ", "))
-        STATUS: \(statusLine)\(recentBlock)
-
-        WHAT YOU JUST DID/SAID:
-        \(prevInputBlock)
-
-        WHAT THE ON-DEVICE MODEL JUST REPLIED:
-        \(String(lastStoryReply.suffix(1300)))
-
-        TASK (two parts in one tiny JSON):
-        1. Judge the reply above honestly:
-           - "good": grounded, natural, responds to what you did/said.
-           - "minor_issue": small prose quirk, mild repetition, or slightly off beat, but still playable.
-           - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
-           Set "abort_story": true ONLY if "quality" is "broken" so the tester stops this story right away and moves on to another story.
-        2. If NOT aborting, write your next short, natural voice-player move reacting directly to what the model just said:
-           - "do": short physical action (e.g. "I head down to engineering.", "I turn to Emil.", or "" if just speaking).
-           - "say": 1–2 crisp natural spoken sentences reacting to the character or advancing the story (never repeat a recent turn; move to the next room when STATUS names a next step, or try a fun spontaneous detour like visiting the galley after mission complete).
-
-        Output ONLY one JSON object:
-        {"quality":"good | minor_issue | broken","reason":"1 short sentence if minor_issue or broken, else empty","abort_story":false,"do":"...","say":"..."}
-        """
+        let prompt = nextAutonomousMovePrompt(
+            storyTitle: storyTitle,
+            role: role,
+            currentRoom: currentRoom,
+            peopleHere: peopleHere,
+            connectedRooms: connectedRooms,
+            statusLine: statusLine,
+            turnInSession: turnInSession,
+            lastPlayerInput: lastPlayerInput,
+            lastStoryReply: lastStoryReply,
+            recentTurns: recentTurns,
+            elsewhereRoster: elsewhereRoster,
+            objectsHere: objectsHere,
+            persona: persona
+        )
 
         let response = await generate(
             key: key,
             model: model,
             prompt: prompt,
             jsonMode: true,
-            maxOutputTokens: 240,
-            temperature: 0.55
+            maxOutputTokens: 260,
+            temperature: 0.55,
+            thinkingBudget: 0,
+            timeoutInterval: 35
         )
         guard case .success(let text) = response else { return nil }
         return parseAutonomousMove(text)
@@ -430,14 +637,16 @@ enum GeminiJudge {
         prompt: String,
         jsonMode: Bool,
         maxOutputTokens: Int,
-        temperature: Double = 0.2
+        temperature: Double = 0.2,
+        thinkingBudget: Int? = 0,
+        timeoutInterval: TimeInterval = 45
     ) async -> Swift.Result<String, CallError> {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             return .failure(CallError(message: "Invalid Gemini endpoint URL."))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 35
+        req.timeoutInterval = timeoutInterval
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
 
@@ -445,9 +654,10 @@ enum GeminiJudge {
             "temperature": temperature,
             "maxOutputTokens": maxOutputTokens
         ]
-        // Disable hidden reasoning tokens on Flash / Flash-Lite so overnight playtests stay ~1-5¢ total.
-        if model != Model.pro.rawValue {
-            genConfig["thinkingConfig"] = ["thinkingBudget": 0]
+        // Control thinking tokens on Flash / Flash-Lite: 0 for cheap per-turn player moves,
+        // 1024 for thoughtful arc reviews. Gemini 2.5 Pro uses its built-in dynamic thinking.
+        if model != Model.pro.rawValue, let tb = thinkingBudget {
+            genConfig["thinkingConfig"] = ["thinkingBudget": tb]
         }
         if jsonMode {
             genConfig["responseMimeType"] = "application/json"

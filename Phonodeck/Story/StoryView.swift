@@ -8,8 +8,8 @@ struct StoryView: View {
     @State private var input = ""
     @State private var actionInput = ""
     @State private var sayInput = ""
-    /// Settings > Hands-free > Do, then say: keeps action and spoken dialogue cleanly separated.
-    @AppStorage("doThenSay") private var doThenSay = true
+    /// Settings > Controls & Hands-free > Separate Action & Say boxes (off = Smart Single Box).
+    @AppStorage("separateActionAndSay") private var separateActionAndSay = false
     @AppStorage("ambientSoundscape") private var ambientEnabled = true
     /// The story (the Phonodeck mark), the world (globe) and the live log, as three icons along the top.
     enum Tab: String, CaseIterable { case story, world, log }
@@ -275,13 +275,41 @@ struct StoryView: View {
     // MARK: Transcript
 
     private func playerBubble(_ text: String) -> some View {
-        Text(text)
+        Text(styledPlayerBubble(text))
             .font(.system(size: textSize))
             .foregroundStyle(Theme.fg)
             .padding(10)
             .background(Theme.you, in: RoundedRectangle(cornerRadius: 12))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 50)
+    }
+
+    private func styledPlayerBubble(_ raw: String) -> AttributedString {
+        guard raw.contains("*"),
+              let re = try? NSRegularExpression(pattern: #"\*([^*\n]+)\*"#) else {
+            return AttributedString(raw)
+        }
+        let ns = raw as NSString
+        let matches = re.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return AttributedString(raw) }
+        var result = AttributedString()
+        var cursor = 0
+        for m in matches {
+            if m.range.location > cursor {
+                let plain = ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                result += AttributedString(plain)
+            }
+            let inner = ns.substring(with: m.range(at: 1))
+            var styled = AttributedString(inner)
+            styled.font = .system(size: textSize).italic()
+            styled.foregroundColor = Theme.fg.opacity(0.82)
+            result += styled
+            cursor = m.range.location + m.range.length
+        }
+        if cursor < ns.length {
+            result += AttributedString(ns.substring(from: cursor))
+        }
+        return result
     }
 
     private func transcript(_ a: Adventure) -> some View {
@@ -441,6 +469,19 @@ struct StoryView: View {
         VStack(spacing: 8) {
             if engine.handsFree { handsFreeStatus }
             if let e = dictation.error { Text(e).font(.footnote).foregroundStyle(Theme.warn) }
+            if engine.analyzingIntent {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking action vs. speech…")
+                        .font(.caption)
+                        .foregroundStyle(Theme.dim)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+            }
+            if let pending = engine.pendingIntent {
+                intentClarificationCard(pending)
+            }
             if splitTyping {
                 targetStrip(a)
                 unifiedInputCard
@@ -448,7 +489,13 @@ struct StoryView: View {
                 if !engine.handsFree {
                     targetStrip(a)
                 }
-                TextField(engine.handsFree ? "Say \"\(Dictation.sendPhrase)\" to send" : "What do you do or say?", text: $input, axis: .vertical)
+                TextField(
+                    engine.handsFree
+                        ? "Say \"\(Dictation.sendPhrase)\" to send"
+                        : "Do or say anything… (*action* \"speech\")",
+                    text: $input,
+                    axis: .vertical
+                )
                     .lineLimit(1...5)
                     .focused($focused, equals: .single)
                     .submitLabel(.send)
@@ -502,6 +549,107 @@ struct StoryView: View {
         .background(Theme.bg.overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) })
     }
 
+    /// Calm inline check-in shown ONLY when a single-box turn is genuinely ambiguous (`confidence == .low`),
+    /// letting the player confirm, flip to pure speech/action in one tap, or edit `*action* "quote"` directly.
+    private func intentClarificationCard(_ intent: TurnRouter.ParsedTurnIntent) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                Text("Quick check — is this what you meant?")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.fg)
+                Spacer(minLength: 4)
+                Button {
+                    _ = engine.cancelPendingIntent()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.dim)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss check")
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                if intent.order == .sayThenDo {
+                    if intent.hasSaid { intentRow(icon: "quote.bubble", label: "\"\(intent.said)\"", italic: false) }
+                    if intent.hasDid { intentRow(icon: "figure.walk", label: intent.did, italic: true) }
+                } else {
+                    if intent.hasDid { intentRow(icon: "figure.walk", label: intent.did, italic: true) }
+                    if intent.hasSaid { intentRow(icon: "quote.bubble", label: "\"\(intent.said)\"", italic: false) }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bg.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Button {
+                        ComputerSounds.shared.play(.sent)
+                        engine.confirmPendingIntent(intent)
+                    } label: {
+                        Text("Yes, send").font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(Theme.accent)
+                    .foregroundStyle(Theme.onAccent)
+
+                    if intent.hasDid {
+                        Button {
+                            ComputerSounds.shared.play(.sent)
+                            engine.confirmPendingIntent(intent.swappedToSpeech())
+                        } label: {
+                            Text("Just say it").font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if intent.hasSaid {
+                        Button {
+                            ComputerSounds.shared.play(.sent)
+                            engine.confirmPendingIntent(intent.swappedToAction())
+                        } label: {
+                            Text("Just do it").font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Button {
+                        input = engine.cancelPendingIntent()
+                        focused = .single
+                    } label: {
+                        Text("Edit").font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(10)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.45), lineWidth: 1))
+    }
+
+    private func intentRow(icon: String, label: String, italic: Bool) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(Theme.accent)
+                .frame(width: 14, alignment: .center)
+                .padding(.top, 2)
+            Text(label)
+                .font(.subheadline)
+                .italic(italic)
+                .foregroundStyle(italic ? Theme.fg.opacity(0.85) : Theme.fg)
+        }
+    }
+
     /// Subtle live strip above the composer showing who you're facing, letting you turn to anyone
     /// else in the room, or radio teammates reachable on local ship/facility comms with one tap.
     @ViewBuilder
@@ -512,7 +660,10 @@ struct StoryView: View {
             let activeNames = Set(here.filter { $0.engaged == true }.map { $0.name.lowercased() })
             let singleActive = activeNames.count == 1
             let trimmedAction = actionInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let isRadioAction = trimmedAction.lowercased().hasPrefix("i radio ")
+            let trimmedSingle = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isRadioAction = splitTyping
+                ? trimmedAction.lowercased().hasPrefix("i radio ")
+                : (trimmedSingle.lowercased().hasPrefix("*i radio ") || trimmedSingle.lowercased().hasPrefix("i radio "))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(here, id: \.name) { w in
@@ -534,8 +685,11 @@ struct StoryView: View {
                                 }
                                 focused = .say
                             } else {
-                                if !(isEngaged && singleActive) {
-                                    input = "I turn to \(target). "
+                                let stripped = stripLeadingTargetPrefix(from: input)
+                                if isEngaged && singleActive {
+                                    input = stripped
+                                } else {
+                                    input = "*I turn to \(target)* " + stripped
                                 }
                                 focused = .single
                             }
@@ -570,14 +724,16 @@ struct StoryView: View {
                         let radioCmd = "I radio " + label
                         let isSelected = splitTyping
                             ? trimmedAction.caseInsensitiveCompare(radioCmd) == .orderedSame
-                            : input.lowercased().hasPrefix("i radio " + label.lowercased())
+                            : (trimmedSingle.lowercased().hasPrefix("*i radio " + label.lowercased() + "*")
+                               || trimmedSingle.lowercased().hasPrefix("i radio " + label.lowercased()))
                         let roomHint = w.place?.roomName ?? w.leftAt ?? ""
                         Button {
                             if splitTyping {
                                 actionInput = isSelected ? "" : radioCmd
                                 focused = .say
                             } else {
-                                input = isSelected ? "" : "\(radioCmd): "
+                                let stripped = stripLeadingTargetPrefix(from: input)
+                                input = isSelected ? stripped : "*\(radioCmd)* " + stripped
                                 focused = .single
                             }
                         } label: {
@@ -602,6 +758,11 @@ struct StoryView: View {
                 }
             }
         }
+    }
+
+    private func stripLeadingTargetPrefix(from raw: String) -> String {
+        let pat = #"^(?:\*I (?:turn to|radio) [^*\n]+\*\s*|I (?:turn to|radio) [^.\n:]+[.:]?\s*)"#
+        return raw.replacingOccurrences(of: pat, with: "", options: [.regularExpression, .caseInsensitive])
     }
 
     /// Calm, unified single-card composer with an optional Action line above the primary Say line:
@@ -672,7 +833,7 @@ struct StoryView: View {
     }
 
     /// Typed mode with Action + Say cleanly separated in one card (hands-free keeps its own voice chirps).
-    private var splitTyping: Bool { doThenSay && !engine.handsFree }
+    private var splitTyping: Bool { separateActionAndSay && !engine.handsFree }
 
     private var hasSplitText: Bool {
         !actionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -713,7 +874,9 @@ struct StoryView: View {
     @ViewBuilder
     private var handsFreeStatus: some View {
         Group {
-            if engine.busy && !app.narrator.playing {
+            if engine.analyzingIntent {
+                HStack(spacing: 8) { HoloCore(size: 18); Text("Reading your turn…") }
+            } else if engine.busy && !app.narrator.playing {
                 HStack(spacing: 8) { HoloCore(size: 18); Text("Preparing reply…") }
             } else if (app.narrator.preparing || app.narrator.speaking) && !app.narrator.playing {
                 HStack(spacing: 8) { HoloCore(size: 18); Text("Preparing voice…") }
@@ -725,6 +888,8 @@ struct StoryView: View {
             } else if dictation.listening {
                 if dictation.transcribing {
                     Text("Transcribing…")
+                } else if engine.pendingIntent != nil {
+                    Text("Say \"yes\", \"as speech\", \"as action\", or \"cancel\"")
                 } else if StoryEngine.doThenSay {
                     HStack(spacing: 6) {
                         Text(engine.saying ? "2/2 Say" : "1/2 Action")

@@ -687,7 +687,8 @@ enum Fovea {
     /// while leaving, whereas combined action+speech turns ("I walk to X. 'Ray, ...'") arrive first
     /// and speak directly to the person in the new room.
     static func playerTurn(input: String, parts: (did: String, said: String)?, to: String, also: String,
-                           arrivedFrom: String = "", arrivedTo: String = "", commsTo: String = "") -> String {
+                           arrivedFrom: String = "", arrivedTo: String = "", commsTo: String = "",
+                           sayThenDo: Bool = false) -> String {
         if !arrivedTo.isEmpty {
             let did = (parts?.did ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let said = (parts?.said ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -698,6 +699,10 @@ enum Fovea {
                 if did.isEmpty {
                     // Pure spoken move (e.g. "All right, everyone, to the galley!"): spoken before/while moving.
                     return "\(leavePrefix) after saying \"\(cleanSaid)\", I arrive at \(arrivedTo)\(meetTarget)."
+                }
+                if sayThenDo {
+                    // Speech happened BEFORE moving ("See you on the bridge." *I take the turbolift up*).
+                    return "\(leavePrefix) after saying \"\(cleanSaid)\" (\(did)), I arrive at \(arrivedTo)\(meetTarget)."
                 }
                 // Combined action + speech ("I walk to EECOM... 'Ray, can we hold...'"): arrive first, then speak in the new room.
                 if !meetTarget.isEmpty {
@@ -712,10 +717,23 @@ enum Fovea {
         if let p = parts {
             let did = p.did.trimmingCharacters(in: .whitespacesAndNewlines)
             let said = p.said.trimmingCharacters(in: .whitespacesAndNewlines)
-            var out: [String] = []
-            if !did.isEmpty {
-                out.append(did.hasSuffix(".") || did.hasSuffix("!") || did.hasSuffix("?") ? did : did + ".")
+            let didSentence = did.isEmpty ? "" : (did.hasSuffix(".") || did.hasSuffix("!") || did.hasSuffix("?") ? did : did + ".")
+            func saySentence(lead: String) -> String {
+                if !commsTo.isEmpty {
+                    return "\(lead) over the comm link to \(commsTo), I say: \"" + said.replacingOccurrences(of: "\"", with: "'") + "\""
+                }
+                let target = also.isEmpty || to.isEmpty ? to : to + " and " + also
+                return lead + (target.isEmpty ? "" : " to " + target) + ": \"" + said.replacingOccurrences(of: "\"", with: "'") + "\""
             }
+            if sayThenDo && !did.isEmpty && !said.isEmpty {
+                let first = commsTo.isEmpty
+                    ? saySentence(lead: "I say")
+                    : "Over the comm link to \(commsTo), I say: \"" + said.replacingOccurrences(of: "\"", with: "'") + "\""
+                let second = didSentence.lowercased().hasPrefix("then ") ? didSentence : "Then " + didSentence
+                return first + " " + second
+            }
+            var out: [String] = []
+            if !didSentence.isEmpty { out.append(didSentence) }
             if !said.isEmpty {
                 if !commsTo.isEmpty {
                     let lead = out.isEmpty ? "Over the comm link to \(commsTo), I say" : "Then over the comm link to \(commsTo), I say"

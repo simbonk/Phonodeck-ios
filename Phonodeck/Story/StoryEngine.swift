@@ -387,6 +387,8 @@ final class StoryEngine {
         dictation.stop()
         streaming = ""
         pendingInput = nil
+        pendingIntent = nil
+        analyzingIntent = false
         busy = false
         building = false
         resuming = false
@@ -413,14 +415,14 @@ final class StoryEngine {
 
     private func listenIfReady() {
         guard handsFree, let a = adventure, !a.ended, !busy, !dictation.listening, !narrator.speaking, !narrator.preparing else { return }
-        let two = Self.doThenSay
+        let two = Self.doThenSay && pendingIntent == nil
         let cue: ComputerSounds.Cue = two && saying ? .say : .listen
         Task { await dictation.start(cue: cue, allowEmpty: two) }
     }
 
-    /// Settings > Hands-free > Do, then say (on unless turned off): each spoken turn comes in two
-    /// parts, each with its own chirp. First what you do, then what you say.
-    static var doThenSay: Bool { UserDefaults.standard.object(forKey: "doThenSay") as? Bool ?? true }
+    /// Settings > Controls & Hands-free > Separate Action & Say boxes (off by default: Smart Single Box
+    /// lets you type or speak naturally in one box, or use `*action*` / `"quote"` in either order).
+    static var doThenSay: Bool { UserDefaults.standard.object(forKey: "separateActionAndSay") as? Bool ?? false }
     /// Hands-free, between the two parts: what you do has been heard; now what you say.
     private(set) var saying = false
     private var didPart = ""
@@ -429,13 +431,67 @@ final class StoryEngine {
     /// they said aloud (words to the person they face, never an action).
     private var pendingParts: (did: String, said: String)?
     private var partsThisTurn: (did: String, said: String)?
+    private var pendingSayThenDo = false
+    private var sayThenDoThisTurn = false
 
-    /// What the microphone heard, hands-free. With Do, then say, the first part is held and the
-    /// microphone opens again (a different chirp) for the words; then both go as one turn, the
-    /// action plainly and the words in quotes, so it is clear which is which.
+    /// Smart Single-Box low-confidence intent waiting for a 1-tap or voice check-in before running.
+    private(set) var pendingIntent: TurnRouter.ParsedTurnIntent? = nil
+    /// True during the brief ~1s Gemma intent check on an ambiguous single-box turn.
+    private(set) var analyzingIntent = false
+    /// Automated overnight tests set this `true` so low-confidence single-box parses proceed without blocking UI.
+    var suppressIntentConfirmation = false
+    /// Compact diagnostic note from the last turn's single-box parse (included in Live Log & overnight X-Ray).
+    private(set) var lastTurnIntentNote = ""
+    /// Compact diagnostic summary of the last turn's VoiceCast quote speaker attributions.
+    private(set) var lastTurnVoiceSummary = ""
+
+    /// Confirms the pending low-confidence single-box parse (optionally overridden by a 1-tap swap) and runs the turn.
+    func confirmPendingIntent(_ override: TurnRouter.ParsedTurnIntent? = nil) {
+        guard let intent = override ?? pendingIntent, !busy, adventure?.ended == false else { return }
+        pendingIntent = nil
+        pendingParts = (intent.did, intent.said)
+        pendingSayThenDo = (intent.order == .sayThenDo)
+        lastTurnIntentNote = "ai:confirmed(\(intent.order.rawValue)) did=\(intent.hasDid) said=\(intent.hasSaid)"
+        send(intent.engineInput)
+    }
+
+    /// Dismisses the pending clarification card and hands back `*action* "quote"` so the player can edit directly.
+    @discardableResult
+    func cancelPendingIntent() -> String {
+        let text = pendingIntent?.formattedDisplay ?? ""
+        pendingIntent = nil
+        return text
+    }
+
+    /// What the microphone heard, hands-free. Supports both Smart Single-Box (including voice
+    /// confirmation of a low-confidence intent card) and optional two-step Do-then-Say mode.
     func heard(_ text: String) {
-        guard handsFree, Self.doThenSay else { send(text.trimmingCharacters(in: .whitespacesAndNewlines)); return }
-        part(text)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let pending = pendingIntent {
+            let low = trimmed.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            if ["yes", "yeah", "yep", "send", "send it", "go ahead", "correct", "right", "ok", "okay", "sure", "confirm"].contains(low) {
+                confirmPendingIntent(pending)
+                return
+            }
+            if ["as speech", "speech", "say it", "just say it", "quote", "spoken", "dialogue"].contains(low) {
+                confirmPendingIntent(pending.swappedToSpeech())
+                return
+            }
+            if ["as action", "action", "do it", "just do it", "physical", "move"].contains(low) {
+                confirmPendingIntent(pending.swappedToAction())
+                return
+            }
+            if ["no", "nope", "cancel", "never mind", "nevermind", "edit", "stop"].contains(low) {
+                _ = cancelPendingIntent()
+                dictation.clear()
+                if handsFree { listenIfReady() }
+                return
+            }
+            // Any brand-new spoken sentence replaces the pending confirmation naturally.
+            pendingIntent = nil
+        }
+        guard handsFree, Self.doThenSay else { send(trimmed); return }
+        part(trimmed)
     }
 
     /// What the player has said they do, held while they give their words.
@@ -478,6 +534,7 @@ final class StoryEngine {
         if !words.isEmpty { turn += (turn.isEmpty ? "I say: \"" : " Then I say: \"") + words + "\"" }
         if turn.isEmpty { dictation.clear(); if handsFree { listenIfReady() }; return }
         pendingParts = (act, words)
+        pendingSayThenDo = false
         send(turn)
     }
 
@@ -493,7 +550,9 @@ final class StoryEngine {
         guard !turn.isEmpty else { return }
         saying = false
         didPart = ""
+        pendingIntent = nil
         pendingParts = (act, words)
+        pendingSayThenDo = false
         send(turn)
     }
 
@@ -1742,29 +1801,103 @@ final class StoryEngine {
         dictation.stop()
         dictation.clear()
         restoredInput = nil
+        pendingIntent = nil
         if Self.soundsLikeCrisis(input) { showSupport = true }
+
+        // If parts were already split (Separate Action & Say boxes, two-step hands-free, or
+        // confirmed intent card), proceed straight to the turn. Otherwise run Smart Single-Box
+        // parsing: 0 ms deterministic fast-path first, escalating to the local model ONLY when
+        // mixed or genuinely ambiguous.
+        let needsAIAnalysis: Bool
+        var preparedInput = input
+        if pendingParts != nil {
+            needsAIAnalysis = false
+            if lastTurnIntentNote.isEmpty { lastTurnIntentNote = "split:explicit" }
+        } else if let fast = TurnRouter.fastParseSingleTurn(input) {
+            needsAIAnalysis = false
+            pendingParts = (fast.did, fast.said)
+            pendingSayThenDo = (fast.order == .sayThenDo)
+            preparedInput = fast.engineInput
+            lastTurnIntentNote = "fast:\(fast.confidence.rawValue)(\(fast.order.rawValue)) did=\(fast.hasDid) said=\(fast.hasSaid)"
+            trace("CODE", "Single-box fast parse → \(fast.formattedDisplay) [\(fast.reason)]")
+        } else {
+            needsAIAnalysis = true
+        }
+
         busy = true
-        pendingInput = input   // shown at once, while the Game Master finishes its review
+        if !needsAIAnalysis {
+            pendingInput = preparedInput   // shown at once, while the Game Master finishes its review
+        } else {
+            analyzingIntent = true
+            stage = "Reading your turn"
+        }
         currentTask = Task {
+            var turnInput = preparedInput
+            var pausedForConfirm = false
             defer {
                 busy = false
+                analyzingIntent = false
                 pendingInput = nil
-                // Race-free auto-resume: if the app already returned to foreground while `runTurn`
-                // was unwinding an `LLMError.interrupted`, resume right now.
-                if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                if pausedForConfirm {
+                    stage = ""
+                    if handsFree {
+                        Task { @MainActor in self.listenIfReady() }
+                    }
+                } else if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                    // Race-free auto-resume: if the app already returned to foreground while `runTurn`
+                    // was unwinding an `LLMError.interrupted`, resume right now.
                     Task { @MainActor in self.resumeAfterBackground() }
                 }
             }
-            await runTurn(input: input, hidden: false)
+            if needsAIAnalysis {
+                let intent = await analyzeSingleTurn(input, in: a)
+                analyzingIntent = false
+                guard !Task.isCancelled else {
+                    restoredInput = input
+                    return
+                }
+                lastTurnIntentNote = "ai:\(intent.confidence.rawValue)(\(intent.order.rawValue)) did=\(intent.hasDid) said=\(intent.hasSaid)"
+                trace("CODE", "Single-box AI parse [\(intent.confidence.rawValue)] → \(intent.formattedDisplay)" + (intent.reason.isEmpty ? "" : " (\(intent.reason))"))
+                if intent.confidence == .low && !suppressIntentConfirmation {
+                    pendingIntent = intent
+                    pausedForConfirm = true
+                    return
+                }
+                pendingParts = (intent.did, intent.said)
+                pendingSayThenDo = (intent.order == .sayThenDo)
+                turnInput = intent.engineInput
+                pendingInput = turnInput
+            }
+            await runTurn(input: turnInput, hidden: false)
             // If a user-visible turn cancelled or rolled back without queuing an auto-resume,
             // log why and hand their message back to the composer so dictated text is never lost.
             if let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
                 if Task.isCancelled {
                     trace("FLAGGED", "Turn cancelled before reply — restored your message to the composer")
                 }
-                restoredInput = input
+                restoredInput = turnInput
             }
         }
+    }
+
+    /// Tiny context-aware local LLM call used ONLY when a single-box turn mixes narration + speech
+    /// or has genuinely ambiguous phrasing (e.g. `"I'm heading to engineering"`).
+    private func analyzeSingleTurn(_ input: String, in a: Adventure) async -> TurnRouter.ParsedTurnIntent {
+        let lastGM = a.transcript.last(where: { $0.role == .gm })?.text ?? ""
+        let q = TurnRouter.singleTurnIntentPrompt(in: a, input: input, lastReply: lastGM)
+        let q0 = Date()
+        let raw = (try? await llm.complete(
+            system: nil,
+            prompt: q,
+            options: .init(
+                maxTokens: 150,
+                temperature: 0.05,
+                repetitionPenalty: 1.0,
+                grammar: JSONGrammar.turnIntent
+            )
+        )) ?? ""
+        noteQ("turn", "Single-box intent split", raw, since: q0)
+        return TurnRouter.parseSingleTurnIntent(raw, originalInput: input)
     }
 
     /// Words that may mean the player themselves is thinking of suicide or self-harm (not a
@@ -1886,7 +2019,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-14-ai-polish-v54"
+    static let build = "build 2026-12-14-ai-polish-v55"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -3247,6 +3380,9 @@ final class StoryEngine {
         guard var a = adventure else { return }
         partsThisTurn = hidden ? nil : pendingParts
         pendingParts = nil
+        sayThenDoThisTurn = hidden ? false : pendingSayThenDo
+        pendingSayThenDo = false
+        lastTurnVoiceSummary = ""
         // The first turn the player plays: what is on file now is the core lore.
         if !hidden, a.coreFacts.isEmpty, !a.facts.isEmpty {
             a.coreFacts = a.facts
@@ -4698,7 +4834,8 @@ final class StoryEngine {
                 also: alsoTo,
                 arrivedFrom: arrivedNow ? placeBeforeTurn : "",
                 arrivedTo: arrivedNow ? a.location : "",
-                commsTo: commsToThisTurn
+                commsTo: commsToThisTurn,
+                sayThenDo: sayThenDoThisTurn
             )
             roomSent = sceneCtx.components(separatedBy: "\n").filter { $0.hasPrefix("When and where:") || $0.hasPrefix("The room:") || $0.hasPrefix("You are ") || $0.hasPrefix("In view") }
             let shown: String = talk ? "conversation with " + (read?.to ?? "them") + (alsoTo.isEmpty ? "" : " and " + alsoTo) + " (light grid anchor)" : kept.isEmpty ? "room and who you face" : kept.map { Fovea.clip($0.text, 50) }.joined(separator: "; ")
@@ -8804,6 +8941,11 @@ final class StoryEngine {
             }
             resolved.append(matched)
         }
+        let pairs = zip(quotesWithCtx.prefix(6), resolved.prefix(6)).map { q, spk in
+            let who = spk.isEmpty ? "default" : Cards.first(spk)
+            return "\(who): \"\(clip(q.quote, 36))\""
+        }
+        lastTurnVoiceSummary = pairs.joined(separator: " | ")
         return resolved
     }
 

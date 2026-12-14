@@ -83,7 +83,7 @@ enum TestReport {
                 out.append("")
             }
             if !takeaways.isEmpty {
-                out.append("### Morning Takeaways")
+                out.append("### Morning Engineering Triage")
                 out.append("")
                 out.append(takeaways)
                 out.append("")
@@ -96,7 +96,9 @@ enum TestReport {
                     return $0.block < $1.block
                 }
                 for r in sortedReviews {
-                    out.append("#### b\(r.block) · \(r.story) · `\(r.arc)` — \(r.score)/5 (\(r.verdict))")
+                    let tags = [r.persona, r.escalatedToPro == true ? "Pro" : nil].compactMap { $0 }
+                    let tagStr = tags.isEmpty ? "" : " [" + tags.joined(separator: " · ") + "]"
+                    out.append("#### b\(r.block) · \(r.story) · `\(r.arc)`\(tagStr) — \(r.score)/5 (\(r.verdict))")
                     out.append("- **Summary:** \(r.summary)")
                     out.append("- **Went right:** \(r.wentRight)")
                     out.append("- **Felt off:** \(r.feltOff)")

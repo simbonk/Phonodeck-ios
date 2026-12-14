@@ -9,7 +9,7 @@ struct SettingsView: View {
     @AppStorage("computerSounds") private var computerSounds = true
     @AppStorage("multiVoiceCast") private var multiVoiceCast = true
     @AppStorage("ambientSoundscape") private var ambientSoundscape = true
-    @AppStorage("doThenSay") private var doThenSay = true
+    @AppStorage("separateActionAndSay") private var separateActionAndSay = false
     @AppStorage("showWelcomeOnLaunch") private var showWelcomeOnLaunch = false
     @AppStorage(TurnRoutingMode.storageKey) private var turnRoutingMode = TurnRoutingMode.auto.rawValue
     @AppStorage(Reading.textSizeKey) private var textSize: Double = Reading.defaultTextSize
@@ -90,7 +90,7 @@ struct SettingsView: View {
         }
 
         Section {
-            Toggle("Two-step turns (Do, then say)", isOn: $doThenSay)
+            Toggle("Separate Action & Say boxes", isOn: $separateActionAndSay)
             LabeledContent("Send phrase") {
                 HStack(spacing: 8) {
                     TextField("make it so", text: $sendPhrase)
@@ -109,7 +109,7 @@ struct SettingsView: View {
         } header: {
             Text("Controls & Hands-free")
         } footer: {
-            Text("Two-step turns splits each turn into what you do followed by what you say (typed or spoken; say \"nothing\" or press return on an empty box to skip either step).\n\nIn hands-free mode, say \"\(Dictation.sendPhrase)\" to send your turn. Sound cues play a soft chirp when listening starts, when \"\(Dictation.sendPhrase)\" is heard, and while Phonodeck thinks.")
+            Text("By default, one smart box handles both actions and speech in any order — write naturally, or use *stars* for actions and \"quotes\" for dialogue. If a line is genuinely ambiguous, Phonodeck checks in before sending. Turn on Separate Action & Say boxes if you prefer two dedicated fields (and two-step hands-free prompts).\n\nIn hands-free mode, say \"\(Dictation.sendPhrase)\" to send your turn. Sound cues play a soft chirp when listening starts, when \"\(Dictation.sendPhrase)\" is heard, and while Phonodeck thinks.")
         }
 
         Section {

@@ -208,10 +208,69 @@ enum TurnRouter {
         return nil
     }
 
-    // MARK: - Clean Action / Speech Separation
+    // MARK: - Clean Action / Speech Separation & Smart Single-Box Intent
+
+    /// Structured result of parsing a single-box typed or voice turn into physical action (`did`)
+    /// and spoken dialogue (`said`), preserving natural sequence (`do_then_say` vs `say_then_do`)
+    /// and confidence so `StoryView` only asks for confirmation when genuinely ambiguous.
+    struct ParsedTurnIntent: Equatable, Sendable {
+        enum Order: String, Equatable, Sendable {
+            case doThenSay = "do_then_say"
+            case sayThenDo = "say_then_do"
+        }
+        enum Confidence: String, Equatable, Sendable {
+            case high
+            case medium
+            case low
+        }
+
+        var raw: String
+        var did: String
+        var said: String
+        var order: Order = .doThenSay
+        var confidence: Confidence = .high
+        var reason: String = ""
+        var usedAI: Bool = false
+
+        var hasDid: Bool { !did.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var hasSaid: Bool { !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        /// Clean `*action*` / `"quote"` representation shown in bubbles, confirmation cards, and edit restore.
+        var formattedDisplay: String {
+            let d = did.trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = said.trimmingCharacters(in: CharacterSet(charactersIn: "\"“” \n\t"))
+            if d.isEmpty && s.isEmpty { return raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if d.isEmpty { return "\"\(s)\"" }
+            if s.isEmpty { return "*\(d)*" }
+            switch order {
+            case .doThenSay: return "*\(d)* \"\(s)\""
+            case .sayThenDo: return "\"\(s)\" *\(d)*"
+            }
+        }
+
+        /// String handed to `StoryEngine.runTurn` and stored in the transcript.
+        var engineInput: String { formattedDisplay }
+
+        /// 1-tap swap: treat the entire original message as spoken dialogue.
+        func swappedToSpeech() -> ParsedTurnIntent {
+            let clean = raw
+                .replacingOccurrences(of: "*", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“” \n\t"))
+            return ParsedTurnIntent(raw: raw, did: "", said: clean.isEmpty ? raw : clean, order: .doThenSay, confidence: .high, reason: "Confirmed as speech", usedAI: usedAI)
+        }
+
+        /// 1-tap swap: treat the entire original message as a silent physical action.
+        func swappedToAction() -> ParsedTurnIntent {
+            let clean = raw
+                .replacingOccurrences(of: "*", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“” \n\t"))
+            return ParsedTurnIntent(raw: raw, did: clean.isEmpty ? raw : clean, said: "", order: .doThenSay, confidence: .high, reason: "Confirmed as action", usedAI: usedAI)
+        }
+    }
 
     /// Splits a player turn into physical `did` (action) and spoken `said` (dialogue) using
-    /// `partsThisTurn` when available, or Phonodeck's `" Then I say: "` / `"I say: "` framing.
+    /// `partsThisTurn` when available, Phonodeck's `" Then I say: "` / `"I say: "` framing,
+    /// or Smart Single-Box `*action*` / `"quote"` syntax in either order.
     static func splitTurn(input: String, parts: (did: String, said: String)?) -> (did: String, said: String) {
         if let p = parts {
             let d = p.did.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,7 +288,225 @@ enum TurnRouter {
             let s = String(raw.dropFirst(6)).trimmingCharacters(in: trimQ)
             return ("", s)
         }
+        if let explicit = parseExplicitStarQuoteTurn(raw) {
+            return (explicit.did, explicit.said)
+        }
         return (raw, "")
+    }
+
+    /// Parses explicit `*action*` and/or `"quote"` syntax in either order (`*do* "say"` or `"say" *do*`).
+    /// Returns `nil` if the input does not use explicit star/quote framing (or mixes quotes with unstarred prose).
+    private static func parseExplicitStarQuoteTurn(_ raw: String) -> ParsedTurnIntent? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let trimQ = CharacterSet(charactersIn: "\"“” \n\t")
+        let trimStar = CharacterSet(charactersIn: "* \n\t")
+
+        // 1. Explicit *...* star spans (e.g. "*I nod.* \"Hello.\"", "\"Hello.\" *I nod.*", "*I sit down.*")
+        let starPattern = #"\*([^*\n]+)\*"#
+        if let starRe = try? NSRegularExpression(pattern: starPattern) {
+            let ns = trimmed as NSString
+            let matches = starRe.matches(in: trimmed, range: NSRange(location: 0, length: ns.length))
+            if !matches.isEmpty {
+                var didParts: [String] = []
+                var firstStarLoc = Int.max
+                var remainder = trimmed
+                for m in matches {
+                    firstStarLoc = min(firstStarLoc, m.range.location)
+                    let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: trimStar)
+                    if !inner.isEmpty { didParts.append(inner) }
+                }
+                for m in matches.reversed() {
+                    if let swiftRange = Range(m.range, in: remainder) {
+                        remainder.replaceSubrange(swiftRange, with: " ")
+                    }
+                }
+                let cleanedRem = remainder
+                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t\"“”"))
+                let did = didParts.joined(separator: " ")
+                let said = cleanedRem.trimmingCharacters(in: trimQ)
+                guard !did.isEmpty || !said.isEmpty else { return nil }
+                // Determine natural order: did spoken words appear before the first *action*?
+                var order: ParsedTurnIntent.Order = .doThenSay
+                if !said.isEmpty, firstStarLoc > 0 {
+                    let prefixBeforeStar = ns.substring(to: firstStarLoc).trimmingCharacters(in: CharacterSet(charactersIn: " \n\t"))
+                    if !prefixBeforeStar.isEmpty { order = .sayThenDo }
+                }
+                return ParsedTurnIntent(raw: trimmed, did: did, said: said, order: order, confidence: .high, reason: "Explicit *action* formatting", usedAI: false)
+            }
+        }
+
+        // 2. Purely wrapped in quotes ("Good evening, Commander.") with no unquoted text outside.
+        let quotePairs: [(Character, Character)] = [("\"", "\""), ("“", "”")]
+        for (openQ, closeQ) in quotePairs {
+            if trimmed.first == openQ, trimmed.last == closeQ, trimmed.count >= 3 {
+                let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inner.isEmpty, !inner.contains(openQ), !inner.contains(closeQ) {
+                    return ParsedTurnIntent(raw: trimmed, did: "", said: inner, order: .doThenSay, confidence: .high, reason: "Explicit quoted speech", usedAI: false)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 0 ms deterministic fast-path for Smart Single-Box turns.
+    /// Returns a high-confidence `ParsedTurnIntent` when intent is unmistakable (explicit `*action*`/`"quote"`,
+    /// `Action:`/`Say:` prefixes, clearly pure speech, or clearly pure physical action).
+    /// Returns `nil` for mixed narration+speech or genuinely ambiguous phrasing (e.g. `"I'm heading to engineering"`)
+    /// so `StoryEngine` hands it to the on-device intent analyzer.
+    static func fastParseSingleTurn(_ raw: String) -> ParsedTurnIntent? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let trimQ = CharacterSet(charactersIn: "\"“” \n\t")
+
+        // 1. Explicit *action* / "quote" syntax (supports both Do→Say and Say→Do)
+        if let explicit = parseExplicitStarQuoteTurn(trimmed) {
+            return explicit
+        }
+
+        // 2. Explicit legacy / labeled prefixes ("Action: ... Say: ...", "I say: ...", "... Then I say: ...")
+        if let r = trimmed.range(of: " Then I say:", options: .caseInsensitive) {
+            let d = String(trimmed[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = String(trimmed[r.upperBound...]).trimmingCharacters(in: trimQ)
+            return ParsedTurnIntent(raw: trimmed, did: d, said: s, order: .doThenSay, confidence: .high, reason: "Explicit Then I say", usedAI: false)
+        }
+        if trimmed.lowercased().hasPrefix("i say:") {
+            let s = String(trimmed.dropFirst(6)).trimmingCharacters(in: trimQ)
+            return ParsedTurnIntent(raw: trimmed, did: "", said: s, order: .doThenSay, confidence: .high, reason: "Explicit I say", usedAI: false)
+        }
+        if let m = trimmed.range(of: #"(?i)^(?:action|do)\s*:\s*(.+?)(?:\s+(?:say|speak)\s*:\s*(.+))?$"#, options: .regularExpression),
+           let re = try? NSRegularExpression(pattern: #"(?i)^(?:action|do)\s*:\s*(.+?)(?:\s+(?:say|speak)\s*:\s*(.+))?$"#),
+           let hit = re.firstMatch(in: trimmed, range: NSRange(m, in: trimmed)) {
+            let ns = trimmed as NSString
+            let d = ns.substring(with: hit.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = hit.range(at: 2).location != NSNotFound
+                ? ns.substring(with: hit.range(at: 2)).trimmingCharacters(in: trimQ)
+                : ""
+            if !d.isEmpty || !s.isEmpty {
+                return ParsedTurnIntent(raw: trimmed, did: d, said: s, order: .doThenSay, confidence: .high, reason: "Explicit Action/Say labels", usedAI: false)
+            }
+        }
+        if let re = try? NSRegularExpression(pattern: #"(?i)^(?:say|speak)\s*:\s*(.+?)(?:\s+(?:action|do)\s*:\s*(.+))?$"#),
+           let hit = re.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)) {
+            let ns = trimmed as NSString
+            let s = ns.substring(with: hit.range(at: 1)).trimmingCharacters(in: trimQ)
+            let d = hit.range(at: 2).location != NSNotFound
+                ? ns.substring(with: hit.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            if !d.isEmpty || !s.isEmpty {
+                return ParsedTurnIntent(raw: trimmed, did: d, said: s, order: d.isEmpty ? .doThenSay : .sayThenDo, confidence: .high, reason: "Explicit Say/Action labels", usedAI: false)
+            }
+        }
+
+        // If the line contains quotation marks mixed with unstarred text, let the LLM split it cleanly.
+        if trimmed.contains("\"") || trimmed.contains("“") || trimmed.contains("”") {
+            return nil
+        }
+
+        let low = trimmed.lowercased()
+        let firstPersonPhysicalPat = #"(?i)\bi\s+(?:walk|step|head|go|turn|sit|stand|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|hold|wave|point)\b"#
+        let hasFirstPersonPhysical = low.range(of: firstPersonPhysicalPat, options: .regularExpression) != nil
+        let ambiguousIntentPrefix = #"(?i)^(?:i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|i\s+want|i\s+need|i\s+should|i\s+think|let['’]?s|lets|we\s+should|we\s+can|we['’]?ll)\b"#
+        let startsAmbiguous = low.range(of: ambiguousIntentPrefix, options: .regularExpression) != nil
+
+        // 3. Clearly pure physical action: starts with "I <physical verb>" with no "?" and no speech cue.
+        if !startsAmbiguous, !trimmed.contains("?"),
+           low.range(of: #"^i\s+(?:walk|step|head|go|turn|sit|stand|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check)\b"#, options: .regularExpression) != nil {
+            let speechCuePat = #"(?i)\b(?:say|saying|said|ask|asking|asked|tell|telling|told|reply|whisper|murmur|call\s+out|shout|greet|thank|explain|introduce|hello|hi|hey|good\s+morning|good\s+evening|goodnight|goodbye|please|sorry|excuse\s+me|yes|no|okay|ok|alright|sure)\b"#
+            if low.range(of: speechCuePat, options: .regularExpression) == nil {
+                return ParsedTurnIntent(raw: trimmed, did: trimmed, said: "", order: .doThenSay, confidence: .high, reason: "Pure physical action", usedAI: false)
+            }
+            // Mixed physical action + speech verb ("I walk over and ask Vesper...") → send to LLM!
+            return nil
+        }
+
+        // 4. Clearly pure speech: no first-person physical narration, no ambiguous movement intent,
+        //    and either a question, greeting/ack, or dialogue with no imperative physical verb at the start.
+        if !hasFirstPersonPhysical && !startsAmbiguous {
+            let imperativePhysicalStart = #"(?i)^(?:walk|step|head|go|turn|sit|stand|pick|grab|take|hand|give|put|set|place|open|close|look|examine|inspect|read|knock|radio|hail|nod|shrug|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|touch|tap|press|pull|push|check)\b"#
+            let startsImperativePhysical = low.range(of: imperativePhysicalStart, options: .regularExpression) != nil
+            if trimmed.hasSuffix("?") {
+                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct spoken question", usedAI: false)
+            }
+            let speechStartPat = #"(?i)^(?:yes|no|yeah|yep|nope|okay|ok|sure|thanks|thank\s+you|hello|hi|hey|good\s+morning|good\s+afternoon|good\s+evening|goodnight|goodbye|please|sorry|excuse\s+me|wait|hold\s+on|alright|right|well|actually|listen|tell\s+me|what|where|who|why|when|how|can|could|would|will|do|does|did|is|are|have|has|may|shall|captain|commander|chief|ensign|lieutenant|doctor|counselor|computer|sir|ma['’]?am)\b"#
+            if !startsImperativePhysical, low.range(of: speechStartPat, options: .regularExpression) != nil {
+                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct conversational speech", usedAI: false)
+            }
+            // No first-person "I" and not an imperative physical command → ordinary spoken line.
+            if !startsImperativePhysical, low.range(of: #"(?i)\bi(?:['’][a-z]+)?\b"#, options: .regularExpression) == nil {
+                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Spoken statement", usedAI: false)
+            }
+        }
+
+        // Mixed narration+dialogue or genuinely ambiguous intent ("I'm heading to engineering",
+        // "Let's go to the galley", "Look at the plaque", "I walk over and say hello") → analyze with LLM.
+        return nil
+    }
+
+    /// Tiny, context-aware prompt asking the on-device LLM to separate physical action (`did`)
+    /// from spoken dialogue (`said`), preserve their order, and score confidence.
+    static func singleTurnIntentPrompt(in a: Adventure, input: String, lastReply: String) -> String {
+        let here = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let exits = exitsLine(in: a)
+        let recentGM = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let gmClip = recentGM.isEmpty ? "" : "\nJUST HAPPENED: " + String(recentGM.suffix(220))
+        return """
+        Split the player's single-box message into what they physically DO ("did") and what they SAY aloud ("said").
+
+        ROOM NOW: \(a.location)
+        PEOPLE HERE: \(here.isEmpty ? "nobody" : here.joined(separator: ", "))
+        OTHER ROOMS: \(exits.isEmpty ? "none" : exits)\(gmClip)
+
+        PLAYER MESSAGE: \(input)
+
+        RULES:
+        - "did": physical action, movement, turning to someone, inspecting/reading an object, handing/taking an item, or radioing (write in first person, e.g. "I walk to Main Engineering" or "" if purely spoken).
+        - "said": exact words spoken aloud to people here (without outer quotes, or "" if purely a silent action). Never invent dialogue the player didn't imply.
+        - "order": "do_then_say" if the action comes first (or only one part is non-empty); "say_then_do" if they speak first and then act/leave (e.g. "See you later, I head out").
+        - "confidence":
+          - "high": unmistakable (e.g. "I turn to Vesper and ask how she feels" → did="I turn to Vesper", said="How do you feel?", high; or "Good evening, everyone" → did="", said="Good evening, everyone", high).
+          - "medium": natural interpretation with slight inference (e.g. "Alright, let's head down to engineering" → did="I head down to Main Engineering", said="Alright, let's head down to engineering", medium).
+          - "low": genuinely 50/50 ambiguous whether the player wants to physically move/act right now vs. just say it aloud in conversation (e.g. "I'm heading to engineering" or "I'll check the plaque" or "Look at that window").
+
+        Output ONLY one JSON object matching this exact schema:
+        {"why":"one short sentence","did":"...","said":"...","order":"do_then_say or say_then_do","confidence":"high, medium, or low"}
+        The JSON:
+        """
+    }
+
+    /// Parses the LLM JSON from `singleTurnIntentPrompt` flexibly (supporting both GGUF and MLX).
+    @MainActor
+    static func parseSingleTurnIntent(_ raw: String, originalInput: String) -> ParsedTurnIntent {
+        let plain = String(String.UnicodeScalarView(raw.unicodeScalars.filter { $0.value < 0x2E80 }))
+        let obj = JSONExtract.object(plain) ?? StoryEngine.salvageJSON(plain)
+        let m = JSONExtract.plainKeys(obj)
+        let trimQ = CharacterSet(charactersIn: "\"“” \n\t")
+        let trimStar = CharacterSet(charactersIn: "* \n\t")
+
+        var did = JSONExtract.text(m["did"] ?? m["action"] ?? m["do"]).trimmingCharacters(in: trimStar)
+        var said = JSONExtract.text(m["said"] ?? m["say"] ?? m["speech"] ?? m["dialogue"]).trimmingCharacters(in: trimQ)
+        let why = JSONExtract.text(m["why"] ?? m["reason"]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let noneTokens: Set<String> = ["none", "nothing", "n/a", "null", "empty", "-"]
+        if noneTokens.contains(did.lowercased()) { did = "" }
+        if noneTokens.contains(said.lowercased()) { said = "" }
+
+        let ordRaw = JSONExtract.text(m["order"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let order: ParsedTurnIntent.Order = ordRaw.contains("say_then_do") || ordRaw.contains("say then do") ? .sayThenDo : .doThenSay
+
+        let confRaw = JSONExtract.text(m["confidence"]).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let confidence: ParsedTurnIntent.Confidence = {
+            if confRaw.contains("low") || confRaw.contains("ambig") || confRaw.contains("unsure") { return .low }
+            if confRaw.contains("med") { return .medium }
+            return .high
+        }()
+
+        // Safety fallback if the model returned empty JSON.
+        if did.isEmpty && said.isEmpty {
+            return ParsedTurnIntent(raw: originalInput, did: "", said: originalInput.trimmingCharacters(in: trimQ), order: .doThenSay, confidence: .low, reason: "Could not tell action from speech", usedAI: true)
+        }
+        return ParsedTurnIntent(raw: originalInput, did: did, said: said, order: order, confidence: confidence, reason: why, usedAI: true)
     }
 
     private static func labelFor(_ name: String, in a: Adventure) -> String {

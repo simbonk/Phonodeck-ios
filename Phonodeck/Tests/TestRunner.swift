@@ -159,6 +159,8 @@ final class TestRunner {
     @ObservationIgnored private var geminiReviews: [GeminiJudge.ArcReview] = []
     @ObservationIgnored private var retiredKeys: Set<String> = []
     @ObservationIgnored private var tracesKept: [String: Int] = [:]
+    @ObservationIgnored private var proCallsUsed = 0
+    @ObservationIgnored private var minorIssueNotes: [String] = []
 
     private func run(app: AppModel, folder: URL) async {
         engine = app.engine
@@ -166,7 +168,10 @@ final class TestRunner {
         tracesKept = [:]
         geminiReviews = []
         retiredKeys = []
+        proCallsUsed = 0
+        minorIssueNotes = []
         engine.suppressNarration = true
+        engine.suppressIntentConfirmation = true
         engine.close()
         UIApplication.shared.isIdleTimerDisabled = true
         AppActivity.shared.set(foreground: true)
@@ -182,13 +187,20 @@ final class TestRunner {
             try? reviewFile?.close()
             if let a = engine.adventure { engine.close(); app.library.delete(a) }
             engine.suppressNarration = false
+            engine.suppressIntentConfirmation = false
             isRunning = false
             Self.running = false
         }
         let began = Date()
 
-        // 1. Load baseline worlds: Guided Adventures first (so playtests verify them right away), then Open Experiences.
-        let orderedExperiences = CuratedExperiences.guidedAdventures + CuratedExperiences.openExperiences
+        // 1. Load baseline worlds: Guided Adventures first (so playtests verify them right away),
+        //    then Open Experiences, plus optional user custom/imported `.phonodeck` stories.
+        var orderedExperiences = CuratedExperiences.guidedAdventures + CuratedExperiences.openExperiences
+        if GeminiJudge.includeCustomStories {
+            let existingTitles = Set(orderedExperiences.map { $0.title.lowercased() })
+            let customs = app.library.imported.filter { !existingTitles.contains($0.title.lowercased()) }
+            orderedExperiences.append(contentsOf: customs)
+        }
         var baselines: [Adventure] = []
         for (i, e) in orderedExperiences.enumerated() {
             var tries = 0
@@ -336,12 +348,18 @@ final class TestRunner {
         }
 
         if suite.usesGeminiKey, GeminiJudge.isActive, geminiReviews.count >= 2, geminiCallsUsed < callCap, !Task.isCancelled {
-            status = "Synthesizing morning takeaways with Gemini…"
+            status = "Synthesizing Morning Engineering Triage (Gemini 2.5 Pro)…"
+            if ReadChecks.count == 0 { ReadChecks.run() }
+            let failureDigest = buildCheckFailureDigest(folder: folder)
             geminiCallsUsed += 1
+            proCallsUsed += 1
             if let takeaways = await GeminiJudge.synthesizeMorningTakeaways(
                 reviews: geminiReviews,
                 storyModel: activeModelName,
-                suite: suite.label
+                suite: suite.label,
+                checkFailureDigest: failureDigest,
+                readCheckFailures: ReadChecks.failures,
+                minorIssueNotes: minorIssueNotes
             ) {
                 try? takeaways.write(to: folder.appending(path: "morning-takeaways.md"), atomically: true, encoding: .utf8)
             }
@@ -349,6 +367,21 @@ final class TestRunner {
         status = "Writing the report"
         writeReport(folder: folder, began: began)
         status = Task.isCancelled ? "Stopped. The report is ready." : "Finished. The report is ready."
+    }
+
+    private func buildCheckFailureDigest(folder: URL) -> String {
+        guard let raw = try? String(contentsOf: folder.appending(path: "results.jsonl"), encoding: .utf8) else { return "" }
+        let dec = JSONDecoder()
+        let fails = raw.split(separator: "\n")
+            .compactMap { try? dec.decode(Result.self, from: Data($0.utf8)) }
+            .filter { !$0.pass }
+        guard !fails.isEmpty else { return "" }
+        var grouped: [String: [Result]] = [:]
+        for r in fails { grouped[r.check, default: []].append(r) }
+        return grouped.sorted { $0.value.count > $1.value.count }.prefix(12).map { check, rows in
+            let sample = rows.prefix(2).map { "b\($0.block) t\($0.turn) \($0.story): \($0.got)" }.joined(separator: " ; ")
+            return "- \(check) (\(rows.count)x): \(sample)"
+        }.joined(separator: "\n")
     }
 
     private func retireKey(story: String, id: String) -> String {
@@ -385,6 +418,8 @@ final class TestRunner {
         }
         var secsList: [Double] = []
         var qsList: [Int] = []
+        var voiceSamples: [String] = []
+        var intentSamples: [String] = []
         var failedChecks = 0
         var firstIssue = ""
         var played = 0
@@ -396,6 +431,8 @@ final class TestRunner {
             played += 1
             secsList.append(outcome.seconds)
             qsList.append(outcome.questions)
+            if !outcome.voiceXRay.isEmpty { voiceSamples.append("t\(played): \(outcome.voiceXRay)") }
+            if !outcome.intentNote.isEmpty { intentSamples.append("t\(played): \(outcome.intentNote)") }
             if !outcome.failedChecks.isEmpty {
                 failedChecks += outcome.failedChecks.count
                 if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
@@ -411,6 +448,7 @@ final class TestRunner {
                 break
             }
         }
+        let xray = Self.buildArcXRay(adventure: engine.adventure, voiceSamples: voiceSamples, intentSamples: intentSamples)
         let fullTranscript = transcript.joined(separator: "\n")
         let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(safe(sc.id)).md"
         try? fullTranscript.write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
@@ -426,6 +464,8 @@ final class TestRunner {
             passedChecks: passed,
             firstIssue: firstIssue,
             transcript: fullTranscript,
+            xray: xray,
+            persona: nil,
             turnsPlayed: played
         )
         recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: sc.id, title: sc.title, turns: played,
@@ -437,8 +477,8 @@ final class TestRunner {
         writeReport(folder: folder, began: began)
     }
 
-    /// Plays one unscripted session using either Gemini (reactive human playtester + immediate bad-reply
-    /// abort) or the on-device simulated voice player, retiring the story immediately on failure when `failFast` is on.
+    /// Plays one unscripted session using either Gemini (rotating realistic playtester personas +
+    /// Smart Single-Box voice testing + immediate bad-reply abort) or the on-device simulated voice player.
     private func runAutonomousSession(base orig: Adventure, useGeminiPlayer: Bool, app: AppModel, folder: URL, began: Date) async {
         blocks += 1
         var base = orig
@@ -447,9 +487,19 @@ final class TestRunner {
         _ = await waitIdle(limit: 600)
         let ctx = Context(base)
         let isGuided = base.caseBoard != nil
+        let persona: GeminiJudge.PlaytestPersona? = useGeminiPlayer
+            ? GeminiJudge.PlaytestPersona.allCases[(blocks - 1) % GeminiJudge.PlaytestPersona.allCases.count]
+            : nil
         let arcTag = useGeminiPlayer ? "gemini" : "autonomous"
-        let arcDesc = useGeminiPlayer ? "Gemini autonomous player" : "On-device autonomous player"
-        let totalTurns = isGuided ? max(10, min(turnsPerBlock + 2, 14)) : max(6, min(turnsPerBlock, 12))
+        let arcDesc = useGeminiPlayer
+            ? "Gemini (\(persona?.label ?? "Live"))"
+            : "On-device autonomous player"
+        let totalTurns: Int = {
+            if useGeminiPlayer {
+                return isGuided ? max(12, min(turnsPerBlock + 4, 16)) : max(10, min(turnsPerBlock, 12))
+            }
+            return isGuided ? max(10, min(turnsPerBlock + 2, 14)) : max(6, min(turnsPerBlock, 12))
+        }()
         let callCap = GeminiJudge.maxCallsPerRun
         var transcript: [String] = [
             "# \(base.setup.title) — \(arcDesc) (block \(blocks))",
@@ -463,6 +513,8 @@ final class TestRunner {
         }
         var secsList: [Double] = []
         var qsList: [Int] = []
+        var voiceSamples: [String] = []
+        var intentSamples: [String] = []
         var failedChecks = 0
         var firstIssue = ""
         var played = 0
@@ -476,14 +528,15 @@ final class TestRunner {
 
             let d: String
             let s: String
-            if useGeminiPlayer {
+            var singleBoxRaw: String? = nil
+            if useGeminiPlayer, let activePersona = persona {
                 guard GeminiJudge.isActive, geminiCallsUsed < callCap - 1 else {
                     transcript.append("> 🛑 **Paused:** reached Gemini call cap (\(geminiCallsUsed)/\(callCap)).")
                     transcript.append("")
                     break
                 }
-                status = "Block \(blocks) (Gemini \(geminiCallsUsed + 1)/\(callCap)) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
-                let gMove = await requestGeminiPlayerMove(turnInSession: turnIdx, lastInput: lastInputForGemini)
+                status = "Block \(blocks) (\(activePersona.label) · \(geminiCallsUsed + 1)/\(callCap)) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
+                let gMove = await requestGeminiPlayerMove(turnInSession: turnIdx, lastInput: lastInputForGemini, persona: activePersona)
                 if Task.isCancelled { break }
                 if let move = gMove {
                     if turnIdx > 1 && move.quality == .minorIssue {
@@ -491,6 +544,7 @@ final class TestRunner {
                         let note = move.reason.isEmpty ? "minor narrative friction" : move.reason
                         transcript.append("> ⚠️ **Gemini noted (turn \(turnIdx - 1)):** \(note)")
                         transcript.append("")
+                        minorIssueNotes.append("[b\(blocks) · \(short(base.setup.title)) · \(activePersona.label) · t\(turnIdx - 1)] \(note)")
                     } else if turnIdx > 1 && move.quality == .good {
                         consecutiveMinorIssues = 0
                     }
@@ -514,8 +568,19 @@ final class TestRunner {
                         }
                         break
                     }
-                    d = move.did
-                    s = move.said
+                    if activePersona == .handsFreeVoice {
+                        // Exercise the exact Smart Single-Box analyzer with one natural spoken blurb!
+                        let combined = [move.did, move.said]
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " ")
+                        singleBoxRaw = combined
+                        d = ""
+                        s = combined
+                    } else {
+                        d = move.did
+                        s = move.said
+                    }
                 } else {
                     // Transient network hiccup: fall back gracefully to on-device player for this turn.
                     let (fd, fs) = await autonomousPlayerTurn(turnInSession: turnIdx)
@@ -528,11 +593,13 @@ final class TestRunner {
             }
 
             if Task.isCancelled { break }
-            let outcome = await play(d, s, checks: [], scenario: arcTag, ctx: ctx, block: blocks)
-            lastInputForGemini = [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
+            let outcome = await play(d, s, checks: [], scenario: arcTag, ctx: ctx, block: blocks, singleBoxInput: singleBoxRaw)
+            lastInputForGemini = singleBoxRaw ?? [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
             played += 1
             secsList.append(outcome.seconds)
             qsList.append(outcome.questions)
+            if !outcome.voiceXRay.isEmpty { voiceSamples.append("t\(played): \(outcome.voiceXRay)") }
+            if !outcome.intentNote.isEmpty { intentSamples.append("t\(played): \(outcome.intentNote)") }
             if !outcome.failedChecks.isEmpty {
                 failedChecks += outcome.failedChecks.count
                 if firstIssue.isEmpty { firstIssue = outcome.failedChecks[0] }
@@ -575,6 +642,7 @@ final class TestRunner {
                 }
             }
         }
+        let xray = Self.buildArcXRay(adventure: engine.adventure, voiceSamples: voiceSamples, intentSamples: intentSamples)
         let fullTranscript = transcript.joined(separator: "\n")
         let fileName = "\(blocks)-\(safe(short(base.setup.title)))-\(arcTag).md"
         try? fullTranscript.write(to: folder.appending(path: "arcs/" + fileName), atomically: true, encoding: .utf8)
@@ -590,6 +658,8 @@ final class TestRunner {
             passedChecks: passed,
             firstIssue: firstIssue,
             transcript: fullTranscript,
+            xray: xray,
+            persona: persona,
             turnsPlayed: played
         )
         recordArc(ArcSummary(block: blocks, story: short(base.setup.title), arc: arcTag,
@@ -602,8 +672,12 @@ final class TestRunner {
         writeReport(folder: folder, began: began)
     }
 
-    /// Calls `GeminiJudge.nextAutonomousMove` with full live room & spoiler-free mission state.
-    private func requestGeminiPlayerMove(turnInSession: Int, lastInput: String) async -> GeminiJudge.AutonomousMove? {
+    /// Calls `GeminiJudge.nextAutonomousMove` with full live room, props, and spoiler-free mission state.
+    private func requestGeminiPlayerMove(
+        turnInSession: Int,
+        lastInput: String,
+        persona: GeminiJudge.PlaytestPersona
+    ) async -> GeminiJudge.AutonomousMove? {
         guard let a = engine.adventure else { return nil }
         let lastReply = a.transcript.last { $0.role == .gm }?.text ?? ""
         var exitList: [String] = []
@@ -615,13 +689,33 @@ final class TestRunner {
         }
         let here = a.whereabouts.filter { $0.here != false }.map(\.name)
         let recentYou = a.transcript.filter { $0.role == .player }.suffix(3).map { Fovea.clip($0.text, 90) }
+        let objectsHere: [String] = {
+            guard let room = a.room else { return [] }
+            let props = room.things.filter { !$0.isPerson }
+            let prioritized = props.sorted { lhs, rhs in
+                let lReadable = !(lhs.details ?? "").isEmpty
+                let rReadable = !(rhs.details ?? "").isEmpty
+                if lReadable != rReadable { return lReadable }
+                let lSmall = lhs.on != nil || lhs.owner != nil
+                let rSmall = rhs.on != nil || rhs.owner != nil
+                if lSmall != rSmall { return lSmall }
+                return lhs.name < rhs.name
+            }
+            return prioritized.prefix(12).map { t in
+                let hasDetails = !(t.details ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return hasDetails ? "\(t.name) (readable)" : t.name
+            }
+        }()
         let statusLine: String = {
             guard let b = a.caseBoard else {
-                return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/room, move around, or invite someone to step outside or visit a nearby spot."
+                return "Open-ended experience: chat warmly, ask curious questions about people's lives/outfits/objects, move around, or invite someone to step outside or visit a nearby spot."
             }
-            let nextStep = b.nextStepLead(in: a, from: a.location)
             if b.resolved { return "Mission complete! Enjoy 1 epilogue turn celebrating—or invite someone to a new spot like the galley or village square." }
             if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear final command now to complete the mission." }
+            if persona.withholdsLeadHint {
+                return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective). Discover what's needed naturally through conversation and inspecting objects."
+            }
+            let nextStep = b.nextStepLead(in: a, from: a.location)
             return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)"
                 + (nextStep.isEmpty ? " Work with the person here to uncover what's needed before leaving." : " Next step: \(nextStep).")
         }()
@@ -642,11 +736,14 @@ final class TestRunner {
             lastPlayerInput: lastInput,
             lastStoryReply: lastReply,
             recentTurns: recentYou,
-            elsewhereRoster: elsewhereRoster
+            elsewhereRoster: elsewhereRoster,
+            objectsHere: objectsHere,
+            persona: persona
         )
     }
 
-    /// Calls `GeminiJudge.reviewArc` at most once per completed arc, strictly obeying `maxCallsPerRun`.
+    /// Calls `GeminiJudge.reviewArc` with Engine X-Ray context: Flash (with thinking) on passing arcs,
+    /// escalating automatically to `gemini-2.5-pro` on failed checks or rough Flash scores (capped at 12 Pro calls/night).
     private func maybeReviewArc(
         block: Int,
         storyTitle: String,
@@ -656,14 +753,19 @@ final class TestRunner {
         passedChecks: Bool,
         firstIssue: String,
         transcript: String,
+        xray: String = "",
+        persona: GeminiJudge.PlaytestPersona? = nil,
         turnsPlayed: Int
     ) async -> GeminiJudge.ArcReview? {
         guard suite.usesGeminiKey, GeminiJudge.isActive, turnsPlayed >= 2, !Task.isCancelled else { return nil }
         let cap = GeminiJudge.maxCallsPerRun
         guard geminiCallsUsed < cap - 1 else { return nil }
-        status = "Gemini arc review (\(geminiCallsUsed + 1)/\(cap)): \(storyTitle)"
+        let canUsePro = proCallsUsed < 12 && geminiCallsUsed < cap - 2
+        let immediatePro = !passedChecks && canUsePro
+        status = "Gemini\(immediatePro ? " Pro" : "") arc review (\(geminiCallsUsed + 1)/\(cap)): \(storyTitle)"
         geminiCallsUsed += 1
-        guard let review = await GeminiJudge.reviewArc(
+        if immediatePro { proCallsUsed += 1 }
+        guard var review = await GeminiJudge.reviewArc(
             block: block,
             storyTitle: storyTitle,
             arcID: arcID,
@@ -671,12 +773,69 @@ final class TestRunner {
             isGuided: isGuided,
             passedChecks: passedChecks,
             firstIssue: firstIssue,
-            transcript: transcript
+            transcript: transcript,
+            xray: xray,
+            persona: persona,
+            escalateToPro: immediatePro
         ) else { return nil }
+
+        // If Flash spotted a rough/low-scoring arc on a "passing" run, escalate once to Pro for deeper diagnosis.
+        if !immediatePro, (review.score <= 3 || review.verdict == "rough"),
+           proCallsUsed < 12, geminiCallsUsed < cap - 2, !Task.isCancelled {
+            status = "Escalating rough arc to Gemini 2.5 Pro (\(geminiCallsUsed + 1)/\(cap)): \(storyTitle)"
+            geminiCallsUsed += 1
+            proCallsUsed += 1
+            if let proReview = await GeminiJudge.reviewArc(
+                block: block,
+                storyTitle: storyTitle,
+                arcID: arcID,
+                arcTitle: arcTitle,
+                isGuided: isGuided,
+                passedChecks: passedChecks,
+                firstIssue: firstIssue,
+                transcript: transcript,
+                xray: xray,
+                persona: persona,
+                escalateToPro: true
+            ) {
+                review = proReview
+            }
+        }
         geminiReviews.append(review)
         geminiReviewsCount = geminiReviews.count
         if let d = try? JSONEncoder().encode(review) { reviewFile?.write(d + Data("\n".utf8)) }
         return review
+    }
+
+    /// Compact Engine X-Ray snapshot handed to `GeminiJudge.reviewArc` so the critic can verify
+    /// VoiceCast quote attributions, `sharedMoments` memory, alliance shifts, CastMap/errands, and single-box intent parses.
+    private static func buildArcXRay(adventure a: Adventure?, voiceSamples: [String], intentSamples: [String]) -> String {
+        var lines: [String] = []
+        if let a {
+            lines.append("Final Room: \(a.location) | CastMap: \(castMapSummary(a))")
+            let errands = a.whereabouts.compactMap { w -> String? in
+                guard let e = w.errand else { return nil }
+                return "\(Cards.first(w.name)) → \(e.task) (phase=\(e.phase.rawValue), target=\(e.targetRoom))"
+            }
+            if !errands.isEmpty {
+                lines.append("Active Errands: " + errands.joined(separator: "; "))
+            }
+            let moments = a.sharedMoments.sorted { $0.key < $1.key }.flatMap { who, items in
+                items.suffix(3).map { "\(who): \($0)" }
+            }
+            lines.append(moments.isEmpty ? "Shared Moments recorded: (none)" : "Shared Moments recorded: " + moments.prefix(8).joined(separator: " | "))
+            let rels = a.ledger.relationships.prefix(8).map { "\($0.from)→\($0.to) (\($0.stance.label), trust \($0.trust))" }
+            if !rels.isEmpty {
+                lines.append("Alliances: " + rels.joined(separator: "; "))
+            }
+        }
+        if !voiceSamples.isEmpty {
+            lines.append("VoiceCast quote speakers (sample): " + voiceSamples.suffix(6).joined(separator: " || "))
+        }
+        if !intentSamples.isEmpty {
+            lines.append("Single-Box intent parses: " + intentSamples.suffix(8).joined(separator: " | "))
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Waits until the engine is free (or `limit` seconds pass, when it is stopped).
@@ -700,16 +859,19 @@ final class TestRunner {
         var questions: Int
         var failedChecks: [String]
         var transcriptBlock: String
+        var voiceXRay: String = ""
+        var intentNote: String = ""
     }
 
     /// Plays one turn and checks it. `hardAbort` is true only when the engine timed out or corrupted the map.
     @discardableResult
-    private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int) async -> TurnOutcome {
+    private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int, singleBoxInput: String? = nil) async -> TurnOutcome {
         guard let before = engine.adventure else {
             return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
         }
         let d = did.trimmingCharacters(in: .whitespaces), s = said.trimmingCharacters(in: .whitespaces)
-        guard !d.isEmpty || !s.isEmpty else {
+        let single = singleBoxInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !d.isEmpty || !s.isEmpty || !single.isEmpty else {
             return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
         }
         turns += 1
@@ -718,9 +880,14 @@ final class TestRunner {
         let asksFrom = engine.questionsAsked.count
         let t0 = Date()
         engine.error = nil
-        // Typed turns come in two steps, as in the app: what you do, then what you say.
-        engine.part(d.isEmpty ? "nothing" : d)
-        engine.part(s.isEmpty ? "nothing" : s)
+        if !single.isEmpty {
+            // Smart Single-Box path: exercises fastParseSingleTurn + Gemma intent analyzer directly!
+            engine.send(single)
+        } else {
+            // Explicit two-step path for deterministic scripted checks.
+            engine.part(d.isEmpty ? "nothing" : d)
+            engine.part(s.isEmpty ? "nothing" : s)
+        }
         let finished = await waitIdle(limit: 600)
         await engine.settle()
         let secs = Date().timeIntervalSince(t0)
@@ -732,7 +899,13 @@ final class TestRunner {
         let asked = Array(engine.questionsAsked.dropFirst(asksFrom))
         let qCount = asked.count
         let story = short(after.setup.title)
-        let input = [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
+        let input: String = {
+            if !single.isEmpty {
+                let saved = after.transcript.last(where: { $0.role == .player })?.text ?? single
+                return saved == single ? single : "\(single)  →  \(saved)"
+            }
+            return [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
+        }()
         var results: [Result] = []
         func add(_ check: String, _ step: String, _ want: String, _ got: String, _ pass: Bool, seconds: Double? = nil, questions: Int? = nil) {
             let ev = pass ? "" : evidence(step, in: asked)
@@ -773,6 +946,22 @@ final class TestRunner {
         let scenarioFailed = results.contains { !$0.pass && !softChecks.contains($0.check) }
         let failedList = results.filter { !$0.pass && !softChecks.contains($0.check) }.map { "\($0.check) (got: \($0.got))" }
 
+        let voiceXRay: String = {
+            if !engine.lastTurnVoiceSummary.isEmpty { return engine.lastTurnVoiceSummary }
+            guard gotReply, reply.contains("\"") || reply.contains("“") else { return "" }
+            let defSpk = after.whereabouts.first { $0.here != false && $0.engaged == true }?.name ?? ""
+            let vc = VoiceCast.build(cast: after.cast, facts: after.facts, narratorKokoro: "am_michael", narratorAppleID: nil, defaultSpeaker: defSpk, worldHint: VoiceCast.worldHint(for: after))
+            var inQ = false
+            var cur: String? = nil
+            let segs = vc.segment(reply, inQuote: &inQ, currentSpeaker: &cur).filter(\.isDialogue)
+            guard !segs.isEmpty else { return "" }
+            return segs.prefix(4).map { seg in
+                let who = seg.speaker.map { Cards.first($0.name) } ?? "Narrator"
+                return "\(who): \"\(Fovea.clip(seg.text, 34))\""
+            }.joined(separator: " | ")
+        }()
+        let intentNote = single.isEmpty ? "" : engine.lastTurnIntentNote
+
         var blockLines: [String] = []
         let boardTag: String = {
             guard let b = after.caseBoard else { return "" }
@@ -795,7 +984,8 @@ final class TestRunner {
         blockLines.append("")
         return TurnOutcome(passed: !scenarioFailed, hardAbort: hard, wrongRoom: wrongRoom,
                            seconds: secs, questions: qCount, failedChecks: failedList,
-                           transcriptBlock: blockLines.joined(separator: "\n"))
+                           transcriptBlock: blockLines.joined(separator: "\n"),
+                           voiceXRay: voiceXRay, intentNote: intentNote)
     }
 
     /// Compact one-line Cast Map snapshot for overnight arc transcripts and failure traces.

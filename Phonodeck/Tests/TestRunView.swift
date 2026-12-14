@@ -8,6 +8,7 @@ struct TestRunView: View {
     @AppStorage(GeminiJudge.modelKey) private var geminiModel = GeminiJudge.Model.flashLite.rawValue
     @AppStorage(GeminiJudge.maxBudgetDollarsKey) private var geminiMaxBudget = 1.00
     @AppStorage(GeminiJudge.livePlayInPlaythroughsKey) private var geminiLivePlay = true
+    @AppStorage(GeminiJudge.includeCustomStoriesKey) private var includeCustomStories = false
 
     @State private var pastReports: [URL] = []
     @State private var keyDraft = ""
@@ -77,6 +78,16 @@ struct TestRunView: View {
                         LabeledContent("Max turns per story", value: "\(runner.turnsPerBlock)")
                     }
                     Toggle("Fast prebuilt openings", isOn: $runner.usePrebuilt)
+                    Toggle(isOn: $includeCustomStories) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Include my custom stories")
+                            Text(app.library.imported.isEmpty
+                                 ? "No custom .phonodeck stories imported yet."
+                                 : "Also playtest your \(app.library.imported.count) custom story\(app.library.imported.count == 1 ? "" : " files") overnight.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if runner.suite != .geminiPlaytest {
                         Toggle("On-device reply check (every turn)", isOn: $runner.judge)
                     }
@@ -272,7 +283,7 @@ struct TestRunView: View {
         } header: {
             Text("Gemini API key & spend cap")
         } footer: {
-            Text("Stored only in this \(DeviceFit.deviceWord)'s Keychain and never used during normal gameplay. Thinking tokens are disabled on Flash & Flash-Lite so an entire night stays around 1–5¢ (hard-stopped once the call cap is reached).")
+            Text("Stored only in this \(DeviceFit.deviceWord)'s Keychain and never used during normal gameplay. Live turns run fast on your chosen Flash model (no thinking tokens), finished arcs get X-Ray reviews with Flash thinking, and failed/rough arcs plus the final Morning Engineering Triage escalate to Gemini 2.5 Pro — all hard-stopped inside your nightly cap.")
         }
     }
 
