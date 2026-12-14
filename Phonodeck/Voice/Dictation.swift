@@ -274,8 +274,9 @@ final class Dictation {
     }
 
     /// True when `text` starts with or ends with the hands-free send phrase (e.g. "Make it so").
-    static func matchesSendPhrase(_ text: String, phrase: String = sendPhrase) -> Bool {
-        let parts = phrase.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+    static func matchesSendPhrase(_ text: String, phrase: String? = nil) -> Bool {
+        let activePhrase = phrase ?? sendPhrase
+        let parts = activePhrase.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
         guard !parts.isEmpty else { return false }
         let pat = "\\b" + parts.joined(separator: "[\\s,]+") + "\\b"
         return text.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil
@@ -284,7 +285,7 @@ final class Dictation {
     /// True when a new partial result is a fresh transcription rather than a revision of the last one:
     /// it is shorter and does not begin the way the last one did — or a completed 1-word answer
     /// (like "Unity") followed by the send phrase ("Make it so") or after sentence punctuation.
-    static func restarted(from old: String, to new: String, phrase: String = sendPhrase) -> Bool {
+    static func restarted(from old: String, to new: String, phrase: String? = nil) -> Bool {
         func words(_ s: String) -> [String] {
             s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         }
