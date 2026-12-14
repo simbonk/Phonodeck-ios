@@ -91,7 +91,7 @@ struct StoryStudioView: View {
     @State private var showingWizard = false
     @State private var showStyleSection = false
     @State private var quickPitch = ""
-    @State private var draftCompanionMode: StoryCreatorPreferences.CompanionMode = .solo
+    @State private var draftCompanionMode: StoryCreatorPreferences.CompanionMode
     @State private var draftingWithAI = false
     @State private var aiDraftStatus = ""
     @State private var aiDraftError = ""
@@ -112,6 +112,18 @@ struct StoryStudioView: View {
         CuratedExperiences.all.contains { $0.id == draft.id }
     }
 
+    static func inferredCompanionMode(for exp: Experience) -> StoryCreatorPreferences.CompanionMode {
+        let pool = [
+            exp.allies,
+            exp.goal,
+            exp.describe,
+            exp.dossier?.directorNotes ?? "",
+            (exp.dossier?.characters ?? []).map { $0.wants + " " + $0.ties }.joined(separator: " ")
+        ].joined(separator: " ").lowercased()
+        let cue = #"\b(steady companion|loyal companion|walks beside you|walks at your side|tour beside|sidekick|room to room for the entire tour|travels room to room|at the captain['’]s side the whole way|walks beside them the whole way)\b"#
+        return pool.range(of: cue, options: .regularExpression) != nil ? .companion : .solo
+    }
+
     init(
         experience: Experience,
         isUserDraft: Bool = false,
@@ -128,6 +140,7 @@ struct StoryStudioView: View {
         }
         copy.blueprint = bp
         _draft = State(initialValue: copy)
+        _draftCompanionMode = State(initialValue: Self.inferredCompanionMode(for: copy))
         _hasSavedDraft = State(initialValue: isUserDraft)
         self.isUserDraft = isUserDraft
         self.openWizardInitially = openWizardInitially
@@ -314,7 +327,15 @@ struct StoryStudioView: View {
 
             labeledField("World & Era", text: $draft.world, placeholder: "e.g. Vienna Westbahnhof, October 1928")
             labeledField("Who You Are", text: $draft.who, placeholder: "e.g. A diplomatic courier travelling under an assumed name")
-            labeledField("Player Pronouns (default)", text: $draft.playerPronouns, placeholder: "e.g. they/them (Settings overrides if set)")
+            VStack(alignment: .leading, spacing: 4) {
+                labeledField("Player Pronouns (default)", text: $draft.playerPronouns, placeholder: "e.g. they/them (Settings overrides if set)")
+                let settingsPronouns = PrebuiltWorlds.resolvePlayerPronouns(player: PlayerDetails.saved, setup: Experience())
+                if !settingsPronouns.isEmpty {
+                    Text("Your Settings (\(settingsPronouns)) will override this default when you play.")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.dim)
+                }
+            }
             labeledEditor("Premise & Situation", text: $draft.describe, placeholder: "2–3 sentences: what is happening as the story opens?", lines: 3...7)
             labeledEditor("Starting Room & Exits", text: $draft.place, placeholder: "Sights, sounds, atmosphere, and which doors lead where.", lines: 2...5)
             labeledField(draft.simulator ? "What You're Here to Do" : "Central Goal / Hook", text: $draft.goal, placeholder: "e.g. Recover the coded telegram before the midnight express leaves")

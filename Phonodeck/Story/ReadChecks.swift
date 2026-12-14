@@ -3666,6 +3666,18 @@ enum ReadChecks {
                                     check(Cards.first("Commander Vesper Hale") == "Vesper",
                                           "Cards.first must strip Commander rank so profile fact lookup matches 'Vesper'")
                                 }
+
+                                // v53: Settings Gender (e.g. Male/Female) must override generic story default playerPronouns ("they/them"),
+                                // and StoryStudioView must infer .companion for companion-led stories like First Light on the Halcyon.
+                                let pMale53 = PlayerDetails(name: "", age: 0, gender: "Male", interest: "")
+                                let pFemale53 = PlayerDetails(name: "", age: 0, gender: "Female", interest: "")
+                                check(PrebuiltWorlds.resolvePlayerPronouns(player: pMale53, setup: halcyonExp) == "he/him"
+                                      && PrebuiltWorlds.resolvePlayerPronouns(player: pFemale53, setup: halcyonExp) == "she/her"
+                                      && PrebuiltWorlds.resolvePlayerPronouns(player: pBlank35, setup: halcyonExp) == "they/them",
+                                      "Settings Gender (Male/Female) must override story default 'they/them' in resolvePlayerPronouns")
+                                check(StoryStudioView.inferredCompanionMode(for: halcyonExp) == .companion
+                                      && StoryStudioView.inferredCompanionMode(for: CuratedExperiences.quietOrbit) == .solo,
+                                      "StoryStudioView.inferredCompanionMode must detect companion stories like Halcyon vs solo stories")
                             }
                         }
                     }

@@ -383,8 +383,8 @@ enum PrebuiltWorlds {
 
     /// Resolves the player's canonical pronouns in priority order:
     /// 1. Player's saved Settings `pronouns` (normalized when matching standard forms, otherwise kept as written),
-    /// 2. Story `.phonodeck` default `setup.playerPronouns`,
-    /// 3. Clear gender words in Settings `player.gender` ("man"/"male" → "he/him", "woman"/"female" → "she/her", "non-binary" → "they/them").
+    /// 2. Clear gender words in Settings `player.gender` ("man"/"male" → "he/him", "woman"/"female" → "she/her", "non-binary" → "they/them"),
+    /// 3. Story `.phonodeck` default `setup.playerPronouns` (used when neither Settings pronouns nor gender is set).
     static func resolvePlayerPronouns(player: PlayerDetails, setup: Experience) -> String {
         func normalize(_ raw: String) -> String {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,8 +393,6 @@ enum PrebuiltWorlds {
         }
         let fromSettings = normalize(player.pronouns)
         if !fromSettings.isEmpty { return fromSettings }
-        let fromStory = normalize(setup.playerPronouns)
-        if !fromStory.isEmpty { return fromStory }
         let g = player.gender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !g.isEmpty {
             let words = Set(g.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
@@ -408,6 +406,8 @@ enum PrebuiltWorlds {
                 return "he/him"
             }
         }
+        let fromStory = normalize(setup.playerPronouns)
+        if !fromStory.isEmpty { return fromStory }
         return ""
     }
 
