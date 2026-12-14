@@ -122,6 +122,8 @@ struct Thing: Codable, Hashable, Identifiable {
     // Objects
     var makeup = ""
     var state = ""
+    /// Optional authored close-inspection text or exact readable inscription (surfaced verbatim by `Inquiry`).
+    var details: String? = nil
 
     var isPerson: Bool { kind != .object }
     var cells: [Cell] {
@@ -134,7 +136,7 @@ struct Thing: Codable, Hashable, Identifiable {
     /// A signature of everything shown about it, so the map can tell when it changed.
     var look: String {
         [String(x), String(y), String(w), String(d), String(facing.rawValue), on?.uuidString ?? "", name, expression, doing, feeling,
-         wearing, holding.joined(separator: ","), makeup, state, dialogue.last ?? ""].joined(separator: "|")
+         wearing, holding.joined(separator: ","), makeup, state, details ?? "", dialogue.last ?? ""].joined(separator: "|")
     }
 }
 

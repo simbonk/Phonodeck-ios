@@ -405,8 +405,20 @@ struct WorldView: View {
         let w = a.whereabouts.first { $0.name == p.name }
         let state = w.map { $0.here == false ? "elsewhere" : $0.engaged == true ? "with you" : $0.here == true ? "in the room" : "" } ?? ""
         let pronouns = a.facts.first { $0.hasPrefix(p.name + " uses ") }.map { String($0.dropFirst(p.name.count + 6)).trimmingCharacters(in: CharacterSet(charactersIn: ". ")) } ?? ""
-        let first = p.name.split(separator: " ").first.map(String.init) ?? p.name
-        let about = a.facts.filter { $0.contains(first) && !$0.hasPrefix(p.name + " uses ") }
+        let first = Cards.first(p.name)
+        let about = a.facts.filter { f in
+            guard !f.hasPrefix(p.name + " uses ") else { return false }
+            return f.localizedCaseInsensitiveContains(p.name) || (first.count >= 3 && f.localizedCaseInsensitiveContains(first))
+        }
+        let key = p.name.lowercased()
+        let archivedMoments = a.sharedMoments[key] ?? []
+        let sharedMoments = archivedMoments.isEmpty ? (a.between[key] ?? []) : archivedMoments
+        let knowsYou = a.knows[key] ?? []
+        let summary = a.talkSummary[key] ?? ""
+        let trustEdge = a.ledger.relationships.first {
+            $0.from.caseInsensitiveCompare(p.name) == .orderedSame
+                && $0.to.caseInsensitiveCompare("You") == .orderedSame
+        }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(shown(p, a)).font(.headline).foregroundStyle(Theme.accent)
@@ -420,6 +432,31 @@ struct WorldView: View {
             if let w { attr("Where", CastMap.locationDescription(for: w, in: a)) }
             if let w, !w.doing.isEmpty { attr("Doing", Continuity.unnamed(w.doing, in: a)) }
             if let w, !w.heading.isEmpty { attr("Heading to", w.heading) }
+            if let edge = trustEdge {
+                let sign = edge.trust > 0 ? "+\(edge.trust)" : "\(edge.trust)"
+                let detail = edge.note.isEmpty ? "\(edge.stance.label) (\(sign))" : "\(edge.stance.label) (\(sign)) — \(edge.note)"
+                attr("Toward you", Continuity.unnamed(detail, in: a))
+            }
+            if !sharedMoments.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Shared moments (\(sharedMoments.count))")
+                        .font(.caption.bold())
+                        .foregroundStyle(Theme.accent)
+                        .padding(.top, 2)
+                    ForEach(Array(sharedMoments.enumerated()), id: \.offset) { _, m in
+                        Text("• " + Continuity.unnamed(m, in: a))
+                            .font(.caption)
+                            .foregroundStyle(Theme.fg)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            if !knowsYou.isEmpty {
+                attr("Knows of you", knowsYou.map { Continuity.unnamed($0, in: a) }.joined(separator: "; "))
+            }
+            if !summary.isEmpty {
+                attr("Earlier talk", Continuity.unnamed(summary, in: a))
+            }
             ForEach(Array(about.enumerated()), id: \.offset) { _, f in
                 Text("• " + Continuity.unnamed(f, in: a)).font(.caption).foregroundStyle(Theme.fg)
             }

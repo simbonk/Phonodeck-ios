@@ -499,10 +499,12 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         /// Optional explicit width/depth in 1m cells (nil = default footprint for `icon`).
         var w: Int? = nil
         var d: Int? = nil
+        /// Optional close-inspection note or exact readable inscription surfaced verbatim when examined.
+        var details: String = ""
 
-        enum CodingKeys: String, CodingKey { case id, name, icon, zone, x, y, w, d }
+        enum CodingKeys: String, CodingKey { case id, name, icon, zone, x, y, w, d, details, reads, inscription }
 
-        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre", x: Int? = nil, y: Int? = nil, w: Int? = nil, d: Int? = nil) {
+        init(id: String = UUID().uuidString, name: String = "", icon: String = "", zone: String = "the centre", x: Int? = nil, y: Int? = nil, w: Int? = nil, d: Int? = nil, details: String = "") {
             self.id = id
             self.name = name
             self.icon = icon
@@ -511,6 +513,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             self.y = y
             self.w = w
             self.d = d
+            self.details = details
         }
 
         init(from decoder: Decoder) throws {
@@ -523,6 +526,25 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
             y = try? c.decodeIfPresent(Int.self, forKey: .y)
             w = try? c.decodeIfPresent(Int.self, forKey: .w)
             d = try? c.decodeIfPresent(Int.self, forKey: .d)
+            details = (try? c.decodeIfPresent(String.self, forKey: .details))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .reads))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .inscription))
+                ?? ""
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(icon, forKey: .icon)
+            try c.encode(zone, forKey: .zone)
+            try c.encodeIfPresent(x, forKey: .x)
+            try c.encodeIfPresent(y, forKey: .y)
+            try c.encodeIfPresent(w, forKey: .w)
+            try c.encodeIfPresent(d, forKey: .d)
+            if !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try c.encode(details, forKey: .details)
+            }
         }
     }
 
@@ -794,6 +816,8 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
                 d: objD,
                 blocks: item.rule.blocks
             )
+            let cleanDetails = item.spec.details.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanDetails.isEmpty { t.details = cleanDetails }
             if let ex = item.spec.x, let ey = item.spec.y {
                 let tw = max(1, t.w)
                 let td = max(1, t.d)
@@ -909,7 +933,7 @@ struct RoomSpec: Codable, Hashable, Identifiable, Sendable {
         let doors = room.doors.map { DoorSpec(wall: $0.wall, leadsTo: $0.leadsTo, at: $0.at) }
         let windows = room.windows.map { WindowSpec(wall: $0.wall, view: $0.view, at: $0.at) }
         let objects = room.objects.map { obj in
-            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj), x: obj.x, y: obj.y, w: obj.w, d: obj.d)
+            ObjectSpec(name: obj.name, icon: obj.icon, zone: zoneForThing(obj), x: obj.x, y: obj.y, w: obj.w, d: obj.d, details: obj.details ?? "")
         }
         let me = room.player
         let people = room.people.filter { $0.kind == .person }.map { p in
@@ -1169,6 +1193,7 @@ extension WorldBlueprint {
            - **Draw EVERY piece individually — NEVER bundle plural objects!** Never write `"a row of chairs"`, `"pair of consoles"`, `"booth seating"`, or `"cluster of biobeds"`. Instead place each individual piece as its own entry (`"captain's chair"`, `"helm chair"`, `"ops chair"`, `"helm console"`, `"ops console"`, `"tactical station"`, `"biobed 1"`, `"biobed 2"`, etc.).
            - **Grid coordinates (`x`, `y`, optional `w`, `d`)**: Every room is a `width × depth` metre grid (`x` from `0` left/west/port to `width-1` right/east/starboard; `y` from `0` top/north/forward to `depth-1` bottom/south/aft). Provide exact `x, y` (and optional `w, d` in 1m cells) on `objects`, `people`, and `playerX, playerY` so the layout is architecturally accurate (e.g. symmetric consoles with a chair tucked right behind each, tables ringed by individual chairs, beds lined along a ward wall), alongside a plain-English `zone` (`"by the north wall"`, `"the centre"`, `"on the desk"`, `"beside the captain's chair"`).
            - Supported `icon`s & default `w×d` sizes: `chair/stool/table/lamp/plant/crate/pillar/small` (`1×1`), `desk/sofa/bench/shelf/fireplace/piano` (`2×1`), `bar/counter` (`3×1`), `bed/rug/stairs` (`2×2`). Override with `"w"` and `"d"` whenever a piece is rotated or differently sized (e.g. a `1×3` side console or `1×2` biobed).
+           - **Readable & inspectable props (`"details"`):** On any plaque, letter, ledger, book, sign, label, console readout, or keepsake the player might walk up and examine or read closely, add an optional `"details"` string with the exact inscription or close-inspection description (keep sealed secrets spoiler-free). When the player inspects or reads that object, Phonodeck hands `"details"` verbatim to the storyteller!
            - Place the player (`playerZone`, `playerX`, `playerY`, `playerFacing`, `playerDoing`) on the starting room, and place EVERY NPC in `people` with exact `name`, `zone`, `x`, `y`, `facing`, `doing`, and `holding` props. Putting a person on the same `(x, y)` as a chair/seat seats them automatically!
         4. Global Clock & Sequential Spoiler-Free Events (`blueprint.clock` & `blueprint.events`):
            - Set `startDate`, `startMinute` (e.g. `1275` for 9:15 PM), and `spatialFrame` (`"compass"` or `"shipboard"`).
@@ -1295,7 +1320,7 @@ extension WorldBlueprint {
                   {"name": "departure kiosk counter", "icon": "counter", "zone": "by the north wall", "x": 6, "y": 0, "w": 3, "d": 1},
                   {"name": "ticket clerk stool", "icon": "stool", "zone": "behind the departure kiosk counter", "x": 7, "y": 1},
                   {"name": "brass timetable lamp", "icon": "small", "zone": "on the departure kiosk counter", "x": 6, "y": 0},
-                  {"name": "manifest ledger", "icon": "small", "zone": "on the departure kiosk counter", "x": 8, "y": 0},
+                  {"name": "manifest ledger", "icon": "small", "zone": "on the departure kiosk counter", "x": 8, "y": 0, "details": "Ink-smudged leather ledger open to 14 October: lists 14 sleeper passengers with one late platform-ticket note initialed 'H.G.' in the margin."},
                   {"name": "west waiting chair", "icon": "chair", "zone": "by the south wall", "x": 2, "y": 6},
                   {"name": "centre waiting chair", "icon": "chair", "zone": "by the south wall", "x": 4, "y": 6},
                   {"name": "east waiting chair", "icon": "chair", "zone": "by the south wall", "x": 6, "y": 6},

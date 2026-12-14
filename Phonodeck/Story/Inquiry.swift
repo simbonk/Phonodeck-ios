@@ -183,21 +183,31 @@ enum Inquiry {
 
     static func objectMenu(in a: Adventure) -> [String] {
         var out: [String] = []
-        if let r = a.room {
-            for o in r.objects where o.icon != "rug" {
-                let n = o.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !n.isEmpty, !out.contains(where: { $0.caseInsensitiveCompare(n) == .orderedSame }) {
-                    out.append(n)
-                }
-            }
-        }
-        for c in a.carrying {
-            let n = c.trimmingCharacters(in: .whitespacesAndNewlines)
+        func add(_ raw: String) {
+            let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !n.isEmpty, !out.contains(where: { $0.caseInsensitiveCompare(n) == .orderedSame }) {
                 out.append(n)
             }
         }
-        return Array(out.prefix(16))
+        // 1. Carried items first (always relevant when asked about).
+        for c in a.carrying { add(c) }
+        if let r = a.room {
+            let visible = r.objects.filter { $0.icon != "rug" }
+            let poleTargets = Set((a.caseBoard?.clues ?? []).map { $0.sourceName.lowercased() }.filter { !$0.isEmpty })
+            let poleKeywords = Set((a.caseBoard?.clues ?? []).flatMap { $0.objectKeywords.map { $0.lowercased() } })
+            func isPoleObject(_ o: Thing) -> Bool {
+                let low = o.name.lowercased()
+                if poleTargets.contains(where: { low.contains($0) || $0.contains(low) }) { return true }
+                return poleKeywords.contains(where: { $0.count >= 4 && low.contains($0) })
+            }
+            // 2. Objects with authored readable `details` or linked to a Story Pole.
+            for o in visible where !(o.details ?? "").isEmpty || isPoleObject(o) { add(o.name) }
+            // 3. Small tabletop/inspectable items before bulky chairs and tables.
+            for o in visible where Rules.rule(o.icon).small { add(o.name) }
+            // 4. Remaining furniture and fixtures.
+            for o in visible { add(o.name) }
+        }
+        return Array(out.prefix(24))
     }
 
     static func personRoster(in a: Adventure, partner: String) -> [(name: String, label: String)] {
@@ -530,6 +540,9 @@ enum Inquiry {
                         if !o.state.isEmpty { desc += "; currently " + o.state }
                         if let onID = o.on, let host = r.thing(onID) { desc += "; resting on " + Fovea.bare(host.name) }
                         if let owner = o.owner, !owner.isEmpty { desc += "; belongs to " + owner }
+                        if let rawDetails = o.details?.trimmingCharacters(in: .whitespacesAndNewlines), !rawDetails.isEmpty {
+                            desc += "\n    Close inspection / reads: " + Fovea.clip(rawDetails, 380)
+                        }
                         objLines.append(desc)
                     } else if a.carrying.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
                         objLines.append(name + " — currently in your possession.")
@@ -537,7 +550,7 @@ enum Inquiry {
                 }
             }
             if !objLines.isEmpty {
-                res.sections.append("Object details:\n" + objLines.map { "  - " + $0 }.joined(separator: "\n"))
+                res.sections.append("Object details (ground every inscription and detail verbatim here; invent nothing):\n" + objLines.map { "  - " + $0 }.joined(separator: "\n"))
                 summaryParts.append("object: " + targets.objects.prefix(3).joined(separator: ", "))
             }
         }

@@ -1886,7 +1886,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v51"
+    static let build = "build 2026-12-13-ai-polish-v52"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -6353,6 +6353,12 @@ final class StoryEngine {
                         shared.append(clip(together, 110))
                         now.between[key] = Array(shared.suffix(6))
                         filed.append("Between you and " + c.name + ": " + together)
+                    }
+                    var archive = now.sharedMoments[key] ?? []
+                    let formatted = Self.formatSharedMoment(clip(together, 130), location: start.location)
+                    if !archive.contains(where: { Self.similar($0, together) || Self.similar($0, formatted) }) {
+                        archive.append(formatted)
+                        now.sharedMoments[key] = Array(archive.suffix(30))
                     }
                 }
             }

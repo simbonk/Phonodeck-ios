@@ -409,6 +409,19 @@ struct StoryRoomsTabView: View {
                                     .foregroundStyle(Theme.accent)
                             }
                         }
+                        TextField("Reads / close-inspection details (optional)", text: Binding(
+                            get: { draft.blueprint?.rooms[safe: idx]?.objects[safe: oi]?.details ?? "" },
+                            set: { v in
+                                var bp = draft.blueprint ?? WorldBlueprint()
+                                guard bp.rooms.indices.contains(idx), bp.rooms[idx].objects.indices.contains(oi) else { return }
+                                bp.rooms[idx].objects[oi].details = v
+                                draft.blueprint = bp
+                            }
+                        ), axis: .vertical)
+                        .lineLimit(1...3)
+                        .font(.caption2)
+                        .padding(6)
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
             }

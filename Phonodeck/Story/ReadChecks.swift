@@ -3622,6 +3622,50 @@ enum ReadChecks {
                                       && StoryEngine.hasExternalVoiceCue(in: "Vesper plays the recorded message from Dr. Miriam Hale.")
                                       && !StoryEngine.hasExternalVoiceCue(in: "Vesper looks out at Mars and smiles softly. \"I think I am home.\""),
                                       "hasExternalVoiceCue must catch intercom/yard-control/recordings without firing on normal 1-NPC dialogue")
+
+                                // v52: Readable object `details` (plaques, labels, notes), Inquiry.objectMenu priority,
+                                // and backward-compatible JSON decoding for `details` / `reads` / `inscription`.
+                                let dec52 = JSONDecoder()
+                                if let d1 = #"{"name":"brass plaque","icon":"small","zone":"by the north wall","details":"Built 2370."}"#.data(using: .utf8),
+                                   let o1 = try? dec52.decode(RoomSpec.ObjectSpec.self, from: d1),
+                                   let d2 = #"{"name":"old letter","icon":"small","zone":"on the desk","reads":"Dear Clara, come home."}"#.data(using: .utf8),
+                                   let o2 = try? dec52.decode(RoomSpec.ObjectSpec.self, from: d2),
+                                   let d3 = #"{"name":"stone tablet","icon":"small","zone":"the centre","inscription":"Here lies faith."}"#.data(using: .utf8),
+                                   let o3 = try? dec52.decode(RoomSpec.ObjectSpec.self, from: d3),
+                                   let d4 = #"{"name":"plain chair","icon":"chair","zone":"the centre"}"#.data(using: .utf8),
+                                   let o4 = try? dec52.decode(RoomSpec.ObjectSpec.self, from: d4) {
+                                    check(o1.details == "Built 2370."
+                                          && o2.details == "Dear Clara, come home."
+                                          && o3.details == "Here lies faith."
+                                          && o4.details.isEmpty,
+                                          "ObjectSpec must decode details/reads/inscription and default empty when omitted")
+                                } else {
+                                    check(false, "ObjectSpec JSON decoding failed for v52 details variants")
+                                }
+                                if var halcyon52 = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35) {
+                                    let bridgeMenu = Inquiry.objectMenu(in: halcyon52)
+                                    check(bridgeMenu.prefix(6).contains("dedication plaque"),
+                                          "Inquiry.objectMenu must prioritize readable/pole objects like dedication plaque: \(bridgeMenu)")
+                                    let plaqueGather = Inquiry.assemble(
+                                        in: halcyon52,
+                                        partner: "Commander Vesper Hale",
+                                        categories: [.object],
+                                        targets: Inquiry.Targets(people: [], objects: ["dedication plaque"], recallQuery: "")
+                                    )
+                                    let plaqueText = plaqueGather.sections.joined(separator: "\n")
+                                    check(plaqueText.contains("ESV HALCYON") && plaqueText.contains("HS-75220") && plaqueText.contains("completely blank"),
+                                          "Inquiry.gather must surface authored ObjectSpec.details verbatim on object inspection: \(plaqueText)")
+
+                                    if let lounge52 = halcyon52.rooms.first(where: { $0.name == "Forward Lounge" }) {
+                                        halcyon52.location = lounge52.name
+                                        halcyon52.roomID = lounge52.id
+                                        let loungeMenu = Inquiry.objectMenu(in: halcyon52)
+                                        check(loungeMenu.contains("sealed memory crystal") && loungeMenu.contains("bottle of Tharsis Valley red"),
+                                              "Inquiry.objectMenu must never chop off small readable/clue objects in 20+ object rooms: \(loungeMenu)")
+                                    }
+                                    check(Cards.first("Commander Vesper Hale") == "Vesper",
+                                          "Cards.first must strip Commander rank so profile fact lookup matches 'Vesper'")
+                                }
                             }
                         }
                     }

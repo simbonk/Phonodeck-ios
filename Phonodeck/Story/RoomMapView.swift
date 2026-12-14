@@ -679,16 +679,18 @@ struct RoomMapView: View {
             } else {
                 let k = t.name.lowercased()
                 let card = a.lore.first(where: { $0.name == t.name })
+                let moments = a.sharedMoments[k] ?? []
+                let historyLine = (moments.isEmpty ? (a.between[k] ?? []) : moments).joined(separator: "; ")
                 out += [("Doing", t.doing), ("Said", t.dialogue.last ?? ""), ("Feels", t.feeling), ("Wants", a.wants[k] ?? card?.wants ?? ""), ("Where", spot),
                         ("Holding", t.holding.joined(separator: ", ")), ("Wearing", Fovea.outfit(t, card)), ("Expression", t.expression),
-                        ("Knows of you", (a.knows[k] ?? []).joined(separator: "; ")), ("Between you", (a.between[k] ?? []).joined(separator: "; "))]
+                        ("Knows of you", (a.knows[k] ?? []).joined(separator: "; ")), ("Shared moments", historyLine)]
                 if let c = a.lore.first(where: { $0.name == t.name }) {
                     out += [("Who", c.desc), ("Looks", c.looks), ("Voice", c.voice), ("Habit", c.habit)]
                 }
             }
         } else {
             let on = room.things.filter { $0.on == t.id }.map { $0.kind == .player ? "you" : $0.name }
-            out += [("Where", spot), ("Made of", t.makeup), ("State", t.state), ("On it", on.joined(separator: ", ")), ("Size", "\(t.w) × \(t.d) m")]
+            out += [("Where", spot), ("Reads / Details", t.details ?? ""), ("Made of", t.makeup), ("State", t.state), ("On it", on.joined(separator: ", ")), ("Size", "\(t.w) × \(t.d) m")]
         }
         return out
     }
@@ -875,6 +877,13 @@ struct ThingCard: View {
                     }
                 } else {
                     Section("Details") {
+                        field("Reads / Details", Binding(
+                            get: { thing.details ?? "" },
+                            set: { v in
+                                let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                                thing.details = t.isEmpty ? nil : v
+                            }
+                        ))
                         field("Made of", $thing.makeup)
                         field("State", $thing.state)
                         Picker("Blocks", selection: $thing.blocks) {
