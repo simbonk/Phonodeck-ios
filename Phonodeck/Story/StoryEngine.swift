@@ -1886,7 +1886,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-13-ai-polish-v53"
+    static let build = "build 2026-12-14-ai-polish-v54"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2034,7 +2034,7 @@ final class StoryEngine {
     /// Parses the AI scene-transition director's JSON flexibly (MLX ignores GBNF grammars) and
     /// enforces hard invariants: never move to the room you're already in, never let a "return"
     /// invent an unvisited room (promote to `.newPlace`), and map `with_you` to real present cast.
-    static func parseSceneTransition(_ raw: String, currentLocation: String, visitedPlaces: [String], presentPeople: [String], cast: [LoreEntry] = []) -> SceneTransition? {
+    static func parseSceneTransition(_ raw: String, currentLocation: String, visitedPlaces: [String], presentPeople: [String], cast: [LoreEntry] = [], startingRoom: String = "") -> SceneTransition? {
         guard let obj = JSONExtract.object(raw) ?? {
             let s = Self.salvageJSON(raw)
             return s.isEmpty ? nil : s
@@ -2063,6 +2063,33 @@ final class StoryEngine {
         }
         let junkPlaces: Set<String> = ["", "stay", "stays", "staying", "here", "none", "no", "empty", "n/a", "somewhere new", "current", "current scene"]
         if junkPlaces.contains(place.lowercased()) || Self.echoesPrompt(place) { place = "" }
+
+        // Resolve relative return placeholders ("STARTING ROOM", "PREVIOUS ROOM", "where I started", "back inside")
+        // to the real visited/starting room so 4B never invents a blank phantom room literally named "STARTING ROOM".
+        let lowPlace = bare(place)
+        let startingPlaceholders: Set<String> = ["starting room", "start room", "first room", "original room", "where i started", "where we started", "where you started", "start", "beginning"]
+        let previousPlaceholders: Set<String> = ["previous room", "last room", "prior room", "back inside", "inside", "back in"]
+        if startingPlaceholders.contains(lowPlace) {
+            let resolvedStart = !startingRoom.isEmpty && bare(startingRoom) != bare(currentLocation)
+                ? startingRoom
+                : (visitedPlaces.last ?? visitedPlaces.first ?? "")
+            if !resolvedStart.isEmpty {
+                place = resolvedStart
+                mode = .returning
+            } else {
+                return SceneTransition(mode: .stay)
+            }
+        } else if previousPlaceholders.contains(lowPlace) {
+            if let prev = visitedPlaces.first, !prev.isEmpty {
+                place = prev
+                mode = .returning
+            } else if !startingRoom.isEmpty, bare(startingRoom) != bare(currentLocation) {
+                place = startingRoom
+                mode = .returning
+            } else {
+                return SceneTransition(mode: .stay)
+            }
+        }
 
         let hereBare = bare(currentLocation)
         if !place.isEmpty, bare(place) == hereBare {
@@ -2808,12 +2835,12 @@ final class StoryEngine {
 
         \(actionBlock)
 
-        FIRST CHECK: Is the player looking at, walking to, or asking about something ALREADY in THINGS HERE IN \(a.location) (e.g. a plaque, inscription, chair, or console here), OR accepting a multi-step tour that starts RIGHT HERE in \(a.location) before going somewhere else later? If yes—or if they gave no outside destination—pick "stay"!
+        FIRST CHECK: Is the player only ASKING/INVITING someone to go somewhere later ("Would you like to step outside for fresh air?", "Want to go to X?") with NO walking-out action, OR looking at/walking to/asking about something ALREADY in THINGS HERE IN \(a.location), OR accepting a multi-step tour that starts RIGHT HERE in \(a.location)? If yes—or if they gave no outside destination—pick "stay"!
 
         QUESTION: Where does the next moment take place? Check PLAYER PHYSICAL ACTION first!
-        - "return": The player physically goes/walks/heads/hurries/steps/returns OUT of \(a.location) to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (PREVIOUS ROOM / STARTING ROOM), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn (e.g. "I hurry back up to Snag Trench Fire-Bay" + "Fire two flares..." -> "return" "Snag Trench Fire-Bay"; "I head back inside to where I started" + "Tell me more..." -> "return" STARTING ROOM). Copy ONLY the room name before any parenthesis. NEVER pick "return" for a place NOT on that list, and NEVER pick a room mentioned only as a later stop when the player is engaging with something right here in \(a.location).
+        - "return": The player physically goes/walks/heads/hurries/steps/returns OUT of \(a.location) to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (copy the REAL room name marked `(where you started)` or `(previous room)`, NEVER write the words "STARTING ROOM" or "PREVIOUS ROOM" in `place`!), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn. MULTI-HOP RULE: if the player passes through one room on the way to another (e.g. "I head back to the Mission Control Trench and climb north to the Flight Surgeon & Tracking Loft" + "Dr. Cho, ..."), ALWAYS put the FINAL destination in `place` ("Flight Surgeon & Tracking Loft"), NEVER the intermediate room they walked through! Copy ONLY the exact room name before any parenthesis. NEVER pick "return" for a place NOT on that list, and NEVER pick a room mentioned only as a later stop when the player is engaging with something right here in \(a.location).
         - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": The player is NOT leaving \(a.location) right now—e.g. looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, politely asking ("Would you like to step outside?") without moving, merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
+        - "stay": The player is NOT leaving \(a.location) right now—e.g. politely asking/inviting ("Would you like to step outside for fresh air?") without physically walking out (NEVER invent "Open air" for an invitation!), looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -2842,8 +2869,8 @@ final class StoryEngine {
         let peopleHereLine = presentCards.isEmpty ? "(nobody)" : presentCards.map(label).joined(separator: "; ")
 
         // Previously visited rooms, newest first, NEVER including the current room.
-        // Badge DIRECT EXIT, PREVIOUS ROOM, and STARTING ROOM clearly so relative returns
-        // ("head back inside to where I started") and room topology stay unambiguous.
+        // Badge direct exits, previous room, and where you started in natural lowercase so 4B
+        // copies the real room name rather than an all-caps placeholder label.
         var visited: [String] = []
         let directDoors = Set((a.room?.doors ?? []).map { $0.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         let recentFrames = a.frames.reversed().map(\.place)
@@ -2857,10 +2884,10 @@ final class StoryEngine {
         let startingRoom = a.rooms.first?.name ?? ""
         let visitedAnnotated: [String] = visited.enumerated().map { idx, placeName in
             var tags: [String] = []
-            if directDoors.contains(placeName.lowercased()) { tags.append("DIRECT EXIT") }
-            if idx == 0, !recentOtherPlaces.isEmpty { tags.append("PREVIOUS ROOM") }
+            if directDoors.contains(placeName.lowercased()) { tags.append("direct exit") }
+            if idx == 0, !recentOtherPlaces.isEmpty { tags.append("previous room") }
             if !startingRoom.isEmpty, placeName.caseInsensitiveCompare(startingRoom) == .orderedSame {
-                tags.append("STARTING ROOM")
+                tags.append("where you started")
             }
             let occupants = a.whereabouts.filter {
                 $0.here == false && ($0.leftAt ?? "").caseInsensitiveCompare(placeName) == .orderedSame
@@ -2893,7 +2920,7 @@ final class StoryEngine {
         )) ?? ""
         noteQ("turn", "Where does the next scene take place?", raw, since: q0)
         guard !Task.isCancelled else { return nil }
-        guard var tr = Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: a.cast) else {
+        guard var tr = Self.parseSceneTransition(raw, currentLocation: a.location, visitedPlaces: visited, presentPeople: presentNames, cast: a.cast, startingRoom: startingRoom) else {
             return nil
         }
 

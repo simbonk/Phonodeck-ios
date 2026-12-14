@@ -487,7 +487,7 @@ struct WorldLedger: Codable, Hashable, Sendable {
             known.append(Fovea.clip(clean, 115))
         }
         guard !known.isEmpty else { return [] }
-        return ["\(Cards.first(target)) knows: \(known.prefix(3).joined(separator: "; "))."]
+        return ["Private knowledge held by \(target) (speak naturally in first person—never say '\(Cards.first(target)) knows'): \(known.prefix(3).joined(separator: "; "))."]
     }
 
     /// Deterministically syncs situation gauges, world flags, knowledge, and countdown state with `CaseBoard` progress (0 LLM calls).

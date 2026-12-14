@@ -1271,8 +1271,8 @@ enum CastMap {
             issues.append("Player appears in multiple rooms: \(playerRooms.joined(separator: ", "))")
         }
 
-        // 2. Every cast member has a valid place and consistent room grid presence.
-        for c in a.cast where !c.isPlayer {
+        // 2. Every physical cast member has a valid place and consistent room grid presence.
+        for c in a.cast where !c.isPlayer && !c.omnipresent {
             let f = Cards.first(c.name).lowercased()
             guard !f.isEmpty, f != meFirst, f != "you" else { continue }
             guard let w = a.whereabouts.first(where: { matches($0, name: c.name, in: a) }) else {

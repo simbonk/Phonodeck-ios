@@ -940,7 +940,7 @@ final class TestRunner {
     /// "a meter away") while allowing macro-scale orbital distances ("50 kilometers"), velocity
     /// ("eighty meters per second"), and non-distance nouns ("counted by the meter", "gas meter").
     static func hasRoomMetres(_ reply: String) -> String? {
-        let pat = #"(?i)\b\d+(?:\.\d+)?\s*(?:m|cm|mm|metres?|meters?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:metres?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\bmeters\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:a|one|two|three|four|five|six|seven|eight|nine|ten|half\s+a|couple\s+of|few|several)\s+meter\b(?!\s*(?:per\s+second|a\s+second|/s)\b)"#
+        let pat = #"(?i)\b\d+(?:\.\d+)?\s*(?:m|cm|mm|metres?|meters?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:metres?|centimetres?|centimeters?)\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\b(?:a|one|two|three|four|five|six|seven|eight|nine|ten|half\s+a|couple\s+of|few|several|many)\s+meters?\b(?!\s*(?:per\s+second|a\s+second|/s)\b)|\bmeters\s+(?:away|wide|long|tall|high|deep|across|apart|from|behind|ahead|above|below|east|west|north|south|forward|aft|port|starboard)\b"#
         guard let r = reply.range(of: pat, options: .regularExpression) else { return nil }
         return String(reply[r])
     }
@@ -1037,7 +1037,7 @@ final class TestRunner {
         }
         add("build-player-on-map", "Build the room", "you are on the map", a.room?.player != nil ? "yes" : "no", a.room?.player != nil)
         let mapped = Set(a.rooms.flatMap(\.people).map { $0.name.lowercased() })
-        let missing = a.cast.filter { !mapped.contains($0.name.lowercased()) }.map(\.name)
+        let missing = a.cast.filter { !$0.isPlayer && !$0.omnipresent && !mapped.contains($0.name.lowercased()) }.map(\.name)
         add("build-cast-on-map", "Build the room", "everyone with a card is on the map", missing.isEmpty ? "yes" : "missing: " + missing.joined(separator: ", "), missing.isEmpty)
         add("build-has-clock", "What time does the story open?", "an opening time", a.clock.map { "\($0 / 60):" + String(format: "%02d", $0 % 60) } ?? "none", a.clock != nil)
         add("build-two-people", "Build the world (the architect)", "at least two people", "\(a.cast.count)", a.cast.count >= 2)

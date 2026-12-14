@@ -1139,7 +1139,7 @@ enum ReadChecks {
 
             // Playtest suite world-matching, v13 open-wilderness transitions, reciprocal doors, & GeminiJudge parsing.
             let arcs = TestScenarios.playthroughScenarios
-            check(arcs.count == 8, "TestScenarios.playthroughScenarios should contain 8 arcs, got \(arcs.count)")
+            check(arcs.count == 9, "TestScenarios.playthroughScenarios should contain 9 arcs, got \(arcs.count)")
             if let orbitArc = arcs.first(where: { $0.id == "orbit-full" }),
                let galleyArc = arcs.first(where: { $0.id == "orbit-order-and-galley" }),
                let nasaArc = arcs.first(where: { $0.id == "nasa-full" }),
@@ -1588,7 +1588,7 @@ enum ReadChecks {
                             arrivedNow: true,
                             parts: (did: "I walk east down the glass corridor to the EECOM Simulation Bay.", said: "Ray, can we hold Odyssey-4 on a 12-amp survival bus?")
                         )
-                        check(cpMoveSpeak.contains("PLAYER JUST ARRIVED AND SAYS DIRECTLY TO EECOM RAY KOWALSKI")
+                        check(cpMoveSpeak.contains("PLAYER JUST WALKED INTO THIS ROOM")
                               && cpMoveSpeak.contains("12-amp survival bus")
                               && !cpMoveSpeak.contains("just announcing heading to this room"),
                               "collaborationPrompt on arrivedNow+spoke must focus on spoken question without movement trap: \(cpMoveSpeak)")
@@ -3219,7 +3219,7 @@ enum ReadChecks {
                                     presentCards: theoCards
                                 )
                                 check(cp45.contains("NARRATED CO-TRAVEL") && cp45.contains("no spoken invitation is needed")
-                                      && vp45.contains("Théo Lambert (") && vp45.contains("no spoken invitation is needed"),
+                                      && vp45.contains("Théo Lambert (") && vp45.contains("narrate traveling with"),
                                       "Companion prompts must recognize narrated '<role> and I' co-travel and include role labels in Pass 2")
                             }
                         }
@@ -3392,7 +3392,7 @@ enum ReadChecks {
                                     lastReply: vesperTourReply
                                 )
                                 check(mp48.contains("THINGS HERE IN ")
-                                      && mp48.contains("gestures subtly toward the dedication plaque")
+                                      && mp48.contains("beginning with this inscription")
                                       && mp48.contains("multi-step tour starting with something HERE")
                                       && mp48.contains("INSIDE \(orbit48.location) or OUTSIDE \(orbit48.location)"),
                                       "movePrompt must expose THINGS HERE, preserve 380-char prior context, reason INSIDE vs OUTSIDE, and keep multi-step tours starting here from leaving")
@@ -3402,12 +3402,12 @@ enum ReadChecks {
                                     input: "I say: \"What did you wanna show me about the inscription? Let's go take a look\"",
                                     parts: (did: "", said: "What did you wanna show me about the inscription? Let's go take a look"),
                                     peopleHereLine: "Commander Tala Reyes (First Officer)",
-                                    visitedLine: "Engineering Deck (DIRECT EXIT); Sensor Bay",
+                                    visitedLine: "Engineering Deck (direct exit); Sensor Bay",
                                     recentGM: vesperTourReply
                                 )
                                 check(stp48.contains("THINGS HERE IN ")
                                       && stp48.contains("FIRST CHECK:")
-                                      && stp48.contains("gestures subtly toward the dedication plaque"),
+                                      && stp48.contains("beginning with this inscription"),
                                       "sceneTransitionPrompt must expose THINGS HERE, preserve 380-char prior context, and include the FIRST CHECK stay gatekeeper")
 
                                 let objPole48 = CaseClue(
@@ -3477,7 +3477,7 @@ enum ReadChecks {
                                       "verifyCompanionsPrompt must badge engaged/tour companions and honor plural 'Let's head to...'")
 
                                 if var board50 = orbit48.caseBoard {
-                                    _ = board50.discover(id: "bridge_status")
+                                    _ = board50.discover(id: "orbital_decay")
                                     let linger50 = board50.briefingLines(
                                         in: orbit48,
                                         partner: "Commander Tala Reyes",
@@ -3678,6 +3678,41 @@ enum ReadChecks {
                                 check(StoryStudioView.inferredCompanionMode(for: halcyonExp) == .companion
                                       && StoryStudioView.inferredCompanionMode(for: CuratedExperiences.quietOrbit) == .solo,
                                       "StoryStudioView.inferredCompanionMode must detect companion stories like Halcyon vs solo stories")
+
+                                // v54: Overnight test fixes — omnipresent cast-conservation exemption, STARTING ROOM
+                                // placeholder resolution, Room.named rank-prefix safety, electrical 'meters and dials',
+                                // and WorldLedger knowledge phrasing without 3rd-person echo.
+                                if let halcyon54 = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35) {
+                                    let audit54 = CastMap.auditConservation(in: halcyon54)
+                                    check(audit54.isEmpty,
+                                          "CastMap.auditConservation must ignore omnipresent Ship's Voice and pass cleanly on Halcyon: \(audit54)")
+                                    if let eng54 = halcyon54.rooms.first(where: { $0.name == "Main Engineering" }) {
+                                        check(eng54.named("Ensign Nira Vane") == nil
+                                              && eng54.named("Ensign Seta Liri")?.name == "Ensign Seta Liri",
+                                              "Room.named must strip ranks and never collide Ensign Nira Vane with Ensign Seta Liri")
+                                    }
+                                    if let bridge54 = halcyon54.rooms.first(where: { $0.name == "Main Bridge" }) {
+                                        check(bridge54.named("Lieutenant Commander Kofi Mensah") == nil
+                                              && bridge54.named("Lieutenant Teodor Brandt")?.name == "Lieutenant Teodor Brandt",
+                                              "Room.named must never collide Lieutenant Commander Kofi Mensah with Lieutenant Teodor Brandt")
+                                    }
+                                }
+                                let trStart54 = StoryEngine.parseSceneTransition(
+                                    #"{"why":"heading back to where they started","move":"return","place":"STARTING ROOM","type":"","indoors":"","with_you":[],"together":"no"}"#,
+                                    currentLocation: "Back Alley",
+                                    visitedPlaces: ["The Hidden Speakeasy"],
+                                    presentPeople: [],
+                                    startingRoom: "The Hidden Speakeasy"
+                                )
+                                check(trStart54?.mode == .returning && trStart54?.place == "The Hidden Speakeasy",
+                                      "parseSceneTransition must resolve literal 'STARTING ROOM' back to real starting room: \(String(describing: trStart54))")
+                                check(TestRunner.hasRoomMetres("He gestures vaguely towards the dense array of meters and dials behind him.") == nil
+                                      && TestRunner.hasRoomMetres("The console sits three meters away.") != nil,
+                                      "hasRoomMetres must allow instrument 'meters and dials' while catching distance 'three meters away'")
+                                let led54 = WorldLedger(knowledge: [KnowledgeFact(id: "k_test", fact: "B Battery is 200 yards short.", knownBy: ["Signaller Jack Mercer"], secret: true)])
+                                let kl54 = led54.knowledgeGroundingLines(forSpeaker: "Signaller Jack Mercer", present: ["Signaller Jack Mercer"]).joined(separator: "\n")
+                                check(!kl54.hasPrefix("Jack knows:") && kl54.contains("200 yards short"),
+                                      "WorldLedger knowledge lines must not start with '<First> knows:' prompt-echo trap: \(kl54)")
                             }
                         }
                     }

@@ -181,9 +181,22 @@ struct Room: Codable, Hashable, Identifiable {
         }
         let bare = strip(name)
         guard !bare.isEmpty else { return nil }
-        let firstWord = bare.split(separator: " ").first.map(String.init) ?? bare
+        let queryGiven = Cards.first(name).lowercased()
+        let queryTokens = bare.split(separator: " ").map(String.init)
         return things.first { strip($0.name) == bare }
-            ?? things.first { $0.isPerson && (strip($0.name).split(separator: " ").first.map(String.init) ?? "") == firstWord }
+            ?? things.first { t in
+                guard t.isPerson, !queryGiven.isEmpty else { return false }
+                let tGiven = Cards.first(t.name).lowercased()
+                guard tGiven == queryGiven else { return false }
+                // If both query and candidate include a surname after the given name, require it to agree.
+                let tTokens = strip(t.name).split(separator: " ").map(String.init)
+                if queryTokens.count >= 2, tTokens.count >= 2,
+                   let qLast = queryTokens.last, let tLast = tTokens.last,
+                   qLast != queryGiven, tLast != tGiven, qLast != tLast {
+                    return false
+                }
+                return true
+            }
             ?? things.first { !$0.isPerson && $0.icon == bare }
             ?? things.first { !$0.isPerson && strip($0.name).hasSuffix(bare) }
             ?? things.first { !$0.isPerson && (strip($0.name).contains(bare) || bare.contains(strip($0.name))) }
