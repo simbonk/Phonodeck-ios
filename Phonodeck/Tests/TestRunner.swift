@@ -416,8 +416,9 @@ final class TestRunner {
             if let a = engine.adventure { engine.close(); app.library.delete(a) }
             return
         }
+        let sttTag = (blocks > 0 && blocks % 5 == 0) ? " [Mic STT]" : ""
         var transcript: [String] = [
-            "# \(base.setup.title) — \(sc.id) (block \(blocks))",
+            "# \(base.setup.title) — \(sc.id)\(sttTag) (block \(blocks))",
             "Goal: \(sc.title)",
             ""
         ]
@@ -578,33 +579,34 @@ final class TestRunner {
                         }
                         break
                     }
-                    if activePersona == .handsFreeVoice {
-                        // Exercise the exact Smart Single-Box analyzer with one natural spoken blurb!
-                        let combined = [move.did, move.said]
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .filter { !$0.isEmpty }
-                            .joined(separator: " ")
-                        singleBoxRaw = combined
-                        d = ""
-                        s = combined
-                    } else {
-                        d = move.did
-                        s = move.said
-                    }
+                    // 100% Smart Single-Box: every Gemini persona (80% clean + 20% Mic Curveballs STT)
+                    // goes through the exact single-box analyzer (`fastParseSingleTurn` + Gemma intent split).
+                    let combined = Self.formatSingleBoxTurn(did: move.did, said: move.said, applyMicNoise: false, seed: blocks * 31 + turnIdx)
+                    singleBoxRaw = combined
+                    d = ""
+                    s = combined
                 } else {
-                    // Transient network hiccup: fall back gracefully to on-device player for this turn.
+                    // Transient network hiccup: fall back gracefully to on-device player through Smart Single-Box.
                     let (fd, fs) = await autonomousPlayerTurn(turnInSession: turnIdx)
-                    d = fd; s = fs
+                    let applySTT = (blocks % 5 == 0)
+                    let combined = Self.formatSingleBoxTurn(did: fd, said: fs, applyMicNoise: applySTT, seed: blocks * 31 + turnIdx)
+                    singleBoxRaw = combined
+                    d = ""
+                    s = combined
                 }
             } else {
                 status = "Block \(blocks) (autonomous) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
                 let (fd, fs) = await autonomousPlayerTurn(turnInSession: turnIdx)
-                d = fd; s = fs
+                let applySTT = (blocks % 5 == 0)
+                let combined = Self.formatSingleBoxTurn(did: fd, said: fs, applyMicNoise: applySTT, seed: blocks * 31 + turnIdx)
+                singleBoxRaw = combined
+                d = ""
+                s = combined
             }
 
             if Task.isCancelled { break }
             let outcome = await play(d, s, checks: [], scenario: arcTag, ctx: ctx, block: blocks, singleBoxInput: singleBoxRaw)
-            lastInputForGemini = singleBoxRaw ?? [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
+            lastInputForGemini = singleBoxRaw ?? Self.formatSingleBoxTurn(did: d, said: s)
             played += 1
             secsList.append(outcome.seconds)
             qsList.append(outcome.questions)
@@ -873,31 +875,75 @@ final class TestRunner {
         var intentNote: String = ""
     }
 
-    /// Plays one turn and checks it. `hardAbort` is true only when the engine timed out or corrupted the map.
+    /// Combines optional action (`did`) and dialogue (`said`) into one natural Smart Single-Box
+    /// turn (no separate Do/Say fields, no `*asterisks*`). When `applyMicNoise` is true (20% of
+    /// non-Gemini blocks), simulates realistic Apple iOS dictation quirks: missing punctuation,
+    /// dropped apostrophes, run-on speech, and natural spoken fillers ("okay", "um", "alright").
+    static func formatSingleBoxTurn(did: String, said: String, applyMicNoise: Bool = false, seed: Int = 0) -> String {
+        let d = did.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = said.trimmingCharacters(in: CharacterSet(charactersIn: "\"“” \n\t"))
+        let base: String
+        if !d.isEmpty && !s.isEmpty {
+            let dClean = d.last.map { ".!?".contains($0) } == true ? d : d + "."
+            base = "\(dClean) \(s)"
+        } else if !d.isEmpty {
+            base = d
+        } else {
+            base = s
+        }
+        guard applyMicNoise, !base.isEmpty else { return base }
+
+        var noisy = base
+            .replacingOccurrences(of: "\"", with: "")
+            .replacingOccurrences(of: "“", with: "")
+            .replacingOccurrences(of: "”", with: "")
+        // Realistic iOS dictation run-on join between action and speech sentences.
+        let joiner = (seed % 2 == 0) ? " and " : " "
+        noisy = noisy.replacingOccurrences(of: #"(?<=[A-Za-z])[.!]\s+"#, with: joiner, options: .regularExpression)
+        // Drop trailing punctuation & common contraction apostrophes as often happens in quick dictation.
+        noisy = noisy.replacingOccurrences(of: #"[.!?]+$"#, with: "", options: .regularExpression)
+        for (from, to) in [("I'm", "im"), ("I'll", "ill"), ("I'd", "id"), ("let's", "lets"), ("Let's", "lets"),
+                           ("what's", "whats"), ("What's", "whats"), ("don't", "dont"), ("can't", "cant"),
+                           ("it's", "its"), ("that's", "thats"), ("we're", "were")] {
+            noisy = noisy.replacingOccurrences(of: from, with: to)
+        }
+        noisy = noisy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fillers = ["okay ", "um ", "alright ", "uh ", ""]
+        let filler = fillers[abs(seed) % fillers.count]
+        if !filler.isEmpty, !noisy.lowercased().hasPrefix(filler.trimmingCharacters(in: .whitespaces)) {
+            if let first = noisy.first, first.isUppercase, !noisy.hasPrefix("I ") {
+                noisy = first.lowercased() + noisy.dropFirst()
+            }
+            noisy = filler + noisy
+        }
+        return noisy
+    }
+
+    /// Plays one turn through Phonodeck's Smart Single-Box (`engine.send`) and checks it.
+    /// `hardAbort` is true only when the engine timed out or corrupted the map.
     @discardableResult
     private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int, singleBoxInput: String? = nil) async -> TurnOutcome {
         guard let before = engine.adventure else {
             return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
         }
         let d = did.trimmingCharacters(in: .whitespaces), s = said.trimmingCharacters(in: .whitespaces)
-        let single = singleBoxInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !d.isEmpty || !s.isEmpty || !single.isEmpty else {
+        let turnNo = before.playerTurns + 1
+        let explicitSingle = singleBoxInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let single: String = {
+            if !explicitSingle.isEmpty { return explicitSingle }
+            let applySTT = (block > 0 && block % 5 == 0)
+            return Self.formatSingleBoxTurn(did: d, said: s, applyMicNoise: applySTT, seed: block * 31 + turnNo)
+        }()
+        guard !single.isEmpty else {
             return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
         }
         turns += 1
-        let turnNo = before.playerTurns + 1
         let traceFrom = engine.traceCount
         let asksFrom = engine.questionsAsked.count
         let t0 = Date()
         engine.error = nil
-        if !single.isEmpty {
-            // Smart Single-Box path: exercises fastParseSingleTurn + Gemma intent analyzer directly!
-            engine.send(single)
-        } else {
-            // Explicit two-step path for deterministic scripted checks.
-            engine.part(d.isEmpty ? "nothing" : d)
-            engine.part(s.isEmpty ? "nothing" : s)
-        }
+        // 100% Smart Single-Box path across all suites (Gemini, Scripted Playthroughs, Regressions).
+        engine.send(single)
         let finished = await waitIdle(limit: 600)
         await engine.settle()
         let secs = Date().timeIntervalSince(t0)
@@ -910,11 +956,8 @@ final class TestRunner {
         let qCount = asked.count
         let story = short(after.setup.title)
         let input: String = {
-            if !single.isEmpty {
-                let saved = after.transcript.last(where: { $0.role == .player })?.text ?? single
-                return saved == single ? single : "\(single)  →  \(saved)"
-            }
-            return [d.isEmpty ? "" : d, s.isEmpty ? "" : "\"" + s + "\""].filter { !$0.isEmpty }.joined(separator: " ")
+            let saved = after.transcript.last(where: { $0.role == .player })?.text ?? single
+            return saved == single ? single : "\(single)  →  \(saved)"
         }()
         var results: [Result] = []
         func add(_ check: String, _ step: String, _ want: String, _ got: String, _ pass: Bool, seconds: Double? = nil, questions: Int? = nil) {

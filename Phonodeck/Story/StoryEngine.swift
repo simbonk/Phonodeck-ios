@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-15-ai-polish-v58"
+    static let build = "build 2026-12-15-ai-polish-v59"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and

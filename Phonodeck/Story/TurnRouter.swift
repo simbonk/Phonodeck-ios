@@ -423,8 +423,10 @@ enum TurnRouter {
         let ambiguousIntentPrefix = #"(?i)^(?:i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|i\s+want|i\s+need|i\s+should|i\s+think|let['’]?s|lets|we\s+should|we\s+can|we['’]?ll)\b"#
         let startsAmbiguous = low.range(of: ambiguousIntentPrefix, options: .regularExpression) != nil
 
-        // 3. Clearly pure physical action: starts with "I <physical verb>" with no "?" and no speech cue.
-        if !startsAmbiguous, !trimmed.contains("?"),
+        // 3. Clearly pure physical action: single sentence starting with "I <physical verb>", no "?" and no speech cue.
+        //    Multi-sentence lines ("I walk over to Mensah. Bring the core online.") escalate to AI so spoken commands are never swallowed.
+        let hasMultipleSentences = trimmed.range(of: #"[.!]\s+\S"#, options: .regularExpression) != nil
+        if !startsAmbiguous, !trimmed.contains("?"), !hasMultipleSentences,
            low.range(of: #"^i\s+(?:walk|step|head|go|turn|sit|stand|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check)\b"#, options: .regularExpression) != nil {
             let speechCuePat = #"(?i)\b(?:say|saying|said|ask|asking|asked|tell|telling|told|reply|whisper|murmur|call\s+out|shout|greet|thank|explain|introduce|hello|hi|hey|good\s+morning|good\s+evening|goodnight|goodbye|please|sorry|excuse\s+me|yes|no|okay|ok|alright|sure)\b"#
             if low.range(of: speechCuePat, options: .regularExpression) == nil {
@@ -455,17 +457,20 @@ enum TurnRouter {
     }
 
     /// Tiny, context-aware prompt asking the on-device LLM to separate physical action (`did`)
-    /// from spoken dialogue (`said`), preserve their order, and score confidence.
+    /// from spoken dialogue (`said`), preserve their order, normalize minor STT dictation slips,
+    /// and score confidence.
     static func singleTurnIntentPrompt(in a: Adventure, input: String, lastReply: String) -> String {
         let here = a.whereabouts.filter { $0.here != false }.map(\.name)
+        let elsewhere = a.whereabouts.filter { $0.here == false }.map(\.name)
         let exits = exitsLine(in: a)
         let recentGM = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let gmClip = recentGM.isEmpty ? "" : "\nJUST HAPPENED: " + String(recentGM.suffix(220))
+        let elsewhereLine = elsewhere.isEmpty ? "" : "\nPEOPLE ELSEWHERE: " + elsewhere.joined(separator: ", ")
         return """
         Split the player's single-box message into what they physically DO ("did") and what they SAY aloud ("said").
 
         ROOM NOW: \(a.location)
-        PEOPLE HERE: \(here.isEmpty ? "nobody" : here.joined(separator: ", "))
+        PEOPLE HERE: \(here.isEmpty ? "nobody" : here.joined(separator: ", "))\(elsewhereLine)
         OTHER ROOMS: \(exits.isEmpty ? "none" : exits)\(gmClip)
 
         PLAYER MESSAGE: \(input)
@@ -473,6 +478,7 @@ enum TurnRouter {
         RULES:
         - "did": physical action, movement, turning to someone, inspecting/reading an object, handing/taking an item, or radioing (write in first person, e.g. "I walk to Main Engineering" or "" if purely spoken).
         - "said": exact words spoken aloud to people here (without outer quotes, or "" if purely a silent action). Never invent dialogue the player didn't imply. If the player describes what they ask or say indirectly in third person (e.g. "asking her what she thinks we should put on the plaque"), convert it into natural direct speech ("What do you think we should put on the plaque?") rather than leaving indirect phrasing inside "said".
+        - VOICE DICTATION CLEANUP: The message may come from an iPhone microphone (missing punctuation, spoken fillers like "uh/um/okay", mid-sentence self-corrections like "wait no let's actually go to...", or speech-to-text mishearings of names/rooms in PEOPLE HERE, PEOPLE ELSEWHERE, or OTHER ROOMS such as "coffee" for "Kofi", "mensa" for "Mensah", "whisper" for "Vesper", or "mane engineering" for "Main Engineering"). Ignore accidental stumbles and silently normalize obvious misheard names/rooms to their real spellings in "did" and "said".
         - "order": "do_then_say" if the action comes first (or only one part is non-empty); "say_then_do" if they speak first and then act/leave (e.g. "See you later, I head out").
         - "confidence":
           - "high": unmistakable (e.g. "I turn to Vesper and ask how she feels" → did="I turn to Vesper", said="How do you feel?", high; or "Good evening, everyone" → did="", said="Good evening, everyone", high).

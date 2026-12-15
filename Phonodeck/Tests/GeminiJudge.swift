@@ -51,14 +51,15 @@ enum GeminiJudge {
         }
     }
 
-    /// Realistic player archetypes rotated across overnight live Gemini playtests so every night
-    /// stress-tests Smart Single-Box voice dictation, deep object/memory exploration, off-script
-    /// social detours, and impatient out-of-order play.
+    /// Realistic player archetypes rotated across overnight live Gemini playtests.
+    /// ALL 5 personas play strictly through Phonodeck's Smart Single-Box input (no separate Do/Say boxes):
+    /// 4 clean personas (80%) + 1 realistic iOS microphone transcription curveball persona (20%).
     enum PlaytestPersona: String, CaseIterable, Codable, Sendable {
         case handsFreeVoice = "hands_free_voice"
         case deepExplorer = "deep_explorer"
         case offScriptDetour = "off_script_detour"
         case impatientCaptain = "impatient_leader"
+        case micCurveballs = "mic_curveballs"
 
         var label: String {
             switch self {
@@ -66,6 +67,7 @@ enum GeminiJudge {
             case .deepExplorer: return "Deep Explorer"
             case .offScriptDetour: return "Off-Script Detour"
             case .impatientCaptain: return "Impatient Leader"
+            case .micCurveballs: return "Mic Curveballs (STT)"
             }
         }
 
@@ -73,7 +75,7 @@ enum GeminiJudge {
         /// instead of being spoon-fed the CaseBoard's `nextStepLead`.
         var withholdsLeadHint: Bool {
             switch self {
-            case .deepExplorer, .offScriptDetour: return true
+            case .deepExplorer, .offScriptDetour, .micCurveballs: return true
             case .handsFreeVoice, .impatientCaptain: return false
             }
         }
@@ -82,15 +84,15 @@ enum GeminiJudge {
             switch self {
             case .handsFreeVoice:
                 return """
-                PLAYSTYLE — HANDS-FREE VOICE (Smart Single-Box test):
-                - You are speaking into an iPhone microphone in one natural blurb per turn (no separate boxes!).
-                - Put your ENTIRE turn inside "say" and ALWAYS leave "do" as "" (empty string).
+                PLAYSTYLE — HANDS-FREE VOICE (Clean Smart Single-Box):
+                - You are speaking cleanly into an iPhone microphone in one natural blurb per turn (single box — no separate Do/Say fields!).
                 - Mix natural actions and speech in the same spoken sentence (e.g., "I step closer to look at the brass plaque and ask Vesper what the blank line is for", "Good evening everyone, I take a seat at the bar", "Alright, I head down to Main Engineering to check on the core", or "See you on the bridge, I walk out into the corridor").
                 - Occasionally test ambiguous phrasing like "I'm heading to engineering" or speak-then-act turns to stress-test single-box intent parsing.
                 """
             case .deepExplorer:
                 return """
-                PLAYSTYLE — DEEP EXPLORER (Object details, lingering & long-term memory):
+                PLAYSTYLE — DEEP EXPLORER (Clean Smart Single-Box · Object details, lingering & memory):
+                - Write every turn as one natural single-box message mixing actions and speech cleanly (no *asterisks* or separate fields).
                 - You are curious, observant, and unhurried. Never rush through rooms.
                 - Pick up, inspect, or ask to read interesting objects listed under OBJECTS IN ROOM (especially plaques, bottles, notes, crystals, instruments).
                 - After uncovering a discovery in a room, linger 1–2 extra turns to react emotionally, ask personal follow-up questions, or share a quiet moment before moving on.
@@ -98,15 +100,27 @@ enum GeminiJudge {
                 """
             case .offScriptDetour:
                 return """
-                PLAYSTYLE — OFF-SCRIPT DETOUR (Spatial, invitation & comms edge cases):
+                PLAYSTYLE — OFF-SCRIPT DETOUR (Clean Smart Single-Box · Spatial, invitation & comms edge cases):
+                - Write every turn as one natural single-box message mixing actions and speech cleanly (no *asterisks* or separate fields).
                 - Play like a creative human who goes slightly off the rails while staying grounded in the world.
                 - Test polite invitation questions ("Would you like to step outside for a moment?") without necessarily leaving immediately, visit at least one unlisted/spontaneous spot (e.g. galley, alley, corner café, corridor) and return cleanly to the main story, try radioing or asking someone in another room if comms exist, and occasionally test gentle reality boundaries.
                 """
             case .impatientCaptain:
                 return """
-                PLAYSTYLE — IMPATIENT LEADER (Out-of-order & early-finale stress test):
+                PLAYSTYLE — IMPATIENT LEADER (Clean Smart Single-Box · Out-of-order & early-finale stress test):
+                - Write every turn as one natural single-box message mixing actions and speech cleanly (no *asterisks* or separate fields).
                 - You are crisp, decisive, and sometimes jump ahead of the script.
                 - Visit a connected room out of order early on, ask direct blunt questions, or try giving a final command / shortcut early to test whether characters naturally redirect you, hold boundaries, and recover smoothly once you do the groundwork.
+                """
+            case .micCurveballs:
+                return """
+                PLAYSTYLE — MIC CURVEBALLS / REALISTIC iOS DICTATION (20% STT Stress Test):
+                - You are speaking hands-free into a real iPhone microphone with natural Apple speech-to-text quirks (still understandable to a smart human listener, never gibberish!).
+                - Mix these realistic dictation curveballs across turns (1–2 per turn, never unreadable nonsense):
+                  1. Missing punctuation & run-on dictation ("okay I walk over to look at the plaque and ask her what we should put on that line").
+                  2. Spoken filler words & mid-sentence self-corrections ("uh wait no actually lets head down to engineering and see how things look").
+                  3. Realistic phonetic/homophone STT slips on tricky names or words (e.g., "coffee" for "Kofi", "mensa" for "Mensah", "whisper" for "Vesper", "two engineering" for "to engineering", "black" for "plaque", "whats" for "what's", "im" for "I'm").
+                  4. Occasional terse 1–2 word hands-free replies ("Unity", "Yeah sure", "Go ahead", "Lead the way") or speak-then-move run-ons ("alright sounds good see you down there I take the lift to engineering").
                 """
             }
         }
@@ -502,15 +516,10 @@ enum GeminiJudge {
         let elsewhereBlock = elsewhereRoster.isEmpty ? "" : "\nELSEWHERE ON CAST MAP: " + elsewhereRoster.joined(separator: "; ")
         let objectsBlock = objectsHere.isEmpty ? "" : "\nOBJECTS IN ROOM: " + objectsHere.prefix(12).joined(separator: ", ")
         let prevInputBlock = lastPlayerInput.isEmpty ? "(opening scene — no player turn yet)" : lastPlayerInput
-        let moveInstruction: String = persona == .handsFreeVoice
-            ? """
-               - "do": MUST be "" (empty string) because you are testing hands-free single-box voice input.
-               - "say": 1–2 crisp natural spoken sentences reacting to the scene, combining any movement/inspection/action and speech naturally into one spoken utterance (never repeat a recent turn).
-            """
-            : """
-               - "do": short physical action (e.g. "I inspect the brass plaque.", "I head down to engineering.", "I turn to Emil.", or "" if just speaking).
-               - "say": 1–2 crisp natural spoken sentences reacting to the character or advancing the story (never repeat a recent turn).
-            """
+        let moveInstruction: String = """
+           - "do": MUST be "" (empty string) — Phonodeck uses ONE Smart Single-Box input (no separate Action/Say boxes!).
+           - "say": 1–2 natural sentences as ONE single-box turn reacting to the scene, combining any physical action, movement, object inspection, and spoken dialogue naturally (never wrap actions in *asterisks* and never repeat a recent turn).
+        """
 
         return """
         You are a realistic human voice playtester playing Phonodeck (an iPhone interactive audio story running a local 4B model).
@@ -535,11 +544,11 @@ enum GeminiJudge {
            - "minor_issue": small prose quirk, mild repetition, ignored a detail you asked about, or slightly off beat, but still playable.
            - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
            Set "abort_story": true ONLY if "quality" is "broken" so the tester stops this story right away and moves on to another story.
-        2. If NOT aborting, write your next short, natural playtester move reacting directly to what the model just said:
+        2. If NOT aborting, write your next short, natural single-box playtester move reacting directly to what the model just said:
         \(moveInstruction)
 
         Output ONLY one JSON object:
-        {"quality":"good | minor_issue | broken","reason":"1 short sentence if minor_issue or broken, else empty","abort_story":false,"do":"...","say":"..."}
+        {"quality":"good | minor_issue | broken","reason":"1 short sentence if minor_issue or broken, else empty","abort_story":false,"do":"","say":"..."}
         """
     }
 
@@ -622,7 +631,8 @@ enum GeminiJudge {
 
         let reason = JSONExtract.text(m["reason"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let did = JSONExtract.text(m["do"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let said = JSONExtract.text(m["say"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let sayRaw = JSONExtract.text(m["say"] ?? m["input"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = sayRaw
         let shouldAbort = abortRaw || quality == .broken
 
         if !shouldAbort && did.isEmpty && said.isEmpty { return nil }

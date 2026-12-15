@@ -3925,6 +3925,53 @@ enum ReadChecks {
                                           "movePrompt must include anti-ping-pong PREVIOUS ROOM guard")
                                     check(Prompts.rebuildName.contains("Never return a role"),
                                           "Prompts.rebuildName must reject role descriptions like 'the woman'")
+
+                                    // v59: 100% Smart Single-Box testing with 80% clean / 20% Mic Curveballs (STT),
+                                    // multi-sentence fastParseSingleTurn escalation, and STT name normalization prompt.
+                                    check(GeminiJudge.PlaytestPersona.allCases.count == 5
+                                          && GeminiJudge.PlaytestPersona.allCases.contains(.micCurveballs),
+                                          "PlaytestPersona must have 5 personas (4 clean = 80% + 1 micCurveballs = 20%)")
+                                    let deepPrompt59 = GeminiJudge.nextAutonomousMovePrompt(
+                                        storyTitle: "First Light on the Halcyon",
+                                        role: "Captain",
+                                        currentRoom: "Main Bridge",
+                                        peopleHere: ["Commander Vesper Hale"],
+                                        connectedRooms: ["Main Engineering"],
+                                        statusLine: "Guided mission",
+                                        turnInSession: 3,
+                                        lastPlayerInput: "",
+                                        lastStoryReply: "Vesper waits beside the plaque.",
+                                        recentTurns: [],
+                                        persona: .deepExplorer
+                                    )
+                                    let sttPrompt59 = GeminiJudge.nextAutonomousMovePrompt(
+                                        storyTitle: "First Light on the Halcyon",
+                                        role: "Captain",
+                                        currentRoom: "Main Bridge",
+                                        peopleHere: ["Commander Vesper Hale"],
+                                        connectedRooms: ["Main Engineering"],
+                                        statusLine: "Guided mission",
+                                        turnInSession: 3,
+                                        lastPlayerInput: "",
+                                        lastStoryReply: "Vesper waits beside the plaque.",
+                                        recentTurns: [],
+                                        persona: .micCurveballs
+                                    )
+                                    check(deepPrompt59.contains(#"MUST be """#) && sttPrompt59.contains("MIC CURVEBALLS"),
+                                          "All personas must enforce Smart Single-Box (do MUST be empty) and micCurveballs must include STT prompt")
+                                    let inputKeyMove59 = GeminiJudge.parseAutonomousMove(#"{"quality":"good","reason":"","abort_story":false,"do":"","input":"okay lets go see mensa"}"#)
+                                    check(inputKeyMove59?.said == "okay lets go see mensa",
+                                          "parseAutonomousMove must accept 'input' fallback key cleanly: \(String(describing: inputKeyMove59))")
+                                    check(TurnRouter.fastParseSingleTurn("I walk over to Mensah. Bring the core online right now.") == nil,
+                                          "fastParseSingleTurn must escalate multi-sentence action+command turns to AI instead of swallowing speech")
+                                    let sttIntentP59 = TurnRouter.singleTurnIntentPrompt(in: halcyon58, input: "uh okay I head down to mane engineering to see coffee mensa", lastReply: "")
+                                    check(sttIntentP59.contains("VOICE DICTATION CLEANUP") && sttIntentP59.contains("PEOPLE ELSEWHERE"),
+                                          "singleTurnIntentPrompt must include VOICE DICTATION CLEANUP and PEOPLE ELSEWHERE cast spellings")
+                                    let clean59 = TestRunner.formatSingleBoxTurn(did: "I head down to Main Engineering", said: "What's the core status?", applyMicNoise: false)
+                                    let noisy59 = TestRunner.formatSingleBoxTurn(did: "I head down to Main Engineering", said: "What's the core status?", applyMicNoise: true, seed: 2)
+                                    check(clean59 == "I head down to Main Engineering. What's the core status?"
+                                          && !noisy59.contains("?") && noisy59.contains("whats") && noisy59.hasPrefix("alright "),
+                                          "formatSingleBoxTurn must format clean and realistic mic-noise turns cleanly: clean='\(clean59)' noisy='\(noisy59)'")
                                 }
                             }
                         }
