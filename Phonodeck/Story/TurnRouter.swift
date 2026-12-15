@@ -399,6 +399,17 @@ enum TurnRouter {
             }
         }
 
+        // 2b. Explicit radio/hail colon syntax ("I radio Vesper: report to Main Engineering") → clean did + said.
+        if let re = try? NSRegularExpression(pattern: #"(?i)^(i\s+(?:radio|hail|comm|page|call\s+up)\s+[^:\n]{1,50})\s*:\s*(.+)$"#),
+           let hit = re.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)) {
+            let ns = trimmed as NSString
+            let d = ns.substring(with: hit.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let s = ns.substring(with: hit.range(at: 2)).trimmingCharacters(in: trimQ)
+            if !d.isEmpty && !s.isEmpty {
+                return ParsedTurnIntent(raw: trimmed, did: d, said: s, order: .doThenSay, confidence: .high, reason: "Explicit comms hail", usedAI: false)
+            }
+        }
+
         // If the line contains quotation marks mixed with unstarred text, let the LLM split it cleanly.
         if trimmed.contains("\"") || trimmed.contains("“") || trimmed.contains("”") {
             return nil
@@ -423,14 +434,16 @@ enum TurnRouter {
             return nil
         }
 
+        // 3b. Direct spoken question with no first-person physical narration ("Where do we go next?", "Where should we go?").
+        if trimmed.hasSuffix("?"), !hasFirstPersonPhysical {
+            return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct spoken question", usedAI: false)
+        }
+
         // 4. Clearly pure speech: zero physical action / movement verbs anywhere in the line,
         //    and not starting with a bare imperative physical command ("Walk to...", "Look at...").
         if !hasPhysicalIntent {
             let imperativePhysicalStart = #"(?i)^(?:walk|step|head|go|turn|sit|stand|pick|grab|take|hand|give|put|set|place|open|close|look|examine|inspect|read|knock|radio|hail|nod|shrug|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|touch|tap|press|pull|push|check)\b"#
             let startsImperativePhysical = low.range(of: imperativePhysicalStart, options: .regularExpression) != nil
-            if trimmed.hasSuffix("?") {
-                return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Direct spoken question", usedAI: false)
-            }
             if !startsImperativePhysical {
                 return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Conversational speech", usedAI: false)
             }

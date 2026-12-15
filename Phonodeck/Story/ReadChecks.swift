@@ -3797,6 +3797,52 @@ enum ReadChecks {
                                 check(CuratedExperiences.firstLightHalcyonBoard.clues.first?.pull.contains("Forward Lounge") == true
                                       && CuratedExperiences.firstLightHalcyonBoard.clues.first?.pull.contains("Main Engineering") == true,
                                       "Halcyon Pole 1 pull must defer choosing the motto to Forward Lounge and point next to Main Engineering")
+
+                                // v57: Halcyon shipboard comms (Radio pills + outgoing comms), radio-colon single-box
+                                // split, 0ms spoken questions ("Where do we go next?"), and tour companion auto-follow.
+                                if var halcyon57 = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35) {
+                                    check(CastMap.hasComms(in: halcyon57),
+                                          "CastMap.hasComms must return true for ESV Halcyon so Radio pills & outgoing comms stay active")
+                                    let radioFromBridge = CastMap.radioablePeople(in: halcyon57).map(\.name)
+                                    check(radioFromBridge.contains("Lieutenant Commander Kofi Mensah"),
+                                          "CastMap.radioablePeople on Halcyon Bridge must include Chief Mensah in Main Engineering: \(radioFromBridge)")
+                                    if let vesper57 = halcyon57.cast.first(where: { $0.name == "Commander Vesper Hale" }),
+                                       let kofi57 = halcyon57.cast.first(where: { $0.name == "Lieutenant Commander Kofi Mensah" }) {
+                                        check(StoryEngine.isTourCompanion(vesper57) && !StoryEngine.isTourCompanion(kofi57),
+                                              "StoryEngine.isTourCompanion must identify Vesper Hale as tour companion and not Kofi Mensah")
+                                        let cp57 = StoryEngine.companionPrompt(
+                                            currentLocation: "Main Bridge",
+                                            destination: "Main Engineering",
+                                            input: "*I head to Main Engineering*",
+                                            presentCards: [vesper57],
+                                            engagedNames: [vesper57.name]
+                                        )
+                                        check(cp57.contains("your tour companion"),
+                                              "companionPrompt must tag Vesper as [your tour companion] so Pass 1 keeps her beside the player")
+                                    }
+                                    // Simulate arriving in Main Engineering while Vesper is on Main Bridge: radioing Vesper must resolve.
+                                    if let eng57 = halcyon57.rooms.first(where: { $0.name == "Main Engineering" }) {
+                                        halcyon57.location = eng57.name
+                                        halcyon57.roomID = eng57.id
+                                        for i in halcyon57.whereabouts.indices {
+                                            let inEng = halcyon57.whereabouts[i].place?.roomName == "Main Engineering"
+                                            halcyon57.whereabouts[i].here = inEng
+                                        }
+                                        let target57 = TurnRouter.detectDirectCommsTarget(
+                                            input: "*I radio Vesper* \"report to Main Engineering Commander.\"",
+                                            in: halcyon57
+                                        )
+                                        check(target57 == "Commander Vesper Hale",
+                                              "detectDirectCommsTarget must resolve radioing Vesper on Halcyon: \(String(describing: target57))")
+                                    }
+                                }
+                                let fpRadio57 = TurnRouter.fastParseSingleTurn("I radio Vesper: report to Main engineering Commander.")
+                                check(fpRadio57?.did == "I radio Vesper" && fpRadio57?.said == "report to Main engineering Commander.",
+                                      "fastParseSingleTurn must split 'I radio X: message' into did + said: \(String(describing: fpRadio57))")
+                                let fpQ57a = TurnRouter.fastParseSingleTurn("Wonder, Commander. I feel wonder. I like your plan. Where do we go next?")
+                                let fpQ57b = TurnRouter.fastParseSingleTurn("I think we’ll figure it out soon. Now you mentioned two places where should we go?")
+                                check(fpQ57a?.did == "" && fpQ57b?.did == "",
+                                      "fastParseSingleTurn must fast-path spoken questions like 'Where do we go next?' in 0ms")
                             }
                         }
                     }

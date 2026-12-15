@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-14-ai-polish-v56"
+    static let build = "build 2026-12-14-ai-polish-v57"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2385,11 +2385,22 @@ final class StoryEngine {
 
     /// Dedicated tiny AI-first companion prompt (runs ONLY when leaving a room that has NPCs present):
     /// resolves who leaves WITH the player from any natural phrasing (name, role, pronoun, or group).
+    /// True when a character card explicitly defines this NPC as a dedicated companion who walks
+    /// beside the player from room to room throughout the tour/story (e.g. Commander Vesper Hale).
+    static func isTourCompanion(_ card: LoreEntry) -> Bool {
+        let tourPat = #"(?i)\b(walk(?:s|ing)?\s+(?:beside|at\s+your\s+side|with\s+(?:you|the\s+captain)\s+from\s+room)|at\s+your\s+side\s+through|through\s+the\s+whole\s+tour|entire\s+tour|tour\s+companion|accompan(?:y|ies|ying)\s+(?:you|the\s+captain))\b"#
+        let bio = card.wants + " " + card.ties
+        return bio.range(of: tourPat, options: .regularExpression) != nil
+    }
+
     static func companionPrompt(currentLocation: String, destination: String, input: String, presentCards: [LoreEntry], engagedNames: [String], destinationPeople: [String] = [], lastReply: String = "") -> String {
         let roster = presentCards.map { c -> String in
             let role = c.role.isEmpty ? "" : " (\(Continuity.roleLabel(c.role)))"
-            let engaged = engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) ? " [talking with you]" : ""
-            return "\(c.name)\(role)\(engaged)"
+            var tags: [String] = []
+            if isTourCompanion(c) { tags.append("your tour companion") }
+            if engagedNames.contains(where: { $0.caseInsensitiveCompare(c.name) == .orderedSame }) { tags.append("talking with you") }
+            let tagStr = tags.isEmpty ? "" : " [" + tags.joined(separator: "; ") + "]"
+            return "\(c.name)\(role)\(tagStr)"
         }.joined(separator: "; ")
         let destLine = destinationPeople.isEmpty ? "" : "\nPEOPLE ALREADY WAITING AT \(destination): \(destinationPeople.joined(separator: "; "))"
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2401,12 +2412,13 @@ final class StoryEngine {
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
+        - TOUR COMPANION: If someone is tagged [your tour companion] AND is [talking with you] (or just invited you in PREVIOUS NPC LINE, e.g. "awaits us there"), INCLUDE THEM in "with_you" by default whenever you move to \(destination), UNLESS the player explicitly tells them to stay behind ("stay here", "wait on the bridge") or explicitly says "alone" / "by myself"!
         - NARRATED CO-TRAVEL / ONE NAMED PERSON OR ROLE: Include that matching person from PEOPLE CURRENTLY HERE (matching either their name OR their role in parentheses!) whenever the player narrates moving together with them—no spoken invitation is needed! Examples: "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go", OR answering affirmatively ("Yes", "Sure", "Ready", "Okay") right after THAT person in PREVIOUS NPC LINE invited them to go to \(destination) together ("Are you ready to go down there with me?"). Leave every other unmentioned person behind in \(currentLocation): "X and I ..." means ONLY you + X, NEVER unmentioned bystanders!
         - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
-        - MERELY TALKING / PARTING REMARK: Turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT co-travel—they stay in \(currentLocation) ([]).
+        - MERELY TALKING / PARTING REMARK: For ordinary non-companion bystanders, turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT co-travel—they stay in \(currentLocation) ([]).
         - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
-        - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT anyone in \(currentLocation); return []!
-        - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone"), return [].
+        - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT ordinary officers in \(currentLocation); return []!
+        - SOLO MOVE: If the player leaves alone ("I head back inside", "I step outside alone") and no [your tour companion] is walking with them, return [].
         - Pick ONLY from PEOPLE CURRENTLY HERE (exact full names without parentheses)—never name someone already waiting at \(destination).
 
         Output ONLY one JSON object — first write 1 short sentence in "why" stating who (if anyone) travels with the player vs. stays behind, THEN fill in "with_you" and "together":
@@ -2438,13 +2450,11 @@ final class StoryEngine {
     /// Gated 2nd-pass AI double-check (runs ONLY when Pass 1 returned non-empty companions — 0 ms on solo moves):
     /// stops NPCs from tagging along uninvited just because the player spoke to them or split up to different rooms.
     static func verifyCompanionsPrompt(currentLocation: String, destination: String, input: String, proposedCompanions: [String], destinationPeople: [String] = [], lastReply: String = "", presentCards: [LoreEntry] = [], engagedNames: [String] = []) -> String {
-        let tourPat = #"(?i)\b(walk\s+beside|at\s+your\s+side|through\s+the\s+whole\s+tour|entire\s+tour|tour\s+companion|accompany\s+(?:you|the\s+captain))\b"#
         let proposedRoster = proposedCompanions.map { name -> String in
             var tags: [String] = []
             if let c = presentCards.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 if !c.role.isEmpty { tags.append(Continuity.roleLabel(c.role)) }
-                let bio = c.wants + " " + c.ties
-                if bio.range(of: tourPat, options: .regularExpression) != nil {
+                if isTourCompanion(c) {
                     tags.append("your tour companion")
                 }
             }
@@ -2462,9 +2472,9 @@ final class StoryEngine {
         PROPOSED TO TAG ALONG WITH PLAYER TO \(destination): \(proposedRoster)\(destLine)\(recentLine)
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
-        DOUBLE-CHECK: Did the player narrate traveling with, bring, or invite the proposed person(s) (by name, rank/title like "commander", role in parentheses, OR plural "let's"/"we" while speaking to them) to \(destination) right now (or say "Yes"/"Ready"/"Sure" right after that person in PREVIOUS NPC LINE asked to go to \(destination) together)?
-        - Answer "yes" for ANY genuine co-travel to \(destination)—no full name is needed when talking directly to them or narrating moving together: e.g. "<name/role> and I walk/step/head into ...", "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", ANY plural "Let's head to \(destination)" / "Let's go to \(destination)" / "Shall we head to \(destination)" spoken to someone tagged [currently talking with you] or [your tour companion] (even if addressed only as "commander", "chief", or with no name at all!), OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the co-traveling people in "keep" (exact full names without parentheses).
-        - Answer "no" (and "keep": []) if the player is leaving ALONE ("I'll head to \(destination)", "I head over to \(destination)") without plural "let's"/"we" or inviting anyone, merely turned to/greeted/praised/asked them a parting question before leaving alone ("How much time do you have left? I mean to make my way over to \(destination)"), OR addressed someone ALREADY WAITING AT \(destination) upon arrival (e.g. "I head into \(destination). 'Jack, let's splice...'" — that "let's" is addressed to Jack at \(destination), NOT anyone in \(currentLocation)!), OR sent them to a DIFFERENT room than \(destination) ("you go to engineering and I'll head to the bridge"), OR told them to stay put.
+        DOUBLE-CHECK: Did the player narrate traveling with, bring, or invite the proposed person(s) (by name, rank/title like "commander", role in parentheses, OR plural "let's"/"we" while speaking to them) to \(destination) right now — OR is the proposed person tagged [your tour companion] who naturally accompanies the player unless explicitly told to stay behind?
+        - Answer "yes" for ANY genuine co-travel to \(destination)—including any person tagged [your tour companion] (unless the player explicitly says "stay here", "wait here", or "alone"), "<name/role> and I walk/step/head into ...", "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "we walk/head/step/go to ...", "joins me", "take <person> by the hand", "come with me", "bring <person> along", "everyone, to the galley, let's go!", ANY plural "Let's head to \(destination)" / "Let's go to \(destination)" / "Shall we head to \(destination)" spoken to someone tagged [currently talking with you] or [your tour companion], OR agreeing ("Yes", "Ready", "Sure") to that person's direct offer in PREVIOUS NPC LINE to go to \(destination) together. Put ONLY the co-traveling people in "keep" (exact full names without parentheses).
+        - Answer "no" (and "keep": []) if the player is leaving ALONE ("I'll head to \(destination)", "I head over to \(destination)") without a [your tour companion] and without plural "let's"/"we" or inviting anyone, merely turned to/greeted/praised/asked an ordinary NPC a parting question before leaving alone, addressed someone ALREADY WAITING AT \(destination) upon arrival, sent them to a DIFFERENT room than \(destination), OR explicitly told them to stay put ("stay here", "alone").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "invited" and "keep":
         {"why":"one short sentence","invited":"yes or no","keep":["exact names from PROPOSED or empty"]}
@@ -3129,6 +3139,23 @@ final class StoryEngine {
             } else {
                 tr.companions = []
                 tr.together = false
+            }
+            // Safety invariant for dedicated tour companions (e.g. Commander Vesper Hale):
+            // if a present tour companion was not explicitly told to stay behind (and the player didn't
+            // explicitly say "alone"/"by myself"), keep them walking beside the player so the story's
+            // tour never accidentally abandons its companion in the previous room.
+            if tr.companions.isEmpty,
+               let tourComp = presentCards.first(where: { Self.isTourCompanion($0) }) {
+                let lowInput = input.lowercased()
+                let askedSolo = lowInput.range(
+                    of: #"\b(alone|by\s+myself|on\s+my\s+own|stay\s+here|wait\s+here|hold\s+the\s+bridge|remain\s+(?:here|on)|you\s+stay|stay\s+behind|without\s+(?:you|her|him|them))\b"#,
+                    options: .regularExpression
+                ) != nil
+                if !askedSolo {
+                    tr.companions = [tourComp.name]
+                    tr.together = true
+                    trace("CODE", "Tour companion accompanies you → \(tourComp.name)")
+                }
             }
         }
         return tr
@@ -4072,7 +4099,8 @@ final class StoryEngine {
                         return "another room"
                     }()
                     let spokenWords = TurnRouter.splitTurn(input: input, parts: partsThisTurn).said
-                    if Self.hasCommsSummonCue(spokenWords),
+                    let commsBody = spokenWords.isEmpty ? input : spokenWords
+                    if Self.hasCommsSummonCue(commsBody),
                        !a.location.isEmpty,
                        CastMap.summonOverComms(&a, name: commsToThisTurn, to: a.location, task: "reporting to \(a.location)") {
                         commsSummonedThisTurn = true

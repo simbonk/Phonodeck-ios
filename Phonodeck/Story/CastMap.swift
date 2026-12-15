@@ -616,7 +616,7 @@ enum CastMap {
         if blob.range(of: noCommsPattern, options: .regularExpression) != nil {
             return false
         }
-        let pattern = #"\b(comms?|comm\s*(?:keys?|link|station|channel|badge)|intercom|flight\s+loop|headset|starship|spaceship|spacecraft|mission\s+control|mocr|two-way\s+radio|radio\s+(?:channel|link|set|net|loop)|shortwave\s+(?:receiver|transceiver|radio)|walkie[\s-]?talkie|transceiver|smartphone|cellphone|pager)\b"#
+        let pattern = #"\b(comms?|comm\s*(?:keys?|link|station|channel|badge)|intercom|flight\s+loop|headset|starship|spaceship|spacecraft|deep[\s-]space\s+(?:explorer|vessel|fleet)|orbital\s+(?:yards?|station|dock)|star[\s-]drive|deck\s+lift|shipwide\s+voice|ship['’]?s\s+(?:voice|computer)|main\s+bridge|mission\s+control|mocr|two-way\s+radio|radio\s+(?:channel|link|set|net|loop)|shortwave\s+(?:receiver|transceiver|radio)|walkie[\s-]?talkie|transceiver|smartphone|cellphone|pager)\b"#
         return blob.range(of: pattern, options: .regularExpression) != nil
     }
 
