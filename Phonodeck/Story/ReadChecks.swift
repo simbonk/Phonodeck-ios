@@ -3843,6 +3843,89 @@ enum ReadChecks {
                                 let fpQ57b = TurnRouter.fastParseSingleTurn("I think we’ll figure it out soon. Now you mentioned two places where should we go?")
                                 check(fpQ57a?.did == "" && fpQ57b?.did == "",
                                       "fastParseSingleTurn must fast-path spoken questions like 'Where do we go next?' in 0ms")
+
+                                // v58: Rebuild name-swap guard ("the" → "Clara" bug), clipped possessive trimming,
+                                // Smart Single-Box arrival departure guard, patch-through intercom comms, and prompt guards.
+                                if let halcyon58 = PrebuiltWorlds.adventure(for: halcyonExp, player: pBlank35),
+                                   let vesper58 = halcyon58.cast.first(where: { $0.name == "Commander Vesper Hale" }) {
+                                    let sampleProse = "The gravel path winds past the tin pail and the shipwright, where Thomas smiles warmly and shakes your hand."
+                                    check(StoryEngine.validatedRebuildNameSwap(given: "the woman", for: vesper58, in: sampleProse, adventure: halcyon58) == nil,
+                                          "validatedRebuildNameSwap must reject descriptions like 'the woman' so 'the' is never replaced")
+                                    check(StoryEngine.validatedRebuildNameSwap(given: "the", for: vesper58, in: sampleProse, adventure: halcyon58) == nil,
+                                          "validatedRebuildNameSwap must reject bare articles like 'the'")
+                                    check(StoryEngine.validatedRebuildNameSwap(given: "The", for: vesper58, in: sampleProse, adventure: halcyon58) == nil,
+                                          "validatedRebuildNameSwap must reject capitalized 'The'")
+                                    check(StoryEngine.validatedRebuildNameSwap(given: "Shipwright", for: vesper58, in: sampleProse, adventure: halcyon58) == nil,
+                                          "validatedRebuildNameSwap must reject role nouns like 'Shipwright'")
+                                    check(StoryEngine.validatedRebuildNameSwap(given: "Thomas", for: vesper58, in: sampleProse, adventure: halcyon58) == "Thomas",
+                                          "validatedRebuildNameSwap must still accept a real capitalized personal name like 'Thomas'")
+
+                                    // Clipped possessive cutoff ("…contemplation of the ship'") must trim cleanly.
+                                    let clipped58 = "Vesper stands beside the brass dedication plaque on the aft bulkhead, waiting for your word. She pauses in quiet contemplation of the ship'"
+                                    check(!StoryEngine.endsOnCompleteSentence(clipped58),
+                                          "endsOnCompleteSentence must return false for clipped possessive ending in apostrophe")
+                                    let tidied58 = StoryEngine.tidy(clipped58)
+                                    check(tidied58 == "Vesper stands beside the brass dedication plaque on the aft bulkhead, waiting for your word.",
+                                          "tidy must trim clipped possessive cutoff cleanly to the last finished sentence: \(tidied58)")
+                                    check(StoryEngine.endsOnCompleteSentence("Vesper smiles. \"Welcome aboard, Captain.\""),
+                                          "endsOnCompleteSentence must accept properly punctuated closing quotes")
+
+                                    // Smart Single-Box arrival departure guard (b1 Turn 2): travelling to Main Engineering
+                                    // "to see how Mensah is holding the core" hooks Stage A instead of prematurely unlocking Pole 2.
+                                    if let pole2 = halcyon58.caseBoard?.clues.first(where: { $0.room == "Main Engineering" }) {
+                                        let dep58 = StoryEngine.isDepartureOnlyOnArrival(
+                                            arrivedNow: true,
+                                            pole: pole2,
+                                            input: "That dedication... let's take the starboard deck lift down to Main Engineering to see how Mensah is holding the core.",
+                                            parts: (
+                                                did: "I take the starboard deck lift down to Main Engineering",
+                                                said: "That dedication... let's take the starboard deck lift down to Main Engineering to see how Mensah is holding the core."
+                                            ),
+                                            inspectedObjects: [],
+                                            adventure: halcyon58
+                                        )
+                                        check(dep58,
+                                              "isDepartureOnlyOnArrival must treat Smart Single-Box travel+departure ('see how Mensah is holding the core') as Stage A arrival")
+                                        let directCmd58 = StoryEngine.isDepartureOnlyOnArrival(
+                                            arrivedNow: true,
+                                            pole: pole2,
+                                            input: "*I take the lift to Main Engineering* \"Mensah, bring the star-drive core to full power now!\"",
+                                            parts: (
+                                                did: "I take the lift to Main Engineering",
+                                                said: "Mensah, bring the star-drive core to full power now!"
+                                            ),
+                                            inspectedObjects: [],
+                                            adventure: halcyon58
+                                        )
+                                        check(!directCmd58,
+                                              "isDepartureOnlyOnArrival must still allow direct face-to-face arrival commands to evaluate")
+                                    }
+
+                                    // Patch-through intercom routing when both a present and away officer are named (b2/b10).
+                                    let patch58a = TurnRouter.detectDirectCommsTarget(
+                                        input: "Teodor, get Mensah on the intercom right now.",
+                                        in: halcyon58
+                                    )
+                                    let patch58b = TurnRouter.detectDirectCommsTarget(
+                                        input: "Patch Mensah through, Vesper.",
+                                        in: halcyon58
+                                    )
+                                    check(patch58a == "Lieutenant Commander Kofi Mensah" && patch58b == "Lieutenant Commander Kofi Mensah",
+                                          "detectDirectCommsTarget must route 'get X on the intercom' and 'patch X through' to away officer: \(String(describing: patch58a)), \(String(describing: patch58b))")
+
+                                    // Prompt guardrails.
+                                    let intentP58 = TurnRouter.singleTurnIntentPrompt(in: halcyon58, input: "asking her what she thinks", lastReply: "")
+                                    check(intentP58.contains("direct speech"),
+                                          "singleTurnIntentPrompt must instruct converting indirect speech into direct speech")
+                                    let whoP58 = TurnRouter.whoPrompt(in: halcyon58, input: "*I hold Vesper's gaze* \"Hello.\"", parts: (did: "I hold Vesper's gaze", said: "Hello."))
+                                    check(whoP58.contains("hold Vesper's gaze"),
+                                          "whoPrompt must explicitly recognize gaze/eye-contact shifts in ACTION")
+                                    let moveP58 = TurnRouter.movePrompt(in: halcyon58, input: "We chat.", parts: nil)
+                                    check(moveP58.contains("bounce back to PREVIOUS ROOM"),
+                                          "movePrompt must include anti-ping-pong PREVIOUS ROOM guard")
+                                    check(Prompts.rebuildName.contains("Never return a role"),
+                                          "Prompts.rebuildName must reject role descriptions like 'the woman'")
+                                }
                             }
                         }
                     }

@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-14-ai-polish-v57"
+    static let build = "build 2026-12-15-ai-polish-v58"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2996,7 +2996,7 @@ final class StoryEngine {
         QUESTION: Where does the next moment take place? Check PLAYER PHYSICAL ACTION first!
         - "return": The player physically goes/walks/heads/hurries/steps/returns OUT of \(a.location) to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (copy the REAL room name marked `(where you started)` or `(previous room)`, NEVER write the words "STARTING ROOM" or "PREVIOUS ROOM" in `place`!), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn. MULTI-HOP RULE: if the player passes through one room on the way to another (e.g. "I head back to the Mission Control Trench and climb north to the Flight Surgeon & Tracking Loft" + "Dr. Cho, ..."), ALWAYS put the FINAL destination in `place` ("Flight Surgeon & Tracking Loft"), NEVER the intermediate room they walked through! Copy ONLY the exact room name before any parenthesis. NEVER pick "return" for a place NOT on that list, and NEVER pick a room mentioned only as a later stop when the player is engaging with something right here in \(a.location).
         - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": The player is NOT leaving \(a.location) right now—e.g. politely asking/inviting ("Would you like to step outside for fresh air?") without physically walking out (NEVER invent "Open air" for an invitation!), looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
+        - "stay": The player is NOT leaving \(a.location) right now—e.g. politely asking/inviting ("Would you like to step outside for fresh air?") without physically walking out (NEVER invent "Open air" for an invitation!), looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, merely looking/glancing toward or mentioning `(previous room)` in passing without walking back inside, vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -4496,18 +4496,14 @@ final class StoryEngine {
                    let localPole = board.activeLocalPole(room: a.location, talkingTo: partnerNow, presentPeople: presentNames) {
                     let isPersonPole = localPole.sourceKind == .person
                     let specialist = isPersonPole ? localPole.sourceName : ""
-                    let voiceDepartureOnly: Bool = {
-                        guard arrivedNow, localPole.stage == .unseen, (partsThisTurn?.did.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else { return false }
-                        if !isPersonPole {
-                            return !localPole.matchesObjectInspection(in: input, inspectedObjects: inquiryResult.targets.objects)
-                        }
-                        if !specialist.isEmpty,
-                           let specCard = a.cast.first(where: { $0.name.caseInsensitiveCompare(specialist) == .orderedSame }),
-                           Cards.mentions(specCard, in: input) {
-                            return false
-                        }
-                        return true
-                    }()
+                    let voiceDepartureOnly = Self.isDepartureOnlyOnArrival(
+                        arrivedNow: arrivedNow,
+                        pole: localPole,
+                        input: input,
+                        parts: partsThisTurn,
+                        inspectedObjects: inquiryResult.targets.objects,
+                        adventure: a
+                    )
                     if (arrivedNow && !spokeOnArrival) || voiceDepartureOnly {
                         let hooked = board.hookLocal(room: a.location, talkingTo: partnerNow, presentPeople: presentNames)
                         if !hooked.isEmpty, !specialist.isEmpty { polePartner = specialist }
@@ -4651,6 +4647,9 @@ final class StoryEngine {
                     }
                 }
                 let newlyUnlocked = executingFinaleThisTurn ? [] : (redelivered + freshlyUnlocked)
+                if !newlyUnlocked.isEmpty || !newlyHooked.isEmpty {
+                    maxOut = max(maxOut, 650)
+                }
                 unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
                 pendingDeliveryClueIDsThisTurn = freshlyUnlocked.map(\.id)
                 a.caseBoard = board
@@ -6942,27 +6941,31 @@ final class StoryEngine {
                                JSONGrammar.pickOne("who", from: options, free: "name", chars: 30), 40)
             guard nm != nil else { return }
             let who: String = (nm?["who"] as? String) ?? "nobody"
-            let given: String = ((nm?["name"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .\n\""))
+            let given: String = ((nm?["name"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .\n\"'“”"))
             let first: String = given.split(separator: " ").first.map(String.init) ?? ""
             asked.append("Did anyone give their name? → " + (who == "nobody" || first.isEmpty ? "nobody" : who + ", as " + first))
             commit { now in
                 guard let i = now.lore.firstIndex(where: { $0.kind == .person && !$0.isPlayer && $0.name.caseInsensitiveCompare(who) == .orderedSame }),
-                      first.count > 2, reply.contains(first) else { return }
+                      first.count >= 3,
+                      first.first?.isUppercase == true,
+                      reply.contains(first) else { return }
                 let real: String = now.lore[i].name
                 let low = first.lowercased()
-                if Continuity.wordSet(real).contains(low) {
+                let stopWords: Set<String> = ["the", "and", "for", "old", "new", "young", "man", "woman", "lady", "boy", "girl"]
+                if !stopWords.contains(low), Continuity.wordSet(real).contains(low) {
                     if !now.lore[i].known { now.lore[i].known = true; filed.append(real + " gave their name") }
                     return
                 }
-                // A name that belongs to nobody in the story was made up: the story's text is put right.
-                let taken = Continuity.wordSet(now.playerName).contains(low) || now.lore.contains { Continuity.wordSet($0.name).contains(low) }
-                guard !taken, !now.lore[i].byPlayer else { return }
+                // A genuine proper personal name that belongs to nobody in the story was made up:
+                // verify it is truly a capitalized personal name (never an article or role like "the")
+                // before replacing it in the transcript.
+                guard let badName = Self.validatedRebuildNameSwap(given: given, for: now.lore[i], in: reply, adventure: now) else { return }
                 if let t = now.transcript.firstIndex(where: { $0.id == lastID }) {
-                    let swap: String = "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b"
+                    let swap: String = "\\b" + NSRegularExpression.escapedPattern(for: badName) + "\\b"
                     now.transcript[t].text = now.transcript[t].text.replacingOccurrences(of: swap, with: Cards.first(real), options: .regularExpression)
                 }
                 now.lore[i].known = true
-                filed.append("Name put right: " + real + " was called \"" + first + "\"")
+                filed.append("Name put right: " + real + " was called \"" + badName + "\"")
             }
         }
 
@@ -7738,6 +7741,93 @@ final class StoryEngine {
         return found
     }
 
+    /// True when the player just arrived in a room with an unseen Story Pole and their message
+    /// was purely a departure / travel remark from the previous room (including Smart Single-Box
+    /// turns where `did` is walking/taking a lift and `said` is talking about heading over or
+    /// "to see how Mensah is holding the core"), rather than giving the new room's specialist a
+    /// direct in-room command or inspecting the local pole object.
+    static func isDepartureOnlyOnArrival(
+        arrivedNow: Bool,
+        pole: CaseBoard.Clue,
+        input: String,
+        parts: (did: String, said: String)?,
+        inspectedObjects: [String],
+        adventure a: Adventure
+    ) -> Bool {
+        guard arrivedNow, pole.stage == .unseen else { return false }
+        let isPersonPole = pole.sourceKind == .person
+        if !isPersonPole {
+            return !pole.matchesObjectInspection(in: input, inspectedObjects: inspectedObjects)
+        }
+        let split = TurnRouter.splitTurn(input: input, parts: parts)
+        if split.said.isEmpty { return true }
+        let specialist = pole.sourceName
+        guard !specialist.isEmpty,
+              let specCard = a.cast.first(where: { $0.name.caseInsensitiveCompare(specialist) == .orderedSame }) else {
+            return true
+        }
+        // If they never even named the new room's specialist, it's a pure arrival/departure turn.
+        if !Cards.mentions(specCard, in: split.said) && !Cards.mentions(specCard, in: input) {
+            return true
+        }
+        // If they ONLY mentioned the specialist in a third-person departure intent ("let's take
+        // the lift down to Main Engineering to see how Mensah is holding the core", "go check on Nadia")
+        // rather than directly addressing them face-to-face ("Mensah, bring the core online!"),
+        // keep Stage A hooked so the specialist greets the player first.
+        let first = NSRegularExpression.escapedPattern(for: Cards.first(specCard.name))
+        let last = specCard.name.split(separator: " ").last.map { NSRegularExpression.escapedPattern(for: String($0)) } ?? ""
+        let whoPat = last.count >= 3 && last.caseInsensitiveCompare(first) != .orderedSame ? "(?:\(first)|\(last))" : first
+        let thirdPersonDeparture = "(?i)\\b(?:see\\s+(?:how|what|if)?\\s*|check\\s+(?:in\\s+)?on\\s+|visit\\s+|find\\s+|meet\\s+|talk\\s+to\\s+|speak\\s+(?:with|to)\\s+)(?:(?:chief|commander|dr\\.?|doctor|lieutenant|lt\\.?|ensign|captain|sergeant|corporal)\\s+)?" + whoPat + "\\b"
+        let hasTravelCue = split.said.range(
+            of: #"(?i)\b(let'?s\s+(?:go|head|take|walk|step|move)|head(?:ing)?\s+(?:down|up|over|back|into|to)|take\s+the\s+(?:\w+\s+){0,2}(?:lift|turbolift|stairs|corridor|door)|walk(?:ing)?\s+(?:down|over|to)|go\s+(?:down|over|back|to))\b"#,
+            options: .regularExpression
+        ) != nil
+        if split.said.range(of: thirdPersonDeparture, options: .regularExpression) != nil && hasTravelCue {
+            return true
+        }
+        return false
+    }
+
+    /// Validates a "made-up name" returned by `rebuild`'s `"Did anyone give their name?"` before
+    /// replacing it in the transcript. Rejects articles/descriptions ("the woman" → first="the"),
+    /// lowercase words, common non-names, role nouns, and words Apple's `NLTagger` doesn't read
+    /// as a personal name in `reply`—preventing bugs like turning every `"the"` into `"Clara"`.
+    static func validatedRebuildNameSwap(
+        given: String,
+        for person: LoreEntry,
+        in reply: String,
+        adventure: Adventure
+    ) -> String? {
+        let cleaned = given.trimmingCharacters(in: CharacterSet(charactersIn: " .\n\"'“”"))
+        let first = cleaned.split(separator: " ").first.map(String.init) ?? ""
+        guard first.count >= 3,
+              first.range(of: #"^[A-Z][a-z]{2,}$"#, options: .regularExpression) != nil else { return nil }
+        let low = first.lowercased()
+        let notNames: Set<String> = [
+            "the", "and", "for", "but", "not", "you", "your", "she", "her", "hers", "him", "his", "they", "them",
+            "that", "this", "these", "those", "with", "from", "into", "over", "here", "there", "where", "when",
+            "yes", "well", "sure", "hello", "fine", "okay", "good", "please", "thanks", "sorry", "maybe", "perhaps",
+            "indeed", "always", "never", "soon", "tomorrow", "tonight", "listen", "look", "wait", "come", "stay",
+            "nothing", "everything", "really", "right", "true", "exactly", "welcome", "cheers", "just", "tired",
+            "glad", "happy", "afraid", "certain", "new", "old", "young", "going", "trying", "waiting", "working",
+            "woman", "man", "lady", "girl", "boy", "person", "stranger", "friend", "guest", "customer", "regular",
+            "sir", "madam", "miss", "mrs", "captain", "commander", "officer", "chief", "doctor", "ensign",
+            "lieutenant", "sergeant", "corporal", "private", "sailor", "shipwright", "bartender", "bookseller",
+            "host", "clerk", "guard", "pilot", "engineer", "nurse", "maid", "waiter", "waitress", "vendor", "seller"
+        ]
+        if notNames.contains(low) { return nil }
+        guard reply.range(of: "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b", options: .regularExpression) != nil else {
+            return nil
+        }
+        if Continuity.wordSet(adventure.playerName).contains(low)
+            || adventure.lore.contains(where: { Continuity.wordSet($0.name).contains(low) }) {
+            return nil
+        }
+        if person.byPlayer { return nil }
+        guard isPersonalName(first, in: reply) else { return nil }
+        return first
+    }
+
     static func fixMadeUpName(_ a: inout Adventure, reply: String, namey: Bool, playerSaid: String = "") -> (reply: String, note: String, name: String)? {
         let me = Cards.first(a.playerName).lowercased()
         let facing: [LoreEntry] = a.whereabouts.filter { $0.here != false && $0.engaged == true && Cards.first($0.name).lowercased() != me }
@@ -8151,13 +8241,28 @@ final class StoryEngine {
 
     static func tokens(_ s: String) -> Int { Int(Double(s.utf8.count) / LLMService.bytesPerToken) + 1 }
 
+    /// True when `s` ends on finished sentence punctuation (`.`, `!`, `?`, `…`), optionally
+    /// followed by closing quotes/parens. Rejects mid-word cutoffs like `"…contemplation of the ship'"`
+    /// where a trailing apostrophe or quote is NOT preceded by sentence-ending punctuation.
+    static func endsOnCompleteSentence(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        let closers: Set<Character> = ["\"", "”", "'", "’", ")", "*"]
+        var idx = t.index(before: t.endIndex)
+        while closers.contains(t[idx]) {
+            if idx == t.startIndex { return false }
+            idx = t.index(before: idx)
+        }
+        return ".!?…".contains(t[idx])
+    }
+
     /// Strips things small models sometimes add: headings, "GM:" prefixes, trailing option lists.
-    /// A reply that ran out of room mid-sentence ("And you certainly aren't supposed") ends at its
-    /// last full sentence instead, when that keeps most of it.
+    /// A reply that ran out of room mid-sentence ("And you certainly aren't supposed", "the ship'")
+    /// ends at its last full sentence instead, when that keeps most of it.
     static func endAtSentence(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let last = t.last, !".!?…\"”’)*".contains(last) else { return t }
-        guard let r = t.range(of: #"[.!?…]["”’]?(?=\s)"#, options: [.regularExpression, .backwards]) else { return t }
+        guard !t.isEmpty, !endsOnCompleteSentence(t) else { return t }
+        guard let r = t.range(of: #"[.!?…]["”’']?(?=\s)"#, options: [.regularExpression, .backwards]) else { return t }
         let kept = String(t[..<r.upperBound])
         return kept.count >= t.count / 2 ? kept : t
     }
@@ -8176,9 +8281,9 @@ final class StoryEngine {
         }))
         t = t.replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
-        // If generation ever hits maxTokens mid-sentence, trim back cleanly to the last finished sentence
-        // (balancing any open quote) so audio narration never cuts off mid-word.
-        if t.count > 80, let last = t.last, !".!?…\"”'’".contains(last),
+        // If generation ever hits maxTokens mid-sentence (including mid-possessive like "the ship'"),
+        // trim back cleanly to the last finished sentence so audio narration never cuts off mid-word.
+        if t.count > 80, !endsOnCompleteSentence(t),
            let end = t.lastIndex(where: { ".!?…".contains($0) }) {
             let cut = t.index(after: end)
             var prefix = String(t[..<cut])

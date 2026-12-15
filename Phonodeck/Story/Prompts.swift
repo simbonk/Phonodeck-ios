@@ -212,7 +212,7 @@ enum Prompts {
     The player asked a question. Did the story answer it in this moment? {"answered":"yes or no"}
     """
     static let rebuildName = """
-    Did someone in the story say their own name in this moment? {"who":"one choice from the list","name":"the name they said, exactly as the story has it; empty if nobody"}
+    Did someone in the story say their own proper given name aloud in this moment (like "Clara" or "Walter")? Never return a role or description like "the woman", "the bartender", or "the shipwright". {"who":"one choice from the list","name":"the proper given name they spoke, exactly as written; empty if nobody"}
     """
     static let rebuildContradiction = """
     Does the story in this moment say something that cannot be true if a line ON FILE is true (a different name, job, place or fact)? Saying the same thing again, or adding to it, is no. {"contradicts":"yes or no","line":"if yes: the line ON FILE, copied; otherwise empty","said":"if yes: the words in THE STORY that clash with it, copied; otherwise empty"}

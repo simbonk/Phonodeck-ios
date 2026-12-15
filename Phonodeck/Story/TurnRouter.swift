@@ -472,7 +472,7 @@ enum TurnRouter {
 
         RULES:
         - "did": physical action, movement, turning to someone, inspecting/reading an object, handing/taking an item, or radioing (write in first person, e.g. "I walk to Main Engineering" or "" if purely spoken).
-        - "said": exact words spoken aloud to people here (without outer quotes, or "" if purely a silent action). Never invent dialogue the player didn't imply.
+        - "said": exact words spoken aloud to people here (without outer quotes, or "" if purely a silent action). Never invent dialogue the player didn't imply. If the player describes what they ask or say indirectly in third person (e.g. "asking her what she thinks we should put on the plaque"), convert it into natural direct speech ("What do you think we should put on the plaque?") rather than leaving indirect phrasing inside "said".
         - "order": "do_then_say" if the action comes first (or only one part is non-empty); "say_then_do" if they speak first and then act/leave (e.g. "See you later, I head out").
         - "confidence":
           - "high": unmistakable (e.g. "I turn to Vesper and ask how she feels" → did="I turn to Vesper", said="How do you feel?", high; or "Good evening, everyone" → did="", said="Good evening, everyone", high).
@@ -703,7 +703,7 @@ enum TurnRouter {
         - "stay" (DEFAULT): YOU remain in place in \(place) without walking or changing seat—ordinary chat, greetings, introductions, jokes, thanking someone, asking/answering questions, ship/helm or tactical commands naming NO destination room ("Can you take us out?", "Take us out", "Engage!", "Go in blind!"), polite invitations/questions waiting for a reply ("Would you like to step outside for a little fresh air with me?", "Want to go to the Forward Lounge?"), merely looking/glancing toward another area ("I look toward the town square"), vague general agreement naming NO destination ("OK, I'll do what we need to do next", "Sounds good"), sending SOMEONE ELSE without you ("Oren, go check engineering"), turning/nodding/sipping, or stationary hand actions and operating controls right here (inserting/playing a chip, reading a padd, tapping a console).\(commsStayNote)
         - "walk_inside": YOU stand up, sit down ("I go to sit in my chair", "I sit down"), cross \(place), or walk over to look at, inspect, or join someone in PEOPLE HERE or something in THINGS HERE ALREADY INSIDE \(place)—EVEN when you also speak in SAID (e.g. "What did you want to show me about the inscription? Let's go take a look" when a plaque/console/chair is in \(place)). Even if JUST SAID BEFORE THIS mentioned another room for *later* in a tour, walking to look at something HERE first is ALWAYS "walk_inside", NEVER "leave_room"! NEVER pick "walk_inside" if the player names a chair, desk, or station located in a DIFFERENT room (e.g. "I sit down in the captain's chair on the bridge" while currently in \(place) when \(place) is not Bridge → ALWAYS "leave_room"!).
         - "leave_room": YOU physically exit \(place) RIGHT NOW for a place OUTSIDE \(place)—ONLY when:
-          1. ACTION or spoken words explicitly move YOU (solo OR group) to another room, exit, outside, unlisted room ("All right, everyone, to the galley, let's go!"), PREVIOUS ROOM ("head back inside", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), a chair/console in ANOTHER room, or an ELSEWHERE person ("I head over to see Sato", "I shall head to the ready room", "Let's head to Engineering", even with minor typos like "goto" or a polite "Very well, thank you" before it)—NEVER for a polite question asking "Would you like to...?" without walking out!; OR
+          1. ACTION or spoken words explicitly move YOU (solo OR group) to another room, exit, outside, unlisted room ("All right, everyone, to the galley, let's go!"), PREVIOUS ROOM ("head back inside", returning to \(prevPlace.isEmpty ? "another room" : prevPlace)), a chair/console in ANOTHER room, or an ELSEWHERE person ("I head over to see Sato", "I shall head to the ready room", "Let's head to Engineering", even with minor typos like "goto" or a polite "Very well, thank you" before it)—NEVER for a polite question asking "Would you like to...?" without walking out, and NEVER bounce back to PREVIOUS ROOM just because the player mentions or glances at it while chatting!; OR
           2. The player gives a bare, direct departure acceptance ("Yes", "Sure", "Let's go", "Lead the way") naming NO in-room object right after JUST SAID BEFORE THIS ended with a single-step invitation to leave \(place) for another room RIGHT NOW (NEVER when the prior line offered a multi-step tour starting with something HERE in \(place)!).
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "move":
@@ -765,7 +765,7 @@ enum TurnRouter {
             prompt += "\nJUST SAID BEFORE THIS: …\(recentTail)"
         }
         let commsRule = (CastMap.hasComms(in: a) && !elsewhereNames.isEmpty)
-            ? " If the player hails or speaks to someone in ELSEWHERE over ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"I radio Nadia\", \"Tala, report to engineering\"), put THAT person's exact name in \"to\"."
+            ? " If the player hails, speaks to, or asks to get/patch someone in ELSEWHERE on ship/radio/intercom comms (e.g. \"Bridge to Nadia\", \"I radio Nadia\", \"Walt, get Ray on the intercom\", \"Patch Nadia through\", \"Tala, report to engineering\"), put THAT ELSEWHERE person's exact name in \"to\"."
             : ""
         let omniRule = !omnipresentNames.isEmpty
             ? " If the player directly addresses a voice system in ALWAYS AVAILABLE BY VOICE (e.g. \"Computer, status report\" or \"Computer, locate Halvorsen\"), put THAT exact name in \"to\"."
@@ -776,7 +776,7 @@ enum TurnRouter {
         SAID: \(saidLine)
 
         RULES:
-        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people/the group, or "nobody"). RESPECT EYE CONTACT: keep WAS TALKING WITH by default whenever the player does NOT name someone else, turn to someone else, or address the whole group—switch to a different person in PEOPLE HERE ONLY if the player names/turns to them OR is clearly answering a direct question that other person just asked at the end of JUST SAID BEFORE THIS. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule)\(omniRule) If the player is broadcasting over an open radio/weather channel or speaking directly to an external outsider, craft, flyer, pilot, or voice NOT listed in PEOPLE HERE or ELSEWHERE (including continuing an external broadcast from JUST SAID BEFORE THIS, e.g. "Attention flyer...", "take your craft down now..."), ALWAYS set "to": "nobody" — NEVER redirect an external broadcast onto someone in PEOPLE HERE!
+        - "to": exact name from PEOPLE HERE whom the player is approaching, turning to, looking at, sitting with, introducing themselves to, or speaking to right now (or "both" if addressing multiple people/the group, or "nobody"). RESPECT EYE CONTACT: keep WAS TALKING WITH by default whenever the player does NOT name someone else, look/turn to someone else, or address the whole group—HOWEVER, if ACTION explicitly shifts eye contact or focus to a named person in PEOPLE HERE (e.g. "I hold Vesper's gaze", "I look at Vesper", "I turn to Vesper", "I step beside Vesper"), ALWAYS switch "to" to that person even if WAS TALKING WITH was someone else! Also switch if the player names them in SAID or is clearly answering a direct question that other person just asked at the end of JUST SAID BEFORE THIS. If ACTION approaches someone by role ("the regular", "the bartender"), put THAT person's exact name in "to".\(commsRule)\(omniRule) If the player is broadcasting over an open radio/weather channel or speaking directly to an external outsider, craft, flyer, pilot, or voice NOT listed in PEOPLE HERE or ELSEWHERE (including continuing an external broadcast from JUST SAID BEFORE THIS, e.g. "Attention flyer...", "take your craft down now..."), ALWAYS set "to": "nobody" — NEVER redirect an external broadcast onto someone in PEOPLE HERE!
         - "about": exact name from PEOPLE HERE or ELSEWHERE ONLY if the player stays talking to "to" and asks them ABOUT a different named cast member (e.g. "what is that lady over there wearing?"). NEVER put the same person as "to" into "about", and NEVER map an unnamed outsider, stranger, pilot, or object onto a cast member—use "none" instead.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "to" and "about":
@@ -789,7 +789,7 @@ enum TurnRouter {
     /// True when the player's own words explicitly reference a communicator, intercom, radio,
     /// or callsign hail (e.g. "Bridge to Nadia", "I radio Nadia", "Presses communicator", "over the intercom").
     static func hasCommsCue(_ input: String) -> Bool {
-        let pattern = #"(?i)\b(comm(s|unicator|link)?|intercom|radio|hail(ing)?|speaker|channel|transceiver|walkie|phone|key\s+comms|bridge\s+to|engineering\s+to|sensor\s+bay\s+to|sickbay\s+to|captain\s+to|flight\s+to|mocr\s+to)\b"#
+        let pattern = #"(?i)\b(comm(s|unicator|link)?|inter-?com|radio|hail(ing)?|speaker|channel|transceiver|walkie|phone|on\s+the\s+horn|patch\s+\w+\s+through|put\s+\w+\s+on\s+(?:the\s+)?(?:line|speaker|horn|comms?|inter-?com|radio)|key\s+comms|bridge\s+to|engineering\s+to|sensor\s+bay\s+to|sickbay\s+to|captain\s+to|flight\s+to|mocr\s+to)\b"#
         return input.range(of: pattern, options: .regularExpression) != nil
     }
 
@@ -832,13 +832,14 @@ enum TurnRouter {
                     return Cards.mentions(c, in: input) ? c.name : nil
                 }
                 if presentHits.isEmpty { return awayHits[0] }
-                // Even if a present person is mentioned later, explicit "radio/to <AwayName>" wins.
+                // Even if a present person is mentioned too (e.g. "Walt, get Ray on the intercom"
+                // or "Patch Nadia through, Tala"), explicit hail/patch phrasing for the away person wins.
                 let firstAway = Cards.first(awayHits[0])
                 let lastAway = awayHits[0].split(separator: " ").last.map(String.init) ?? ""
-                let hailPat = "(?i)\\b(to|radio|hail|call)\\s+(commander|chief|engineer|doctor|dr\\.?|helmsman|captain|officer|eecom|capcom|fido)?\\s*("
-                    + NSRegularExpression.escapedPattern(for: firstAway)
+                let nameGroup = NSRegularExpression.escapedPattern(for: firstAway)
                     + (lastAway.count >= 3 ? "|" + NSRegularExpression.escapedPattern(for: lastAway) : "")
-                    + ")\\b"
+                let titleGroup = "(?:commander|chief|engineer|doctor|dr\\.?|helmsman|captain|officer|eecom|capcom|fido|lieutenant|lt\\.?|ensign)?"
+                let hailPat = "(?i)\\b(?:to|radio|hail|call|raise|patch|get|put)\\s+" + titleGroup + "\\s*(" + nameGroup + ")\\b"
                 if input.range(of: hailPat, options: .regularExpression) != nil {
                     return awayHits[0]
                 }

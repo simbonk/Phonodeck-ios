@@ -347,20 +347,30 @@ final class TestRunner {
             }
         }
 
-        if suite.usesGeminiKey, GeminiJudge.isActive, geminiReviews.count >= 2, geminiCallsUsed < callCap, !Task.isCancelled {
+        if suite.usesGeminiKey, GeminiJudge.isActive, geminiReviews.count >= 2, geminiCallsUsed < callCap {
             status = "Synthesizing Morning Engineering Triage (Gemini 2.5 Pro)…"
             if ReadChecks.count == 0 { ReadChecks.run() }
             let failureDigest = buildCheckFailureDigest(folder: folder)
+            let reviewsSnap = geminiReviews
+            let modelSnap = activeModelName
+            let suiteSnap = suite.label
+            let readFailsSnap = ReadChecks.failures
+            let minorSnap = minorIssueNotes
             geminiCallsUsed += 1
             proCallsUsed += 1
-            if let takeaways = await GeminiJudge.synthesizeMorningTakeaways(
-                reviews: geminiReviews,
-                storyModel: activeModelName,
-                suite: suite.label,
-                checkFailureDigest: failureDigest,
-                readCheckFailures: ReadChecks.failures,
-                minorIssueNotes: minorIssueNotes
-            ) {
+            // Run in an uncancelled detached task so tapping Stop in the morning still produces
+            // the Morning Engineering Triage summary instead of aborting URLSession immediately.
+            let takeaways = await Task.detached(priority: .userInitiated) {
+                await GeminiJudge.synthesizeMorningTakeaways(
+                    reviews: reviewsSnap,
+                    storyModel: modelSnap,
+                    suite: suiteSnap,
+                    checkFailureDigest: failureDigest,
+                    readCheckFailures: readFailsSnap,
+                    minorIssueNotes: minorSnap
+                )
+            }.value
+            if let takeaways, !takeaways.isEmpty {
                 try? takeaways.write(to: folder.appending(path: "morning-takeaways.md"), atomically: true, encoding: .utf8)
             }
         }

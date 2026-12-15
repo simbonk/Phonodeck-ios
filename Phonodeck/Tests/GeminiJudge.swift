@@ -394,9 +394,14 @@ enum GeminiJudge {
             thinkingBudget: nil,
             timeoutInterval: 95
         )
-        if case .success(let text) = proResp {
+        var proErr = ""
+        switch proResp {
+        case .success(let text):
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty { return cleaned }
+            proErr = "Pro returned empty text"
+        case .failure(let err):
+            proErr = "Pro failed (\(err.message))"
         }
         // Fallback to selectedModel if Pro temporarily timed out or errored.
         let fbResp = await generate(
@@ -409,9 +414,14 @@ enum GeminiJudge {
             thinkingBudget: 1024,
             timeoutInterval: 55
         )
-        guard case .success(let text) = fbResp else { return nil }
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : cleaned
+        switch fbResp {
+        case .success(let text):
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+            return "_(Morning triage unavailable: \(proErr); \(selectedModel.rawValue) returned empty text.)_"
+        case .failure(let err):
+            return "_(Morning triage unavailable: \(proErr); \(selectedModel.rawValue) failed (\(err.message)).)_"
+        }
     }
 
     /// Flexible JSON parser (tested in `ReadChecks`) handling plain JSON, markdown code fences, or minor formatting quirks.
