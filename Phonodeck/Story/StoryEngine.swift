@@ -7748,7 +7748,7 @@ final class StoryEngine {
     /// direct in-room command or inspecting the local pole object.
     static func isDepartureOnlyOnArrival(
         arrivedNow: Bool,
-        pole: CaseBoard.Clue,
+        pole: CaseClue,
         input: String,
         parts: (did: String, said: String)?,
         inspectedObjects: [String],
