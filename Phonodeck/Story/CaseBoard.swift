@@ -207,6 +207,12 @@ struct CaseBoard: Codable, Hashable {
     var warnedEarlyAction: Bool = false
     /// Counts how many turns `executingFinale` has run so a 2nd finale command never loops forever.
     var finaleAttempts: Int = 0
+    /// True ONLY for tactical crisis missions where a commander can genuinely choose to "go in blind"
+    /// before checking the final room (e.g. firing a rescue burn without the last specialist's scan).
+    /// Character/journey/tour stories (like First Light on the Halcyon) leave this false so the engine
+    /// never interrupts ordinary conversation with "still hasn't reported in / proceed blind" or blows
+    /// the climax before all story poles are experienced.
+    var allowEarlyOverride: Bool = false
 
     init(
         objective: String,
@@ -216,7 +222,8 @@ struct CaseBoard: Codable, Hashable {
         signpost: String = "",
         resolved: Bool = false,
         warnedEarlyAction: Bool = false,
-        finaleAttempts: Int = 0
+        finaleAttempts: Int = 0,
+        allowEarlyOverride: Bool = false
     ) {
         self.objective = objective
         self.clues = clues
@@ -226,10 +233,11 @@ struct CaseBoard: Codable, Hashable {
         self.resolved = resolved
         self.warnedEarlyAction = warnedEarlyAction
         self.finaleAttempts = finaleAttempts
+        self.allowEarlyOverride = allowEarlyOverride
     }
 
     enum CodingKeys: String, CodingKey {
-        case objective, clues, readyThreshold, finalePrompt, signpost, resolved, warnedEarlyAction, finaleAttempts
+        case objective, clues, readyThreshold, finalePrompt, signpost, resolved, warnedEarlyAction, finaleAttempts, allowEarlyOverride
     }
 
     init(from decoder: Decoder) throws {
@@ -242,6 +250,7 @@ struct CaseBoard: Codable, Hashable {
         resolved = (try? c.decodeIfPresent(Bool.self, forKey: .resolved)) ?? false
         warnedEarlyAction = (try? c.decodeIfPresent(Bool.self, forKey: .warnedEarlyAction)) ?? false
         finaleAttempts = (try? c.decodeIfPresent(Int.self, forKey: .finaleAttempts)) ?? 0
+        allowEarlyOverride = (try? c.decodeIfPresent(Bool.self, forKey: .allowEarlyOverride)) ?? false
     }
 
     var discoveredClues: [CaseClue] { clues.filter(\.discovered) }
@@ -508,7 +517,7 @@ struct CaseBoard: Codable, Hashable {
             if isPartialOverride {
                 out.append("EXECUTE FINALE NOW (BLIND OVERRIDE ACCEPTED — PRIORITY #1): The player has made their call as commander to act right now without waiting for unchecked rooms. Have \(who) give one brief, taut nod of acceptance (never arguing, refusing, or asking for another confirmation, and never mentioning unchecked rooms or missing scans), then immediately throw the controls and carry out the maneuver right now with real tension and rough edges from acting blind, bringing the crisis to a complete, vivid conclusion in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
             } else {
-                out.append("EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave the final order—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Start the action immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to complete success and warm, settled relief in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
+                out.append("EXECUTE FINALE NOW (PRIORITY #1): The player ALREADY gave their final word—do NOT re-ask for confirmation ('You want those fired now?'), do NOT linger on room arrival/greeting, and do NOT stall with 'stand by' or countdowns. Begin the climax immediately in the opening sentences and play out the ENTIRE vivid resolution all the way to a complete, warm, settled ending in THIS single reply (about 160–240 words). Narrate in second person ('you'), NEVER 'I' outside quotes.")
             }
             return out
         }
@@ -518,7 +527,11 @@ struct CaseBoard: Codable, Hashable {
         }
 
         if resolved {
-            out.append("MISSION COMPLETE: The crisis is completely behind you! Let characters genuinely unwind, savor the relief, and follow whatever relaxed aftermath conversation or shore-leave moment the player wants next—do NOT reopen solved technical dilemmas, restart any countdown, or ask for another operational command.")
+            if allowEarlyOverride {
+                out.append("MISSION COMPLETE: The crisis is completely behind you! Let characters genuinely unwind, savor the relief, and follow whatever relaxed aftermath conversation or shore-leave moment the player wants next—do NOT reopen solved technical dilemmas, restart any countdown, or ask for another operational command.")
+            } else {
+                out.append("MISSION COMPLETE: The story's climax is completely behind you! Let characters genuinely unwind, savor the warmth and resolution, and follow whatever relaxed aftermath conversation or quiet moment the player wants next—do NOT reopen already-settled beats, restart any countdown, or ask for another final decision.")
+            }
             return out
         }
 
@@ -676,7 +689,16 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Deterministic gate for running the commit/finale check.
-    static func shouldCheckCommit(board: CaseBoard, arrivedNow: Bool, spokeOnArrival: Bool, newlyUnlockedCount: Int = 0, pendingRedeliveryCount: Int = 0, isCommsSummon: Bool = false, input: String) -> Bool {
+    static func shouldCheckCommit(
+        board: CaseBoard,
+        arrivedNow: Bool,
+        spokeOnArrival: Bool,
+        newlyUnlockedCount: Int = 0,
+        pendingRedeliveryCount: Int = 0,
+        isCommsSummon: Bool = false,
+        currentRoom: String = "",
+        input: String
+    ) -> Bool {
         guard !board.resolved else { return false }
         guard newlyUnlockedCount == 0 else { return false }
         guard pendingRedeliveryCount == 0 else { return false }
@@ -686,6 +708,16 @@ struct CaseBoard: Codable, Hashable {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         if board.isReadyForFinale { return true }
+        // Only tactical crisis stories allow an early "go in blind" override before all poles are discovered.
+        guard board.allowEarlyOverride else { return false }
+        // Never fire an early/blind override while standing in the room of the next unchecked pole
+        // (the player came here to engage this beat, not skip it!).
+        if !currentRoom.isEmpty,
+           let next = board.nextClue,
+           !next.room.isEmpty,
+           next.room.caseInsensitiveCompare(currentRoom) == .orderedSame {
+            return false
+        }
         if board.warnedEarlyAction { return true }
         guard board.discoveredCount >= 2 else { return false }
         if trimmed.contains("?") { return false }
@@ -797,18 +829,34 @@ struct CaseBoard: Codable, Hashable {
 
     /// Think-first AI prompt to detect when the player gives the final go-ahead/order
     /// or takes direct execution action to finish the story.
-    static func finaleCommandPrompt(objective: String, input: String, lastReply: String, ready: Bool = true) -> String {
+    static func finaleCommandPrompt(
+        objective: String,
+        input: String,
+        lastReply: String,
+        ready: Bool = true,
+        finaleHint: String = ""
+    ) -> String {
         let recent = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
         let tail = recent.isEmpty ? "" : "\nPREVIOUS MOMENT: \(Fovea.clip(String(recent.suffix(220)), 220))"
+        let climaxLine = (ready && !finaleHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ? "\nFINAL ACTION TO FINISH THE STORY: \(Fovea.clip(finaleHint, 180))"
+            : ""
         let status = ready
-            ? "All key discoveries are in."
-            : "Some places are still unchecked, but the player may be trying to give the go-ahead now anyway."
+            ? "All key discoveries are in. Decide ONLY whether the player is NOW ordering, authorizing, choosing, or directly executing the FINAL action that completes GOAL right now."
+            : "Unchecked rooms remain—this is NOT ready for the finale yet. Answer \"yes\" ONLY if the player explicitly overrides waiting and orders immediate final execution right now (e.g. \"go in blind\", \"execute now anyway\", \"masked pull green light\"); otherwise answer \"no\"."
         return """
-        GOAL: \(Fovea.clip(objective, 200))\(tail)
+        GOAL: \(Fovea.clip(objective, 200))\(climaxLine)\(tail)
         PLAYER NOW: \(Fovea.clip(input, 240))
 
-        \(status) Decide ONLY whether the player is now ordering, authorizing, or executing the FINAL action to carry out the plan and finish the story—including direct commands ("engage", "green light", "make it so", "take us out", "begin the sequence", "let's wrap this up", "go in blind"), polite captain/leader orders phrased as questions ("Can you take us out?", "Take us out, helm?", "Can we get underway?", "Shall we depart?"), "yes" right after being asked to initiate the climax, or administering the cure.
-        ALWAYS answer "no" if the player is walking/moving to another room or announcing they will head there first ("I'll head to the bridge", "let me go back to the bridge"), assigning crew/people to different rooms or stations ("you go to engineering, I'll head to the bridge", "stay down here"), summoning someone over radio ("report to the bridge", "come up here"), checking a console/object, asking an uncertain planning question ("do we still need to check engineering?", "where do I go?"), OR making pure social chat, greetings, or polite replies to an NPC's remark ("The transit was not too jarring", "Good to meet you", "Thank you") with no explicit launch/execution order.
+        \(status)
+        Answer "yes" ONLY for an unmistakable present-tense command, authorization, or final choice that directly triggers GOAL right now—including direct commands ("engage", "green light", "make it so", "begin the sequence", "let's wrap this up", "go in blind"), polite captain/leader departure orders phrased as questions when departure IS the goal ("Can you take us out?", "Take us out, helm?", "Can we get underway?", "Shall we depart?"), "yes" right after being asked to initiate the climax, naming/choosing the final words/motto when that is the goal, or administering the cure.
+        ALWAYS answer "no" if the player is:
+        - answering an NPC's personal, reflective, or hypothetical question about what excites them, what they look forward to, or how they feel (e.g. replying "That first command to take her out." to "what excites you most?" is describing a feeling, NOT giving an order right now!)
+        - making a conversational remark, aphorism, agreement, greeting, or polite reply to an NPC's comment ("Context is king!", "The transit was not too jarring", "Good to meet you", "Thank you") with no explicit command to act right now
+        - walking/moving to another room or announcing they will head there first ("I'll head to the bridge", "let me go back to the bridge")
+        - assigning crew/people to different rooms or stations ("you go to engineering, I'll head to the bridge", "stay down here")
+        - summoning someone over radio ("report to the bridge", "come up here")
+        - checking a console/object or asking an uncertain planning question ("do we still need to check engineering?", "where do I go?").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "execute":
         {"why":"one short sentence","execute":"yes or no"}

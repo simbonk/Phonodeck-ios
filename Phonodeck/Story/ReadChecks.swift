@@ -3972,6 +3972,49 @@ enum ReadChecks {
                                     check(clean59 == "I head down to Main Engineering. What's the core status?"
                                           && !noisy59.contains("?") && noisy59.contains("whats") && noisy59.hasPrefix("alright "),
                                           "formatSingleBoxTurn must format clean and realistic mic-noise turns cleanly: clean='\(clean59)' noisy='\(noisy59)'")
+
+                                    // v60: Non-crisis CaseBoards (First Light on the Halcyon) must NEVER fire blind-override
+                                    // warnings or premature finales at 2/3 poles; crisis boards keep allowEarlyOverride=true
+                                    // but never blind-override while standing inside the unchecked pole's room;
+                                    // finaleCommandPrompt must anchor to the real climax and reject personal/aphorism replies.
+                                    var halcyonBoard60 = CuratedExperiences.firstLightHalcyonBoard
+                                    check(!halcyonBoard60.allowEarlyOverride
+                                          && CuratedExperiences.quietOrbitBoard.allowEarlyOverride
+                                          && CuratedExperiences.tranquilityLoopBoard.allowEarlyOverride
+                                          && CuratedExperiences.warlencourtBoard.allowEarlyOverride,
+                                          "Only tactical crisis boards should enable allowEarlyOverride; Halcyon must disable it")
+                                    _ = halcyonBoard60.discover(id: "pole_1")
+                                    _ = halcyonBoard60.discover(id: "pole_2")
+                                    check(!CaseBoard.shouldCheckCommit(board: halcyonBoard60, arrivedNow: false, spokeOnArrival: false, currentRoom: "Main Engineering", input: "I say: \"Context is king!\""),
+                                          "Halcyon at 2/3 poles must NEVER check finale commit on conversational remarks")
+                                    halcyonBoard60.warnedEarlyAction = true
+                                    check(!CaseBoard.shouldCheckCommit(board: halcyonBoard60, arrivedNow: false, spokeOnArrival: false, currentRoom: "Forward Lounge", input: "I say: \"That first command to take her out.\""),
+                                          "Halcyon at 2/3 poles must NEVER execute a blind override even if warnedEarlyAction were set")
+                                    var orbitBoard60 = CuratedExperiences.quietOrbitBoard
+                                    _ = orbitBoard60.discover(id: "orbital_decay")
+                                    _ = orbitBoard60.discover(id: "tractor_flare")
+                                    check(CaseBoard.shouldCheckCommit(board: orbitBoard60, arrivedNow: false, spokeOnArrival: false, currentRoom: "Engineering Deck", input: "I say: \"Masked pull green light\""),
+                                          "Crisis board at 2/3 poles outside unchecked room must still allow early command check")
+                                    orbitBoard60.warnedEarlyAction = true
+                                    check(!CaseBoard.shouldCheckCommit(board: orbitBoard60, arrivedNow: false, spokeOnArrival: false, currentRoom: "Sensor Bay", input: "I say: \"Masked pull green light\""),
+                                          "Even crisis boards must NEVER blind-override while standing inside the unchecked pole's room")
+                                    let fp60Ready = CaseBoard.finaleCommandPrompt(
+                                        objective: halcyonBoard60.objective,
+                                        input: "I say: \"That first command to take her out.\"",
+                                        lastReply: "What aspect of its operation excites you the most?",
+                                        ready: true,
+                                        finaleHint: halcyonBoard60.finalePrompt
+                                    )
+                                    check(fp60Ready.contains("FINAL ACTION TO FINISH THE STORY:")
+                                          && fp60Ready.contains("Context is king!")
+                                          && fp60Ready.contains("That first command to take her out."),
+                                          "finaleCommandPrompt must anchor to FINAL ACTION TO FINISH THE STORY and reject aphorisms/hypothetical answers")
+                                    halcyonBoard60.resolved = true
+                                    let halcyonDone60 = halcyonBoard60.briefingLines(in: halcyon58, partner: "Commander Vesper Hale", room: "Forward Lounge", newlyUnlocked: []).joined(separator: "\n")
+                                    check(halcyonDone60.contains("MISSION COMPLETE:") && !halcyonDone60.contains("The crisis is completely behind you!"),
+                                          "Non-crisis completed CaseBoard must use warm, non-crisis epilogue wording: \(halcyonDone60)")
+                                    check(halcyonBoard60.clue(id: "pole_3")?.trigger.contains("sealed memory crystal") == true,
+                                          "Halcyon Pole 3 trigger must explicitly accept asking about or inspecting the sealed memory crystal")
                                 }
                             }
                         }

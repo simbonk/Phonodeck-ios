@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-15-ai-polish-v59"
+    static let build = "build 2026-12-15-ai-polish-v60"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -4425,7 +4425,7 @@ final class StoryEngine {
             // Guided AI Inquiry Mode: gated directly by the AI TurnRouter's `inquiry` flag (or
             // `Inquiry.shouldRun` fallback only if the router returned nil). Pulls exact ground
             // truth from room grid, outfits, sightlines, ties, objects, or earlier dialogue.
-            let partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
+            var partnerNow = !(read?.to ?? "").isEmpty ? (read?.to ?? "") : focusThisTurn
             var inquiryResult = Inquiry.Result()
             let asksWhatNext: Bool = {
                 guard a.caseBoard != nil else { return false }
@@ -4467,7 +4467,13 @@ final class StoryEngine {
             var executingFinaleThisTurn = false
             var warnEarlyActionThisTurn = false
             var unlockedMissionLeadThisTurn = false
+            var newlyHookedThisTurn = false
             if var board = a.caseBoard {
+                if arrivedNow, !board.isReadyForFinale,
+                   let nextRoom = board.nextClue?.room, !nextRoom.isEmpty,
+                   nextRoom.caseInsensitiveCompare(a.location) == .orderedSame {
+                    board.warnedEarlyAction = false
+                }
                 var redelivered: [CaseClue] = []
                 var freshlyUnlocked: [CaseClue] = []
                 var newlyHooked: [CaseClue] = []
@@ -4563,6 +4569,7 @@ final class StoryEngine {
                         adventure?.whereabouts = a.whereabouts
                         read?.to = polePartner
                         focusThisTurn = polePartner
+                        partnerNow = polePartner
                         // Re-foveate card bullets for the new pole specialist so the previous
                         // addressee's bullets never appear under the specialist's header.
                         let refreshedItems = Fovea.items(a, input: input, asking: playerAsks)
@@ -4609,8 +4616,8 @@ final class StoryEngine {
                 // - If acting early before key reports are in (first time): warn once in character
                 //   about the unchecked rooms instead of looping or fake-starting a countdown.
                 if newlyHooked.isEmpty,
-                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, pendingRedeliveryCount: redelivered.count, isCommsSummon: commsSummonedThisTurn, input: input) {
-                    let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale)
+                   CaseBoard.shouldCheckCommit(board: board, arrivedNow: arrivedNow, spokeOnArrival: spokeOnArrival, newlyUnlockedCount: freshlyUnlocked.count, pendingRedeliveryCount: redelivered.count, isCommsSummon: commsSummonedThisTurn, currentRoom: a.location, input: input) {
+                    let fq = CaseBoard.finaleCommandPrompt(objective: board.objective, input: input, lastReply: lastGMBefore, ready: board.isReadyForFinale, finaleHint: board.finalePrompt)
                     let fq0 = Date()
                     let fraw = (try? await llm.complete(
                         system: nil,
@@ -4651,6 +4658,7 @@ final class StoryEngine {
                     maxOut = max(maxOut, 650)
                 }
                 unlockedMissionLeadThisTurn = !newlyUnlocked.isEmpty
+                newlyHookedThisTurn = !newlyHooked.isEmpty
                 pendingDeliveryClueIDsThisTurn = freshlyUnlocked.map(\.id)
                 a.caseBoard = board
                 a.ledger.sync(with: board)
@@ -4856,6 +4864,7 @@ final class StoryEngine {
                 events.append("YOU ARE ALONE IN \(placeLabel) RIGHT NOW: nobody else is physically in \(placeLabel) with you. Describe the quiet room and answer any question plainly from GROUND TRUTH without inventing anyone speaking or bursting through the door. End on a grounded sensory image of the room—NEVER add a meta prompt like 'What do you do?', 'What do you say or do next?', or 'Your turn to act.'")
             }
             if !executingFinaleThisTurn, !warnEarlyActionThisTurn, !unlockedMissionLeadThisTurn,
+               !newlyHookedThisTurn, !hasActiveRuleThisTurn,
                someoneHere, let lastReply = a.transcript.last(where: { $0.role == .gm })?.text,
                !Self.hasSpokenQuestion(lastReply) {
                 events.append("Keep the conversation two-way: after reacting, let them show genuine curiosity about you and ask one natural, specific question (never a list of options).")
@@ -5795,7 +5804,7 @@ final class StoryEngine {
                     + "\"moved\":[{\"item\":\"a thing that plainly changed hands or was set down\",\"from\":\"who had it\",\"to\":\"who has it now, or the room if it was set down\"}],"
                     + "\"doing\":\"what " + focus + " is busy with at the end, a few words (never where they sit or stand: the map has that); 'nothing in particular' if only talking\","
                     + "\"mood\":\"" + focus + "'s mood toward the player, one or two words\","
-                    + "\"between\":\"if something meaningful happened between you and " + focus + "—especially a concrete gesture, confession, promise, kindness, outing, or emotional turn (e.g. 'You held her hand and told her you loved her; she gently hesitated')—summarize it in one short past-tense line starting 'You' (NEVER copy spoken dialogue or write vague filler like 'You felt a shift in tone'); otherwise empty\","
+                    + "\"between\":\"if something meaningful happened between you and " + focus + "—especially a concrete gesture, confession, promise, kindness, outing, or emotional turn—summarize it in one short past-tense line keeping who did what accurate ('You ...' ONLY for the player's own words/action; '" + Cards.first(focus) + " ...' for " + Cards.first(focus) + "'s words/action—NEVER credit " + Cards.first(focus) + "'s apology or gesture to 'You', and NEVER write vague filler like 'You felt a shift in tone'); otherwise empty\","
                     + "\"facts\":[\"ONLY a genuinely NEW lasting personal fact " + focus + " revealed for the first time (family, hometown, past event, secret dream); NEVER their job/role, weather, date, drink menu, or small talk; usually []\"],"
                     + "\"answered\":\"yes if the player's question got a real answer, or they asked nothing; no if it was dodged or ignored\","
                     + "\"warms_up\":\"yes if the player showed genuine curiosity, empathy, or personal sharing toward " + focus + " so they open up a little deeper; no for small talk, orders, or asking about someone else\","

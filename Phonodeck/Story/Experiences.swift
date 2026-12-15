@@ -139,7 +139,8 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Nadia's aurora-masked deflector cushion steadies the wooden glider's wings unseen inside the ion flare while the Captain talks the young mother and her feverish child safely down over Emil's open coastal weather channel as a distant weather tower, guiding them to a safe landing beside the island clinic lanterns as the Meridian slips silently back into high orbit unseen!",
-            signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (forward lift) for Nadia, then Sensor Bay (port door) for Emil."
+            signpost: "Start with Commander Tala Reyes on The Bridge, then head to Engineering Deck (forward lift) for Nadia, then Sensor Bay (port door) for Emil.",
+            allowEarlyOverride: true
         )
     }
 
@@ -228,7 +229,8 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Flight polls the room—EECOM, FIDO, Surgeon, and CAPCOM all call Go! CAPCOM Walt reads up Ray's 12-amp survival checklist and Diane's 18-second SPS burn pad over the air-to-ground loop as Goldstone locks AOS; Odyssey-4's engine fires clean and steady, fuel-cell oxygen stabilizes, and the crew is locked on a safe free-return trajectory home to Earth!",
-            signpost: "Start with CAPCOM Walt Callahan in Mission Control Trench, head east to EECOM Ray Kowalski in EECOM Simulation Bay, then north to Dr. Hannah Cho in Flight Surgeon & Tracking Loft."
+            signpost: "Start with CAPCOM Walt Callahan in Mission Control Trench, head east to EECOM Ray Kowalski in EECOM Simulation Bay, then north to Dr. Hannah Cho in Flight Surgeon & Tracking Loft.",
+            allowEarlyOverride: true
         )
     }
 
@@ -318,7 +320,8 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Two green Very flares arc up into the wet Somme dawn from Snag Trench Fire-Bay as B Battery's 18-pounders thunder safely past the chalk crater onto Gird Trench and the Butte de Warlencourt wire! Under the shifted barrage, Corporal Harrison and his two Durham lads scramble over the mud-slick sandbags into Snag Trench—soaked, mud-caked, and alive—as Captain Halstead and Alfie pull them onto the duckboards just before stand-to!",
-            signpost: "Start with Captain Arthur Halstead in the Company Dugout, climb north to Corporal Alfie Briggs in Snag Trench Fire-Bay, then go east into Signals & Aid Sap for Signaller Jack Mercer."
+            signpost: "Start with Captain Arthur Halstead in the Company Dugout, climb north to Corporal Alfie Briggs in Snag Trench Fire-Bay, then go east into Signals & Aid Sap for Signaller Jack Mercer.",
+            allowEarlyOverride: true
         )
     }
 
@@ -618,7 +621,7 @@ enum CuratedExperiences {
                     sourceName: "sealed memory crystal",
                     room: "Forward Lounge",
                     gateKind: .collaborate,
-                    trigger: "Answer Vesper's question honestly by telling her when you first knew you were alive, then ask her what the crystal is.",
+                    trigger: "Ask Vesper about the sealed memory crystal (or what Abel was keeping for her), inspect or touch the crystal, or answer her question about when you first knew you were alive.",
                     pull: "Play the message together at the window table for two as dawn gathers on the rim of Mars, then find the words for the blank line on the plaque.",
                     objectKeywords: ["crystal", "memory", "chip", "message", "napkin", "bar"],
                     nextPoles: []
@@ -626,7 +629,8 @@ enum CuratedExperiences {
             ],
             readyThreshold: 3,
             finalePrompt: "Mars turns beneath the forward windows and the sun is about to clear its rim. Vesper plays Dr. Hale's message, and her creator's warm, tired voice tells her that being alive was never a matter of having a heartbeat; it is about what you choose to keep faith with. Vesper turns to you with gold eyes bright in a way she cannot explain and asks the question the whole night has been leading to: what words should the Halcyon carry on her plaque, for 1,012 people and one android who has finally stopped counting the minutes? Whatever the two of you decide becomes the ship's motto. Orbital dawn floods the Forward Lounge with copper and gold while you sit with it together: quiet, hopeful, home.",
-            signpost: "Start at the dedication plaque on the Main Bridge with Vesper. In Main Engineering, Chief Mensah is holding the star-drive core at standby until you give the order. The tour ends in the Forward Lounge, closed and quiet above Mars, where Abel Fontaine is keeping something for Vesper."
+            signpost: "Start at the dedication plaque on the Main Bridge with Vesper. In Main Engineering, Chief Mensah is holding the star-drive core at standby until you give the order. The tour ends in the Forward Lounge, closed and quiet above Mars, where Abel Fontaine is keeping something for Vesper.",
+            allowEarlyOverride: false
         )
     }
 
