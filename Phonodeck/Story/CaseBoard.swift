@@ -874,19 +874,28 @@ struct CaseBoard: Codable, Hashable {
     }
 
     /// Think-first post-reply verification prompt (in background rebuild, 0 ms player wait).
-    /// Passes the full reply (up to 2600 chars so climax endings are never clipped mid-sentence!).
-    static func verifyResolutionPrompt(objective: String, reply: String, partialExecution: Bool = false) -> String {
+    /// Passes the full reply (up to 3200 chars so climax endings are never clipped mid-sentence!).
+    static func verifyResolutionPrompt(
+        objective: String,
+        reply: String,
+        partialExecution: Bool = false,
+        finaleHint: String = ""
+    ) -> String {
         let partialNote = partialExecution
             ? "\nNOTE: The player intentionally overrode a warning to execute early/blind with partial intel—answer \"yes\" if the ordered maneuver was actually carried out to an outcome, even though unchecked rooms were skipped."
             : ""
+        let climaxNote = (!partialExecution && !finaleHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ? "\nEXPECTED FINAL CLIMAX: \(Fovea.clip(finaleHint, 240))"
+            : ""
         return """
-        GOAL: \(Fovea.clip(objective, 200))\(partialNote)
+        GOAL: \(Fovea.clip(objective, 200))\(climaxNote)\(partialNote)
         STORY REPLY THAT JUST PLAYED:
         \(StoryEngine.replyWindow(reply, max: 3200))
 
-        QUESTION: Did the reply above carry out the final rescue/maneuver/goal or show it reaching an outcome?
-        Answer "yes" if the key final action was carried out, the crisis was stabilized/resolved, or the crew is wrapping up—EVEN IF a character adds a warm closing remark or casual question at the very end.
-        Answer "no" ONLY if the characters refused to act, haven't started the final maneuver yet, or told the player to go somewhere else before acting.
+        IMPORTANT: Any earlier preparation steps listed in GOAL (finding a patrol, checking rooms, patching wires, running scans, touring decks) were ALREADY completed in earlier turns—NEVER answer "no" just because THIS reply didn't repeat those earlier steps!
+        QUESTION: Did the reply above carry out the FINAL rescue, maneuver, decision, or emotional climax and show it reaching an outcome?
+        Answer "yes" if the final climax action was carried out (e.g., the flares fired and the patrol scrambled to safety, the burn/cushion succeeded, or the final words/choice landed) and the story reached its outcome—EVEN IF earlier setup steps aren't re-narrated or a character adds a warm closing remark at the end.
+        Answer "no" ONLY if the characters refused to act, haven't started the final climax yet, or told the player to go somewhere else before acting.
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "resolved":
         {"why":"one short sentence","resolved":"yes or no"}
@@ -923,14 +932,14 @@ struct CaseBoard: Codable, Hashable {
     static func verifyDeliveryPrompt(clue: CaseClue, reply: String) -> String {
         let needsPhrase = requiresVerbatimPhrase(clue.detail)
         let askWhat = needsPhrase
-            ? "Did the reply actually reveal the concrete breakthrough, key finding, or required words?"
-            : "Did the reply actually share THIS room's main finding, plan, or fix?"
+            ? "Did the reply actually deliver the concrete breakthrough, story reveal, or required words described in DISCOVERY EXPECTED IN REPLY?"
+            : "Did the reply actually deliver THIS room's main story beat, event, revelation, finding, or fix described in DISCOVERY EXPECTED IN REPLY?"
         let yesClause = needsPhrase
-            ? "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED itself actually states the main finding, fix, or required words/phrase (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—AND ALSO answer \"yes\" if after sharing THIS room's breakthrough they naturally warn that another room/person still needs to provide the NEXT piece (pointing to the next room is a normal handoff, NOT an incomplete discovery!)."
-            : "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED actually conveys THIS room's core finding, fix, or scan result (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—EVEN IF they also note that another room/person still needs to provide the NEXT piece (e.g. \"still need Dr. Sato's bio-telemetry lock\" or \"now head to X\" is a normal handoff to the next step, NOT an incomplete discovery!)."
+            ? "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED itself actually delivers the expected beat, finding, fix, or required words/phrase (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—AND ALSO answer \"yes\" if after delivering THIS room's beat they naturally warn that another room/person still needs to provide the NEXT piece (pointing to the next room is a normal handoff, NOT an incomplete discovery!)."
+            : "- Answer \"yes\" if STORY REPLY THAT JUST PLAYED actually conveys THIS room's core story beat, event, character revelation, finding, or fix from DISCOVERY EXPECTED IN REPLY (even in different words, with numbers spelled out like \"two hundred\" for \"200\", or after an opening like \"running scan now...\" that then reports actual results)—EVEN IF they also note that another room/person still needs to provide the NEXT piece (e.g. \"still need Dr. Sato's bio-telemetry lock\" or \"now head to X\" is a normal handoff to the next step, NOT an incomplete discovery!). Do NOT require a technical scan result if DISCOVERY EXPECTED IN REPLY is an activation, confession, or character moment!"
         let noClause = needsPhrase
-            ? "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase (\"there's a phrase you need to say\" WITHOUT actually speaking the phrase itself!), or gave small talk without revealing THIS room's concrete breakthrough."
-            : "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without giving any results yet), withheld or only teased a vague partial hint without sharing THIS room's main finding/fix, or gave pure small talk without sharing THIS room's main finding/fix."
+            ? "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without results), withheld or only teased a vague partial hint without stating the actual finding/phrase (\"there's a phrase you need to say\" WITHOUT actually speaking the phrase itself!), or gave small talk without delivering THIS room's concrete beat."
+            : "- Answer \"no\" ONLY if the character stalled (\"stand by\", \"not decoded yet\", \"running scan now\" without giving any results yet), withheld or only teased a vague partial hint without delivering what is in DISCOVERY EXPECTED IN REPLY, or gave pure small talk completely missing DISCOVERY EXPECTED IN REPLY."
         return """
         DISCOVERY EXPECTED IN REPLY: \(Fovea.clip(clue.detail, 260))
         STORY REPLY THAT JUST PLAYED:

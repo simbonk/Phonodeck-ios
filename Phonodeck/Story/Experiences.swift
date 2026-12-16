@@ -212,7 +212,7 @@ enum CuratedExperiences {
                     detail: "Flipping the test breakers together locks in a rock-solid 12-amp survival bus—shutting down cabin heaters, guidance display lamps, and secondary telemetry buys 14 extra hours of fuel-cell oxygen! Ray pipes the verified checklist to CAPCOM, warning you still need Dr. Hannah Cho up in the Flight Surgeon & Tracking Loft (via the Trench, north stairs) to verify crew CO2/cold limits and the Goldstone dish lock before committing.",
                     sourceKind: .person, sourceName: "EECOM Ray Kowalski", room: "EECOM Simulation Bay", gateKind: .collaborate,
                     trigger: "Work the simulator board with Ray, check the breakers or amp budget, or ask how to buy fuel-cell margin safely",
-                    pull: "Ray stays at the simulator board piping the 12-amp checklist to the Trench—head up to Dr. Hannah Cho in the Flight Surgeon & Tracking Loft (back via the Trench, north stairs) to verify crew CO2 margins and the Goldstone AOS burn window.",
+                    pull: "Stay here at the simulator board piping the 12-amp checklist to the Trench—send Flight up to Dr. Hannah Cho in the Flight Surgeon & Tracking Loft (back via the Trench, north stairs) to verify crew CO2 margins and the Goldstone AOS burn window.",
                     objectKeywords: ["simulator", "switchboard", "breaker", "breakers", "amp", "chart"],
                     nextPoles: ["crew_window"]
                 ),
@@ -292,7 +292,7 @@ enum CuratedExperiences {
                     detail: "Harrison's three Durham lads are still out in the dark between Snag Trench and the chalk mound of the Butte de Warlencourt, and the creeping barrage starts in 45 minutes—before risking a blind search over the parapet, climb north up the duckboard steps to Snag Trench Fire-Bay and check the mist with Corporal Alfie Briggs.",
                     sourceKind: .person, sourceName: "Captain Arthur Halstead", room: "Company Dugout", gateKind: .collaborate,
                     trigger: "Ask Captain Halstead about the missing patrol, the 05:30 barrage, the trench map, or what to do first",
-                    pull: "Captain Halstead stays by the dugout map to hold the line—he urges you to climb north up the duckboard steps right now to Snag Trench Fire-Bay and check the box periscope with Corporal Alfie Briggs.",
+                    pull: "Hold the line here by the dugout map—urge the Sergeant to climb north up the duckboard steps right now to Snag Trench Fire-Bay and check the box periscope with Corporal Alfie Briggs.",
                     objectKeywords: ["map", "trench map", "lantern", "crate", "orders"],
                     nextPoles: ["crater_signal"]
                 ),
@@ -303,7 +303,7 @@ enum CuratedExperiences {
                     detail: "Looking through the box periscope confirms it: three slow blinks from a shuttered Aldis lamp inside a deep chalk crater 60 yards short of the Butte's wire! Harrison's three lads are alive, pinned down by a German Maxim post on Gird Trench, and waiting for two green Very flares once the barrage lifts past their crater. Head back through the dugout and east into the Signals & Aid Sap to get Signaller Jack Mercer on the battery wire.",
                     sourceKind: .person, sourceName: "Corporal Alfie Briggs", room: "Snag Trench Fire-Bay", gateKind: .collaborate,
                     trigger: "Look through the box periscope, ask Alfie what he spotted toward the Butte, or check for signals from the patrol",
-                    pull: "Alfie keeps watch on the crater from the Fire-Bay—head back down through the dugout and east into the Signals & Aid Sap to help Signaller Jack Mercer patch the Fullerphone line to the artillery battery.",
+                    pull: "Keep watch on the crater here from the Fire-Bay—send the Sergeant back down through the dugout and east into the Signals & Aid Sap to help Signaller Jack Mercer patch the Fullerphone line to the artillery battery.",
                     objectKeywords: ["periscope", "parapet", "flare", "verey", "very", "butte", "lamp"],
                     nextPoles: ["barrage_shift"]
                 ),

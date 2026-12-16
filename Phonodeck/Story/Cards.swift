@@ -89,12 +89,40 @@ enum Cards {
         return Continuity.wordSet(s).filter { $0.count >= 4 && !plain.contains($0) }
     }
 
-    /// Whether a text speaks of a person: their full name, their first name, or their role.
+    /// The person's surname when they have both a given name and family name (e.g. "Lieutenant Commander Kofi Mensah" -> "Mensah",
+    /// "Dr. Hannah Cho" -> "Cho"). Returns "" for single-word names, generic descriptions ("The police constable"), or systems ("Ship's Voice").
+    static func surname(_ name: String) -> String {
+        let rawWords = name.split(separator: " ").map(String.init)
+        guard rawWords.count >= 2 else { return "" }
+        if ["the", "a", "an"].contains(rawWords[0].lowercased()) { return "" }
+        let stripped = withoutTitle(name).split(separator: " ").map(String.init)
+        guard stripped.count >= 2 else { return "" }
+        if stripped.contains(where: { $0.contains("'") || $0.contains("’") }) { return "" }
+        let last = stripped.last?.trimmingCharacters(in: CharacterSet(charactersIn: ".,\"'“”")) ?? ""
+        let nonSurnames: Set<String> = [
+            "voice", "system", "computer", "interface", "host", "owner", "keeper", "shopkeeper",
+            "guard", "clerk", "nurse", "waiter", "waitress", "bartender", "bookseller", "officer",
+            "captain", "commander", "chief", "doctor", "ensign", "lieutenant", "sergeant", "corporal"
+        ]
+        guard last.count >= 3, !nonSurnames.contains(last.lowercased()) else { return "" }
+        return last
+    }
+
+    /// Whether a text speaks of a person: their full name, their first name, their surname, or their role.
     static func mentions(_ p: LoreEntry, in text: String) -> Bool {
         let t = text.lowercased()
         if !p.name.isEmpty, t.contains(p.name.lowercased()) { return true }
+        let words = Continuity.wordSet(t)
         let f = first(p.name).lowercased()
-        if f.count >= 3, Continuity.wordSet(t).contains(f) { return true }
+        if f.count >= 3, words.contains(f) { return true }
+        let s = surname(p.name).lowercased()
+        if s.count >= 3, words.contains(s) {
+            // Avoid matching a shop/venue named after a character (e.g. "Pendleton's Curiosities")
+            // unless the surname also appears outside that possessive place title.
+            let venuePossessive = "\\b" + NSRegularExpression.escapedPattern(for: s) + "[’']s\\s+(?:curiosities|shop|bookshop|books|bar|caf[eé]|inn|tavern|store|house|parlour|parlor)\\b"
+            let strippedVenue = t.replacingOccurrences(of: venuePossessive, with: " ", options: .regularExpression)
+            if Continuity.wordSet(strippedVenue).contains(s) { return true }
+        }
         guard !p.role.isEmpty else { return false }
         let role = Continuity.roleLabel(p.role).lowercased().replacingOccurrences(of: "the ", with: "")
         return role.count >= 4 && t.contains(role)

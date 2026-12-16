@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-15-ai-polish-v60"
+    static let build = "build 2026-12-16-ai-polish-v61"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2412,9 +2412,10 @@ final class StoryEngine {
         THE PLAYER SAYS/DOES: \(Fovea.clip(input, 320))
 
         QUESTION: Which people from PEOPLE CURRENTLY HERE actually leave \(currentLocation) WITH the player to go to \(destination) right now?
+        - WHOLE GROUP / EVERYONE ORDER: Whenever the player orders, invites, or calls everyone present to go to \(destination) ("everyone, to the galley", "all right, everyone, to the galley, let's go have drinks! That's an order.", "both of you, come on", "all hands", "all of us step outside", "we head back together"), ALWAYS include EVERY person listed in PEOPLE CURRENTLY HERE in "with_you" and set "together": "yes"! An order or call to "everyone" ALWAYS moves all people in \(currentLocation) with you—NEVER return [] for "everyone"!
         - TOUR COMPANION: If someone is tagged [your tour companion] AND is [talking with you] (or just invited you in PREVIOUS NPC LINE, e.g. "awaits us there"), INCLUDE THEM in "with_you" by default whenever you move to \(destination), UNLESS the player explicitly tells them to stay behind ("stay here", "wait on the bridge") or explicitly says "alone" / "by myself"!
         - NARRATED CO-TRAVEL / ONE NAMED PERSON OR ROLE: Include that matching person from PEOPLE CURRENTLY HERE (matching either their name OR their role in parentheses!) whenever the player narrates moving together with them—no spoken invitation is needed! Examples: "The young poet and I walk into the café", "The retired shipwright and I walk into the café", "The bartender and I step outside together", "Margot and I walk to the café", "My commanding officer joins me", "bring Alfie along", "she takes my arm and we go", OR answering affirmatively ("Yes", "Sure", "Ready", "Okay") right after THAT person in PREVIOUS NPC LINE invited them to go to \(destination) together ("Are you ready to go down there with me?"). Leave every other unmentioned person behind in \(currentLocation): "X and I ..." means ONLY you + X, NEVER unmentioned bystanders!
-        - MULTIPLE PEOPLE / WHOLE GROUP: Return more than one person ONLY if the player explicitly names multiple people ("Tala and Oren, come with me") OR uses a whole-group travel phrase ("everyone to the galley", "both of you, come on", "all of us step outside", "we head back together").
+        - MULTIPLE NAMED PEOPLE: If the player names multiple people ("Tala and Oren, come with me"), include each named person from PEOPLE CURRENTLY HERE.
         - MERELY TALKING / PARTING REMARK: For ordinary non-companion bystanders, turning to, greeting, praising, or asking someone a parting question right before saying "I'm heading to X", "I mean to make my way over to X", or "I'll go check X" is NOT co-travel—they stay in \(currentLocation) ([]).
         - SPLITTING UP / DIFFERENT DESTINATIONS: If the player tells someone to stay put OR go to a DIFFERENT room than \(destination) (e.g. "Chief, go to engineering and I'll head to the bridge", "you stay here"), they are NOT going to \(destination) with you—leave them out of "with_you" ([] if nobody goes to \(destination) with the player)!
         - SOLO WALK WITH TEAM TALK OR DESTINATION ADDRESSEE: If the player walks out alone ("I head east into \(destination)", "I turn and walk to Sensor Bay") and says team words ("Let's get that data") OR addresses someone ALREADY WAITING AT \(destination) ("Jack, let's splice the leads...", "Emil, what have you got?")—that "let's" is for the person at \(destination), NOT ordinary officers in \(currentLocation); return []!
@@ -2982,10 +2983,11 @@ final class StoryEngine {
         let thingsLine = thingsHere.isEmpty
             ? ""
             : "\nTHINGS HERE IN \(a.location) (already inside THIS room — looking at, approaching, or inspecting these is ALWAYS \"stay\"!): \(thingsHere)"
+        let currentSpaceTag = a.room.map { RoomBuilder.outdoor.contains($0.type) ? " (outdoors)" : " (indoors)" } ?? ""
         return """
         You direct scene changes in an interactive audio story. Verify whether the player is ACTUALLY leaving \(a.location) right now, and if so, where the next scene takes place.
 
-        CURRENT SCENE: \(a.location)
+        CURRENT SCENE: \(a.location)\(currentSpaceTag)
         PEOPLE HERE IN \(a.location): \(peopleHereLine)\(thingsLine)
         CONNECTED & VISITED PLACES (pick "return" ONLY when leaving \(a.location) for one of these; copy ONLY the room name before any parenthesis): \(visitedLine)\(recentBlock)
 
@@ -2994,9 +2996,9 @@ final class StoryEngine {
         FIRST CHECK: Is the player only ASKING/INVITING someone to go somewhere later ("Would you like to step outside for fresh air?", "Want to go to X?") with NO walking-out action, OR looking at/walking to/asking about something ALREADY in THINGS HERE IN \(a.location), OR accepting a multi-step tour that starts RIGHT HERE in \(a.location)? If yes—or if they gave no outside destination—pick "stay"!
 
         QUESTION: Where does the next moment take place? Check PLAYER PHYSICAL ACTION first!
-        - "return": The player physically goes/walks/heads/hurries/steps/returns OUT of \(a.location) to a place in CONNECTED & VISITED PLACES—including heading back inside or back to where they started (copy the REAL room name marked `(where you started)` or `(previous room)`, NEVER write the words "STARTING ROOM" or "PREVIOUS ROOM" in `place`!), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn. MULTI-HOP RULE: if the player passes through one room on the way to another (e.g. "I head back to the Mission Control Trench and climb north to the Flight Surgeon & Tracking Loft" + "Dr. Cho, ..."), ALWAYS put the FINAL destination in `place` ("Flight Surgeon & Tracking Loft"), NEVER the intermediate room they walked through! Copy ONLY the exact room name before any parenthesis. NEVER pick "return" for a place NOT on that list, and NEVER pick a room mentioned only as a later stop when the player is engaging with something right here in \(a.location).
-        - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
-        - "stay": The player is NOT leaving \(a.location) right now—e.g. politely asking/inviting ("Would you like to step outside for fresh air?") without physically walking out (NEVER invent "Open air" for an invitation!), looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, merely looking/glancing toward or mentioning `(previous room)` in passing without walking back inside, vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location), even if an NPC hesitated earlier!
+        - "return": The player physically goes/walks/heads/hurries/steps/returns OUT of \(a.location) to a place in CONNECTED & VISITED PLACES—including heading back inside when CURRENT SCENE is `(outdoors)` ("I head back inside", "I step back inside", "I go back inside" ALWAYS means "return" to the indoor room marked `(direct exit)` or `(previous room)` or `(where you started)`, NEVER "stay"!) or back to where they started (copy the REAL room name before any parenthesis, NEVER write the words "STARTING ROOM" or "PREVIOUS ROOM" in `place`!), OR going to see someone listed inside one of those rooms (e.g. "head over to see Sato" -> "Sensor Bay")—EVEN IF they also speak a command, order, or question on the same turn. MULTI-HOP RULE: if the player passes through one room on the way to another (e.g. "I head back to the Mission Control Trench and climb north to the Flight Surgeon & Tracking Loft" + "Dr. Cho, ..."), ALWAYS put the FINAL destination in `place` ("Flight Surgeon & Tracking Loft"), NEVER the intermediate room they walked through! Copy ONLY the exact room name before any parenthesis. NEVER pick "return" for a place NOT on that list, NEVER pick a visited indoor bar/shop when the player is walking OUTDOORS toward a street, quay, river, or alley, and NEVER pick a room mentioned only as a later stop when the player is engaging with something right here in \(a.location).
+        - "new": The player physically leaves \(a.location) (or orders everyone to move) to a specific place NOT in CONNECTED & VISITED PLACES—like a galley, back alley, street, quay, waterfront, corner café, shop, bar, or outside—EVEN IF they also order a drink, speak to someone, or sit down once there (e.g. "I head down to the galley and order a scotch" -> "new" "Galley"; "The bartender and I step outside to the rain-slicked back alley" -> "new" "Back Alley"; "I walk out toward the quay" -> "new" "The Quay", indoors="no"). Give it the exact short name (1-4 words) the player asked for, pick its type from TYPES, and say whether it is indoors ("yes" or "no").
+        - "stay": The player is NOT leaving \(a.location) right now—e.g. politely asking/inviting ("Would you like to step outside for fresh air?") without physically walking out (NEVER invent "Open air" for an invitation!), looking at or walking over to something in THINGS HERE IN \(a.location) ("What did you want to show me about the inscription? Let's go take a look"), accepting a tour that starts right here before going elsewhere later, pure in-room talk, greeting, joking, merely looking/glancing toward or mentioning `(previous room)` in passing without walking back inside, vague general agreement naming NO destination ("OK, I'll do what we need to do next") when no immediate departure was just invited, OR pure ship/helm/tactical commands with NO walking action ("Take us out", "Engage!", "Go in blind!"). NEVER pick "stay" when PLAYER PHYSICAL ACTION explicitly walks/heads/hurries/steps/returns out of \(a.location) or heads back inside from an `(outdoors)` street, even if an NPC hesitated earlier!
 
         TYPES: \(RoomBuilder.types.joined(separator: "; "))
 
@@ -4430,7 +4432,7 @@ final class StoryEngine {
             let asksWhatNext: Bool = {
                 guard a.caseBoard != nil else { return false }
                 let low = input.lowercased()
-                let pat = #"\b(?:what\s+(?:do|should|are)\s+(?:we|i)\s+(?:need\s+to\s+|supposed\s+to\s+)?do\s+next|what\s+we\s+need\s+to\s+do\s+next|what(?:'s|’s|\s+is|\s+comes)\s+next|where\s+(?:do|should)\s+(?:we|i)\s+go\s+next|wait\s+(?:until|till)\s+the\s+end)\b"#
+                let pat = #"\b(?:what\s+(?:do|should|are)\s+(?:we|i)\s+(?:need\s+to\s+|supposed\s+to\s+)?do\s+(?:next|now)|what\s+we\s+need\s+to\s+do\s+(?:next|now)|what(?:'s|’s|\s+is|\s+comes)\s+next|where\s+(?:do|should)\s+(?:we|i)\s+go\s+(?:next|now)|wait\s+(?:until|till)\s+the\s+end)\b"#
                 return low.range(of: pat, options: .regularExpression) != nil
             }()
             let shouldInquire = asksWhatNext || (routedThisTurn.map { $0.inquiry } ?? Inquiry.shouldRun(input: input, parts: partsThisTurn))
@@ -5576,7 +5578,8 @@ final class StoryEngine {
                 let vq = CaseBoard.verifyResolutionPrompt(
                     objective: board.objective,
                     reply: reply,
-                    partialExecution: board.discoveredCount < board.readyThreshold
+                    partialExecution: board.discoveredCount < board.readyThreshold,
+                    finaleHint: board.finalePrompt
                 )
                 let v0 = Date()
                 rebuildStep = "Did the mission resolve?"
@@ -5674,8 +5677,8 @@ final class StoryEngine {
             let partnerTurns = start.transcript.filter { $0.partner == key }
             let alreadySum = start.talkSummarised[key] ?? 0
             let cutoff = partnerTurns.count - Self.talkWindow
-            if cutoff >= alreadySum + 2 {
-                let endIdx = min(cutoff, alreadySum + 4)
+            if cutoff >= alreadySum + 6 {
+                let endIdx = min(cutoff, alreadySum + 6)
                 let gone = Array(partnerTurns[alreadySum..<endIdx])
                 let old = start.talkSummary[key] ?? ""
                 let lines: String = gone.map { ($0.role == .player ? "THE PLAYER: " : "THE STORY: ") + clip($0.text, 700) }.joined(separator: "\n")
@@ -7775,23 +7778,28 @@ final class StoryEngine {
               let specCard = a.cast.first(where: { $0.name.caseInsensitiveCompare(specialist) == .orderedSame }) else {
             return true
         }
-        // If they never even named the new room's specialist, it's a pure arrival/departure turn.
-        if !Cards.mentions(specCard, in: split.said) && !Cards.mentions(specCard, in: input) {
-            return true
-        }
-        // If they ONLY mentioned the specialist in a third-person departure intent ("let's take
-        // the lift down to Main Engineering to see how Mensah is holding the core", "go check on Nadia")
-        // rather than directly addressing them face-to-face ("Mensah, bring the core online!"),
-        // keep Stage A hooked so the specialist greets the player first.
-        let first = NSRegularExpression.escapedPattern(for: Cards.first(specCard.name))
-        let last = specCard.name.split(separator: " ").last.map { NSRegularExpression.escapedPattern(for: String($0)) } ?? ""
-        let whoPat = last.count >= 3 && last.caseInsensitiveCompare(first) != .orderedSame ? "(?:\(first)|\(last))" : first
-        let thirdPersonDeparture = "(?i)\\b(?:see\\s+(?:how|what|if)?\\s*|check\\s+(?:in\\s+)?on\\s+|visit\\s+|find\\s+|meet\\s+|talk\\s+to\\s+|speak\\s+(?:with|to)\\s+)(?:(?:chief|commander|dr\\.?|doctor|lieutenant|lt\\.?|ensign|captain|sergeant|corporal)\\s+)?" + whoPat + "\\b"
+        // Only treat spoken arrival lines as departure-only when the spoken text itself expresses
+        // travelling/heading over from the previous room ("Let's head to Engineering, Commander",
+        // "let's take the starboard deck lift down to Main Engineering to see how Mensah is holding the core").
+        // Direct face-to-face arrival questions or commands with no travel cue ("How can we steady
+        // the glider without lighting up the sky?", "Mensah, bring the core to full power now!")
+        // must always evaluate against the local pole.
         let hasTravelCue = split.said.range(
             of: #"(?i)\b(let'?s\s+(?:go|head|take|walk|step|move)|head(?:ing)?\s+(?:down|up|over|back|into|to)|take\s+the\s+(?:\w+\s+){0,2}(?:lift|turbolift|stairs|corridor|door)|walk(?:ing)?\s+(?:down|over|to)|go\s+(?:down|over|back|to))\b"#,
             options: .regularExpression
         ) != nil
-        if split.said.range(of: thirdPersonDeparture, options: .regularExpression) != nil && hasTravelCue {
+        guard hasTravelCue else { return false }
+        if !Cards.mentions(specCard, in: split.said) {
+            return true
+        }
+        // If they mentioned the specialist only in a third-person departure intent ("to see how
+        // Mensah is holding the core", "go check on Nadia") rather than addressing them directly,
+        // keep Stage A hooked so the specialist greets the player first.
+        let first = NSRegularExpression.escapedPattern(for: Cards.first(specCard.name))
+        let last = Cards.surname(specCard.name).isEmpty ? "" : NSRegularExpression.escapedPattern(for: Cards.surname(specCard.name))
+        let whoPat = last.count >= 3 && last.caseInsensitiveCompare(first) != .orderedSame ? "(?:\(first)|\(last))" : first
+        let thirdPersonDeparture = "(?i)\\b(?:see\\s+(?:how|what|if)?\\s*|check\\s+(?:in\\s+)?on\\s+|visit\\s+|find\\s+|meet\\s+|talk\\s+to\\s+|speak\\s+(?:with|to)\\s+)(?:(?:chief|commander|dr\\.?|doctor|lieutenant|lt\\.?|ensign|captain|sergeant|corporal)\\s+)?" + whoPat + "\\b"
+        if split.said.range(of: thirdPersonDeparture, options: .regularExpression) != nil {
             return true
         }
         return false
@@ -7833,7 +7841,7 @@ final class StoryEngine {
             return nil
         }
         if person.byPlayer { return nil }
-        guard isPersonalName(first, in: reply) else { return nil }
+        guard isPersonalName(first, in: reply) || isPersonalName(first, in: "My name is \(first).") else { return nil }
         return first
     }
 

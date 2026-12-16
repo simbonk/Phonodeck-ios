@@ -4015,6 +4015,84 @@ enum ReadChecks {
                                           "Non-crisis completed CaseBoard must use warm, non-crisis epilogue wording: \(halcyonDone60)")
                                     check(halcyonBoard60.clue(id: "pole_3")?.trigger.contains("sealed memory crystal") == true,
                                           "Halcyon Pole 3 trigger must explicitly accept asking about or inspecting the sealed memory crystal")
+
+                                    // v61: Overnight report sweep — surname matching in Cards.mentions, arrival departure guard,
+                                    // fastParseSingleTurn movement verbs (return/hurry/duck), whole-group companion rule,
+                                    // outdoors/indoors back-inside transition rule, CaseBoard verifiers, and 3rd-person pull cleanup.
+                                    if let mensah61 = halcyon58.cast.first(where: { $0.name == "Lieutenant Commander Kofi Mensah" }),
+                                       let voice61 = halcyon58.cast.first(where: { $0.name == "Ship's Voice" }) {
+                                        check(Cards.surname(mensah61.name) == "Mensah"
+                                              && Cards.mentions(mensah61, in: "Patch Mensah through, Vesper.")
+                                              && Cards.surname(voice61.name).isEmpty
+                                              && !Cards.mentions(voice61, in: "Her voice was steady."),
+                                              "Cards.surname & Cards.mentions must match officer surnames like Mensah without false-matching Ship's Voice")
+                                    }
+                                    let beatrice61 = LoreEntry(name: "Beatrice Pendleton", kind: .person, desc: "Curio shopkeeper", role: "shopkeeper")
+                                    check(!Cards.mentions(beatrice61, in: "It is a foggy afternoon inside Pendleton's Curiosities.")
+                                          && Cards.mentions(beatrice61, in: "Ask Pendleton about the brass compass."),
+                                          "Cards.mentions must ignore possessive shop names like 'Pendleton's Curiosities' while matching direct surname mentions")
+                                    if let orbit61 = PrebuiltWorlds.adventure(for: CuratedExperiences.quietOrbit, player: pBlank35),
+                                       let engPole61 = orbit61.caseBoard?.clue(id: "tractor_flare") {
+                                        let askOnArrive61 = StoryEngine.isDepartureOnlyOnArrival(
+                                            arrivedNow: true,
+                                            pole: engPole61,
+                                            input: "*I head down to Engineering Deck* \"How can we steady the glider without lighting up the sky?\"",
+                                            parts: (did: "I head down to Engineering Deck", said: "How can we steady the glider without lighting up the sky?"),
+                                            inspectedObjects: [],
+                                            adventure: orbit61
+                                        )
+                                        check(!askOnArrive61,
+                                              "isDepartureOnlyOnArrival must allow direct face-to-face arrival questions without a travel cue (b4 Turn 2)")
+                                    }
+                                    check(TurnRouter.fastParseSingleTurn("I return to the Mission Control Trench and key the Flight loop. CAPCOM, FIDO, EECOM, Surgeon—we are GO for the burn!") == nil
+                                          && TurnRouter.fastParseSingleTurn("I hurry back up to Snag Trench Fire-Bay with the corrected bearing. Fire two green Very flares now!") == nil,
+                                          "fastParseSingleTurn must escalate multi-sentence return/hurry action+command turns to AI instead of swallowing as speech (b6/b7)")
+                                    let groupComp61 = StoryEngine.companionPrompt(
+                                        currentLocation: "The Bridge",
+                                        destination: "Galley",
+                                        input: "*I head to the galley* \"All right, everyone, to the galley, let's go have drinks! That's an order.\"",
+                                        presentCards: [
+                                            LoreEntry(name: "Commander Tala Reyes", kind: .person, desc: "", role: "First Officer"),
+                                            LoreEntry(name: "Helmsman Oren Pike", kind: .person, desc: "", role: "Helmsman")
+                                        ],
+                                        engagedNames: ["Commander Tala Reyes"]
+                                    )
+                                    check(groupComp61.contains("WHOLE GROUP / EVERYONE ORDER") && groupComp61.contains(#"NEVER return [] for "everyone""#),
+                                          "companionPrompt must explicitly include all present people on whole-group 'everyone' orders (b3)")
+                                    if var outAdv61 = PrebuiltWorlds.adventure(for: CuratedExperiences.victorianLondon, player: pBlank35) {
+                                        let street61 = Room(name: "Great Russell Street", type: "street", width: 10, depth: 8)
+                                        outAdv61.rooms.append(street61)
+                                        outAdv61.roomID = street61.id
+                                        outAdv61.location = street61.name
+                                        let trPrompt61 = StoryEngine.sceneTransitionPrompt(
+                                            in: outAdv61,
+                                            input: "*I head back inside* \"Tell me more about where you grew up\"",
+                                            parts: (did: "I head back inside", said: "Tell me more about where you grew up"),
+                                            peopleHereLine: "(nobody)",
+                                            visitedLine: "Pendleton's Curiosities (direct exit · previous room · where you started)",
+                                            recentGM: ""
+                                        )
+                                        check(trPrompt61.contains("CURRENT SCENE: Great Russell Street (outdoors)")
+                                              && trPrompt61.contains("heading back inside when CURRENT SCENE is `(outdoors)`"),
+                                              "sceneTransitionPrompt must tag outdoor rooms as (outdoors) and steer 'head back inside' to return (b15)")
+                                    }
+                                    let resPrompt61 = CaseBoard.verifyResolutionPrompt(
+                                        objective: CuratedExperiences.warlencourtBoard.objective,
+                                        reply: "Two green Very flares arc into the mist and Harrison's lads scramble over the sandbags into safety.",
+                                        partialExecution: false,
+                                        finaleHint: CuratedExperiences.warlencourtBoard.finalePrompt
+                                    )
+                                    check(resPrompt61.contains("EXPECTED FINAL CLIMAX:") && resPrompt61.contains("ALREADY completed in earlier turns"),
+                                          "verifyResolutionPrompt must include EXPECTED FINAL CLIMAX and ignore earlier completed setup steps (b7)")
+                                    if let hbPole61 = CuratedExperiences.firstLightHalcyonBoard.clue(id: "pole_2") {
+                                        let deliv61 = CaseBoard.verifyDeliveryPrompt(clue: hbPole61, reply: "The core blooms blue and Kofi admits his uncertainty about Vesper.")
+                                        check(deliv61.contains("Do NOT require a technical scan result"),
+                                              "verifyDeliveryPrompt must accept narrative/character beats without requiring a technical scan result (b16)")
+                                    }
+                                    check(CuratedExperiences.tranquilityLoopBoard.clue(id: "amp_margin")?.pull.hasPrefix("Ray ") == false
+                                          && CuratedExperiences.warlencourtBoard.clue(id: "missing_patrol")?.pull.hasPrefix("Captain Halstead ") == false
+                                          && CuratedExperiences.warlencourtBoard.clue(id: "crater_signal")?.pull.hasPrefix("Alfie ") == false,
+                                          "Curated pole pulls must never open with the speaker's own name in 3rd person (b25)")
                                 }
                             }
                         }
