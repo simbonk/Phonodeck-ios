@@ -4093,6 +4093,33 @@ enum ReadChecks {
                                           && CuratedExperiences.warlencourtBoard.clue(id: "missing_patrol")?.pull.hasPrefix("Captain Halstead ") == false
                                           && CuratedExperiences.warlencourtBoard.clue(id: "crater_signal")?.pull.hasPrefix("Alfie ") == false,
                                           "Curated pole pulls must never open with the speaker's own name in 3rd person (b25)")
+
+                                    // v62: Single-box co-travel retention (b2), Halcyon finale motto confirmation (b1),
+                                    // verifyDeliveryPrompt paraphrase tolerance (b24), and 'Other' placeholder room rejection (b20).
+                                    let intentP62 = TurnRouter.singleTurnIntentPrompt(
+                                        in: halcyon58,
+                                        input: "I head down to the galley and order a scotch on the rocks. My commanding officer joins me. Drinks are on me, Commander.",
+                                        lastReply: ""
+                                    )
+                                    check(intentP62.contains("NEVER drop companion/co-travel phrases")
+                                          && intentP62.contains("My commanding officer joins me"),
+                                          "singleTurnIntentPrompt must preserve co-travel phrases and secondary physical actions in did (b2)")
+                                    check(CuratedExperiences.firstLightHalcyonBoard.finalePrompt.contains("NEVER re-ask what words to carry")
+                                          && CuratedExperiences.firstLightHalcyonBoard.finalePrompt.contains("Confirm the chosen motto aloud"),
+                                          "Halcyon finalePrompt must confirm the player's chosen motto aloud instead of re-asking (b1)")
+                                    if let blankLine62 = CuratedExperiences.firstLightHalcyonBoard.clue(id: "pole_1") {
+                                        let deliv62 = CaseBoard.verifyDeliveryPrompt(clue: blankLine62, reply: "Vesper explains the motto is chosen at the end of the tour and she learned the crew's names.")
+                                        check(deliv62.contains("conveys the gist") && deliv62.contains("slight number slip"),
+                                              "verifyDeliveryPrompt must accept paraphrased reveals and slight number variations (b24)")
+                                    }
+                                    let otherJunk62 = StoryEngine.parseSceneTransition(
+                                        #"{"why":"Player wants a change of scenery.","move":"new","place":"Other","type":"other","indoors":"yes","with_you":[],"together":"no"}"#,
+                                        currentLocation: "The Hidden Speakeasy",
+                                        visitedPlaces: [],
+                                        presentPeople: ["Walter Pruitt"]
+                                    )
+                                    check(otherJunk62?.mode == .stay,
+                                          "parseSceneTransition must reject vague placeholder room 'Other' and stay in current room (b20): \(String(describing: otherJunk62))")
                                 }
                             }
                         }

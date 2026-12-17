@@ -2032,7 +2032,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-16-ai-polish-v61"
+    static let build = "build 2026-12-17-ai-polish-v62"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -2207,7 +2207,12 @@ final class StoryEngine {
         if let paren = place.range(of: " (") {
             place = String(place[..<paren.lowerBound]).trimmingCharacters(in: trim)
         }
-        let junkPlaces: Set<String> = ["", "stay", "stays", "staying", "here", "none", "no", "empty", "n/a", "somewhere new", "current", "current scene"]
+        let junkPlaces: Set<String> = [
+            "", "stay", "stays", "staying", "here", "none", "no", "empty", "n/a",
+            "other", "somewhere", "somewhere new", "somewhere else", "elsewhere",
+            "another place", "another room", "new place", "change of scenery",
+            "current", "current scene"
+        ]
         if junkPlaces.contains(place.lowercased()) || Self.echoesPrompt(place) { place = "" }
 
         // Resolve relative return placeholders ("STARTING ROOM", "PREVIOUS ROOM", "where I started", "back inside")
@@ -7745,6 +7750,7 @@ final class StoryEngine {
     static func isPersonalName(_ word: String, in text: String) -> Bool {
         let tagger = NLTagger(tagSchemes: [.nameType])
         tagger.string = text
+        tagger.setLanguage(.english, range: text.startIndex..<text.endIndex)
         var found = false
         tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType, options: [.omitWhitespace, .omitPunctuation, .joinNames]) { tag, range in
             if tag == .personalName, text[range].split(separator: " ").contains(where: { $0 == word }) { found = true; return false }
@@ -7807,8 +7813,9 @@ final class StoryEngine {
 
     /// Validates a "made-up name" returned by `rebuild`'s `"Did anyone give their name?"` before
     /// replacing it in the transcript. Rejects articles/descriptions ("the woman" → first="the"),
-    /// lowercase words, common non-names, role nouns, and words Apple's `NLTagger` doesn't read
-    /// as a personal name in `reply`—preventing bugs like turning every `"the"` into `"Clara"`.
+    /// lowercase words, common non-names, role nouns, places/organizations, and non-noun words—
+    /// preventing bugs like turning every `"the"` into `"Clara"` while reliably accepting real
+    /// capitalized personal names like `"Thomas"` even if iOS NER returns `.otherWord` for a single word.
     static func validatedRebuildNameSwap(
         given: String,
         for person: LoreEntry,
@@ -7833,7 +7840,8 @@ final class StoryEngine {
             "host", "clerk", "guard", "pilot", "engineer", "nurse", "maid", "waiter", "waitress", "vendor", "seller"
         ]
         if notNames.contains(low) { return nil }
-        guard reply.range(of: "\\b" + NSRegularExpression.escapedPattern(for: first) + "\\b", options: .regularExpression) != nil else {
+        let escaped = NSRegularExpression.escapedPattern(for: first)
+        guard reply.range(of: "\\b" + escaped + "\\b", options: .regularExpression) != nil else {
             return nil
         }
         if Continuity.wordSet(adventure.playerName).contains(low)
@@ -7841,7 +7849,40 @@ final class StoryEngine {
             return nil
         }
         if person.byPlayer { return nil }
-        guard isPersonalName(first, in: reply) || isPersonalName(first, in: "My name is \(first).") else { return nil }
+        // Fast accept when Apple's NER explicitly confirms a personal name.
+        if isPersonalName(first, in: reply)
+            || isPersonalName(first, in: "My name is \(first).")
+            || isPersonalName(first, in: "Hello, \(first) Smith!") {
+            return first
+        }
+        // Fallback when iOS NER returns `.otherWord` for standalone single-word names (e.g. "Thomas"):
+        // reject explicit places/organizations and non-nouns, and require mid-sentence capitalization
+        // so sentence-initial ordinary words ("Standing", "Morning") are never treated as names.
+        let tagger = NLTagger(tagSchemes: [.nameType, .lexicalClass])
+        tagger.string = reply
+        tagger.setLanguage(.english, range: reply.startIndex..<reply.endIndex)
+        var rejectedTag = false
+        let disallowedLexical: Set<NLTag> = [
+            .verb, .adverb, .adjective, .determiner, .pronoun, .preposition, .conjunction, .interjection, .particle, .number
+        ]
+        tagger.enumerateTags(in: reply.startIndex..<reply.endIndex, unit: .word, scheme: .nameType, options: [.omitWhitespace, .omitPunctuation]) { tag, range in
+            if String(reply[range]) == first, (tag == .placeName || tag == .organizationName) {
+                rejectedTag = true
+                return false
+            }
+            return true
+        }
+        if rejectedTag { return nil }
+        tagger.enumerateTags(in: reply.startIndex..<reply.endIndex, unit: .word, scheme: .lexicalClass, options: [.omitWhitespace, .omitPunctuation]) { tag, range in
+            if String(reply[range]) == first, let t = tag, disallowedLexical.contains(t) {
+                rejectedTag = true
+                return false
+            }
+            return true
+        }
+        if rejectedTag { return nil }
+        let midSentencePat = #"(?:[a-z,;:]\s+)"# + escaped + #"\b"#
+        guard reply.range(of: midSentencePat, options: .regularExpression) != nil else { return nil }
         return first
     }
 
