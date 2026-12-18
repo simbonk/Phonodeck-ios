@@ -4185,6 +4185,34 @@ enum ReadChecks {
                                           && !Dictation.isUsableInputFormat(sampleRate: 48_000, channelCount: 0)
                                           && Dictation.isUsableInputFormat(sampleRate: 48_000, channelCount: 1),
                                           "Dictation.isUsableInputFormat must reject 0 Hz / 0 channel formats before installTap")
+
+                                    // v64: Task generation ownership & rollback safety (prevent zombie cancelled tasks from
+                                    // clearing busy on a newer build or overwriting a different story like Quiet Orbit → Halcyon),
+                                    // gentle physical single-box escalation, and truncated Gemini JSON salvage cleanup.
+                                    let storyA64 = UUID()
+                                    let storyB64 = UUID()
+                                    check(StoryEngine.taskStillOwnsEngine(taskGen: 7, currentGen: 7)
+                                          && !StoryEngine.taskStillOwnsEngine(taskGen: 6, currentGen: 7),
+                                          "taskStillOwnsEngine must reject stale/cancelled task generations")
+                                    check(!StoryEngine.canRollbackAdventure(snapshotID: storyA64, currentAdventureID: storyB64, taskGen: 1, currentGen: 2, hasActiveTask: true)
+                                          && !StoryEngine.canRollbackAdventure(snapshotID: storyA64, currentAdventureID: nil, taskGen: 1, currentGen: 2, hasActiveTask: false)
+                                          && !StoryEngine.canRollbackAdventure(snapshotID: storyA64, currentAdventureID: storyA64, taskGen: 1, currentGen: 3, hasActiveTask: true)
+                                          && StoryEngine.canRollbackAdventure(snapshotID: storyA64, currentAdventureID: storyA64, taskGen: 1, currentGen: 2, hasActiveTask: false)
+                                          && StoryEngine.canRollbackAdventure(snapshotID: storyA64, currentAdventureID: storyA64, taskGen: 2, currentGen: 2, hasActiveTask: true),
+                                          "canRollbackAdventure must block cross-story, closed-story, and superseded-task rollbacks while allowing idle same-story stop rollback")
+                                    check(TurnRouter.fastParseSingleTurn("I offer Vesper a warm, understanding smile at her midnight patrol of the corridors, resting a hand briefly on the back of the empty captain's chair before looking back to her. Walking every station alone in the dark shows just how deeply you already carry this ship in your heart, Commander.") == nil
+                                          && TurnRouter.fastParseSingleTurn("I trace a finger lightly along the cold edge of the ops console as I consider her question. To be honest, Vesper, it's not the machinery that weighs on me.") == nil,
+                                          "fastParseSingleTurn must escalate multi-sentence gentle physical narration + speech turns to AI instead of swallowing as pure speech (b2 t2/t3)")
+                                    let fpPureChat64 = TurnRouter.fastParseSingleTurn("I think we should trust the crew. Everything feels steady tonight.")
+                                    check(fpPureChat64?.did == "" && fpPureChat64?.said == "I think we should trust the crew. Everything feels steady tonight.",
+                                          "fastParseSingleTurn must still fast-path pure multi-sentence conversational speech in 0ms")
+                                    let truncMove64 = GeminiJudge.parseAutonomousMove("{\"quality\":\"good\",\"reason\":\"\",\"abort_story\":false,\"do\":\"\",\"say\":\"I nod slowly at Vesper. The only thing is")
+                                    let cleanMove64 = GeminiJudge.parseAutonomousMove("{\"quality\":\"good\",\"reason\":\"\",\"abort_story\":false,\"do\":\"\",\"say\":\"okay yeah sounds good\"}")
+                                    check(truncMove64?.said == "I nod slowly at Vesper."
+                                          && cleanMove64?.said == "okay yeah sounds good",
+                                          "parseAutonomousMove must trim incomplete dangling tails only on salvaged truncated JSON (b2 t14)")
+                                    check(GeminiJudge.PlaytestPersona.deepExplorer.directive.contains("OTHER ROOMS"),
+                                          "Deep Explorer directive must encourage moving on to OTHER ROOMS after lingering (b2)")
                                 }
                             }
                         }

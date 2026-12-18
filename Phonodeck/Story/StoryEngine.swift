@@ -324,6 +324,31 @@ final class StoryEngine {
     private var foveaYes: Set<String> = []
     private var interruptedTurn: (input: String, hidden: Bool, forceFinal: Bool)?
     private var currentTask: Task<Void, Never>?
+    /// Monotonically increasing owner token for `currentTask`. Any cancelled or stale task whose
+    /// captured generation no longer matches `taskGeneration` must never clear `busy`/`stage` or
+    /// overwrite `adventure` of a newer story or turn.
+    private var taskGeneration: Int = 0
+
+    /// True while a turn interrupted by iOS backgrounding is queued to auto-resume on foreground return.
+    var hasInterruptedTurn: Bool { interruptedTurn != nil }
+
+    /// Pure task-ownership check: true iff a task started at `taskGen` still owns live engine flags.
+    static func taskStillOwnsEngine(taskGen: Int, currentGen: Int) -> Bool {
+        taskGen == currentGen
+    }
+
+    /// Pure rollback-safety check: a cancelled/unwinding turn may only restore `snapshot` when the
+    /// same story is still open AND either this task still owns the engine or no newer task has started.
+    static func canRollbackAdventure(
+        snapshotID: UUID,
+        currentAdventureID: UUID?,
+        taskGen: Int,
+        currentGen: Int,
+        hasActiveTask: Bool
+    ) -> Bool {
+        guard let currentAdventureID, currentAdventureID == snapshotID else { return false }
+        return taskGen == currentGen || !hasActiveTask
+    }
 
     static let secPerTurn = 90.0
     static let maxGap = 300.0
@@ -362,13 +387,25 @@ final class StoryEngine {
         // Get the storyteller into memory now, so the first reply isn't a long silent wait.
         busy = true
         resuming = true
+        taskGeneration &+= 1
+        let gen = taskGeneration
         currentTask = Task {
-            do { try await llm.load() } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+            defer {
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    busy = false
+                    resuming = false
+                    currentTask = nil
+                }
             }
-            guard !Task.isCancelled else { return }
+            do { try await llm.load() } catch {
+                if !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    self.error = error.localizedDescription
+                }
+            }
+            guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) else { return }
             busy = false
             resuming = false
+            currentTask = nil
             listenIfReady()
         }
     }
@@ -382,7 +419,11 @@ final class StoryEngine {
     }
 
     func stopAll() {
+        taskGeneration &+= 1
         currentTask?.cancel()
+        currentTask = nil
+        memoryJob?.cancel()
+        memoryJob = nil
         interruptedTurn = nil
         narrator.stop()
         dictation.stop()
@@ -739,16 +780,30 @@ final class StoryEngine {
             stage = "Opening the scene"
             thinkingSince = Date()
             ComputerSounds.shared.startHum()
+            taskGeneration &+= 1
+            let gen = taskGeneration
             currentTask = Task {
-                defer { busy = false; stage = ""; thinkingSince = nil }
+                defer {
+                    if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                        busy = false
+                        stage = ""
+                        thinkingSince = nil
+                        currentTask = nil
+                        if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                            Task { @MainActor in self.resumeAfterBackground() }
+                        }
+                    }
+                }
                 do { try await llm.load() } catch {
-                    self.error = error.localizedDescription
-                    ComputerSounds.shared.stopHum()
+                    if !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                        self.error = error.localizedDescription
+                        ComputerSounds.shared.stopHum()
+                    }
                     return
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) else { return }
                 let opening = Prompts.openingInstruction(simulator: e.simulator, short: ready.isShort)
-                await runTurn(input: opening, hidden: true)
+                await runTurn(input: opening, hidden: true, taskGen: gen)
             }
             return
         }
@@ -760,16 +815,30 @@ final class StoryEngine {
                           curated: CuratedExperiences.all.contains { $0.id == e.id }, onePlace: e.simulator)
         self.forge = forge
         ComputerSounds.shared.startHum()
+        taskGeneration &+= 1
+        let gen = taskGeneration
         currentTask = Task {
-            defer { busy = false; stage = "" }
+            defer {
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    busy = false
+                    stage = ""
+                    building = false
+                    currentTask = nil
+                    if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                        Task { @MainActor in self.resumeAfterBackground() }
+                    }
+                }
+            }
             do { try await llm.load() } catch {
-                self.error = error.localizedDescription
-                ComputerSounds.shared.stopHum()
-                building = false
-                forge.abort()
+                if !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    self.error = error.localizedDescription
+                    ComputerSounds.shared.stopHum()
+                    building = false
+                    forge.abort()
+                }
                 return
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) else { return }
 
             var a = Adventure(setup: e, title: e.title.isEmpty ? "Untitled" : e.title, minutes: max(5, e.minutes))
             a.playerName = player.name
@@ -1179,6 +1248,7 @@ final class StoryEngine {
             if let b = a.caseBoard {
                 a.ledger.sync(with: b)
             }
+            guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) else { return }
             adventure = a
             library.save(a)
             forge.reach(forge.stages.count - 1)
@@ -1189,9 +1259,11 @@ final class StoryEngine {
                                                                ending: $0.transcript.last(where: { $0.role == .gm })?.text ?? "",
                                                                simulator: e.simulator, short: a.isShort) }
                 ?? Prompts.openingInstruction(simulator: e.simulator, short: a.isShort)
-            await runTurn(input: opening, hidden: true)
-            building = false
-            forge.close()
+            await runTurn(input: opening, hidden: true, taskGen: gen)
+            if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                building = false
+                forge.close()
+            }
         }
     }
 
@@ -1865,29 +1937,38 @@ final class StoryEngine {
             analyzingIntent = true
             stage = "Reading your turn"
         }
+        taskGeneration &+= 1
+        let gen = taskGeneration
         currentTask = Task {
             var turnInput = preparedInput
             var pausedForConfirm = false
             defer {
-                busy = false
-                analyzingIntent = false
-                pendingInput = nil
-                if pausedForConfirm {
-                    stage = ""
-                    if handsFree {
-                        Task { @MainActor in self.listenIfReady() }
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    busy = false
+                    analyzingIntent = false
+                    pendingInput = nil
+                    currentTask = nil
+                    if pausedForConfirm {
+                        stage = ""
+                        if handsFree {
+                            Task { @MainActor in self.listenIfReady() }
+                        }
+                    } else if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                        // Race-free auto-resume: if the app already returned to foreground while `runTurn`
+                        // was unwinding an `LLMError.interrupted`, resume right now.
+                        Task { @MainActor in self.resumeAfterBackground() }
                     }
-                } else if !AppActivity.shared.inBackground, interruptedTurn != nil {
-                    // Race-free auto-resume: if the app already returned to foreground while `runTurn`
-                    // was unwinding an `LLMError.interrupted`, resume right now.
-                    Task { @MainActor in self.resumeAfterBackground() }
                 }
             }
             if needsAIAnalysis {
                 let intent = await analyzeSingleTurn(input, in: a)
-                analyzingIntent = false
-                guard !Task.isCancelled else {
-                    restoredInput = input
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    analyzingIntent = false
+                }
+                guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) else {
+                    if Self.canRollbackAdventure(snapshotID: storyID, currentAdventureID: adventure?.id, taskGen: gen, currentGen: taskGeneration, hasActiveTask: currentTask != nil) {
+                        restoredInput = input
+                    }
                     return
                 }
                 lastTurnIntentNote = "ai:\(intent.confidence.rawValue)(\(intent.order.rawValue)) did=\(intent.hasDid) said=\(intent.hasSaid)"
@@ -1902,10 +1983,11 @@ final class StoryEngine {
                 turnInput = intent.engineInput
                 pendingInput = turnInput
             }
-            await runTurn(input: turnInput, hidden: false)
+            await runTurn(input: turnInput, hidden: false, taskGen: gen)
             // If a user-visible turn cancelled or rolled back without queuing an auto-resume,
             // log why and hand their message back to the composer so dictated text is never lost.
-            if let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
+            if Self.canRollbackAdventure(snapshotID: storyID, currentAdventureID: adventure?.id, taskGen: gen, currentGen: taskGeneration, hasActiveTask: currentTask != nil),
+               let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
                 if Task.isCancelled {
                     trace("FLAGGED", "Turn cancelled before reply — restored your message to the composer")
                 }
@@ -1924,7 +2006,7 @@ final class StoryEngine {
             system: nil,
             prompt: q,
             options: .init(
-                maxTokens: 150,
+                maxTokens: 280,
                 temperature: 0.05,
                 repetitionPenalty: 1.0,
                 grammar: JSONGrammar.turnIntent
@@ -1949,17 +2031,27 @@ final class StoryEngine {
         interruptedTurn = nil
         busy = true
         if !t.hidden { pendingInput = t.input }
+        taskGeneration &+= 1
+        let gen = taskGeneration
         currentTask = Task {
             defer {
-                busy = false
-                pendingInput = nil
-                if !AppActivity.shared.inBackground, interruptedTurn != nil {
-                    Task { @MainActor in self.resumeAfterBackground() }
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    busy = false
+                    pendingInput = nil
+                    currentTask = nil
+                    if !AppActivity.shared.inBackground, interruptedTurn != nil {
+                        Task { @MainActor in self.resumeAfterBackground() }
+                    }
                 }
             }
-            await runTurn(input: t.input, hidden: t.hidden, forceFinal: t.forceFinal)
-            if t.hidden { building = false; forge?.close() }
-            if !t.hidden, let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
+            await runTurn(input: t.input, hidden: t.hidden, forceFinal: t.forceFinal, taskGen: gen)
+            if t.hidden, Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                building = false
+                forge?.close()
+            }
+            if !t.hidden,
+               Self.canRollbackAdventure(snapshotID: storyID, currentAdventureID: adventure?.id, taskGen: gen, currentGen: taskGeneration, hasActiveTask: currentTask != nil),
+               let cur = adventure, cur.id == storyID, cur.transcript.count <= countBefore, interruptedTurn == nil {
                 restoredInput = t.input
             }
         }
@@ -1979,9 +2071,16 @@ final class StoryEngine {
         }
         adventure = a
         busy = true
+        taskGeneration &+= 1
+        let gen = taskGeneration
         currentTask = Task {
-            defer { busy = false }
-            await runTurn(input: "(The player wants to end the story now. Bring it to its ending in this reply.)", hidden: false, forceFinal: true)
+            defer {
+                if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                    busy = false
+                    currentTask = nil
+                }
+            }
+            await runTurn(input: "(The player wants to end the story now. Bring it to its ending in this reply.)", hidden: false, forceFinal: true, taskGen: gen)
         }
     }
 
@@ -2053,7 +2152,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-17-ai-polish-v63"
+    static let build = "build 2026-12-18-ai-polish-v64"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -3448,8 +3547,9 @@ final class StoryEngine {
     /// 3. Paint: the reply, from short rules, a premise and those cards.
     /// 4. File: while the reply is read aloud, one small call notes what it added; code keeps the
     ///    place, who is where and the clock itself. The next turn never waits long for it.
-    private func runTurn(input: String, hidden: Bool, forceFinal: Bool = false) async {
-        guard var a = adventure else { return }
+    private func runTurn(input: String, hidden: Bool, forceFinal: Bool = false, taskGen: Int? = nil) async {
+        let gen = taskGen ?? taskGeneration
+        guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: taskGeneration), var a = adventure else { return }
         partsThisTurn = hidden ? nil : pendingParts
         pendingParts = nil
         sayThenDoThisTurn = hidden ? false : pendingSayThenDo
@@ -3481,12 +3581,27 @@ final class StoryEngine {
                 group.cancelAll()
             }
             job.cancel()
-            memoryJob = nil
-            guard !Task.isCancelled else { return }
-            a = adventure ?? a
+            if Self.taskStillOwnsEngine(taskGen: gen, currentGen: taskGeneration) { memoryJob = nil }
+            guard !Task.isCancelled, Self.taskStillOwnsEngine(taskGen: gen, currentGen: taskGeneration),
+                  let currentAdv = adventure, currentAdv.id == a.id else { return }
+            a = currentAdv
             lap("waiting on the last rebuild")
         }
         let snapshot = a
+        func isCurrentTurn() -> Bool {
+            !Task.isCancelled && Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) && self.adventure?.id == snapshot.id
+        }
+        func rollbackIfOwned() {
+            if Self.canRollbackAdventure(
+                snapshotID: snapshot.id,
+                currentAdventureID: self.adventure?.id,
+                taskGen: gen,
+                currentGen: self.taskGeneration,
+                hasActiveTask: self.currentTask != nil
+            ) {
+                self.adventure = snapshot
+            }
+        }
         placeBeforeTurn = a.location
         skippedThisTurn = false
         lastRead = ""
@@ -3517,8 +3632,8 @@ final class StoryEngine {
             if !a.things.isEmpty { told.append("NAMED HERE: " + a.things.prefix(8).joined(separator: "; ")) }
             adventure = a
             await furnishRoom(story: told.joined(separator: "\n"))
-            guard !Task.isCancelled else { return }
-            if let drawn = adventure { a = drawn }
+            guard isCurrentTurn() else { rollbackIfOwned(); return }
+            if let drawn = adventure, drawn.id == snapshot.id { a = drawn }
             // What each person wears, from their card, goes on them on the map.
             if var r = a.room, let i = a.rooms.firstIndex(where: { $0.id == r.id }) {
                 for (j, t) in r.things.enumerated() where t.isPerson {
@@ -3672,7 +3787,7 @@ final class StoryEngine {
             stage = "Reading your turn"
             lapFrom = Date()
             var decision = await routeTurn(a, input: input, parts: partsThisTurn, lastReply: lastGMBefore)
-            guard !Task.isCancelled else { adventure = snapshot; return }
+            guard isCurrentTurn() else { rollbackIfOwned(); return }
             lap("route")
 
             var r = PlayerRead()
@@ -3714,7 +3829,7 @@ final class StoryEngine {
                         options: .init(maxTokens: 170, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.plausibility)
                     )) ?? ""
                     noteQ("turn", "Does this exist in the world?", praw, since: p0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     let pres = TurnRouter.parsePlausibility(praw)
                     if pres.verdict == .contradicts {
                         let truth = pres.pushback.isEmpty
@@ -3739,7 +3854,7 @@ final class StoryEngine {
                 // 1a. Name / Introduction specialist (0 ms unless tagged).
                 if d.extras.contains(.name) {
                     let na = await resolveNameAction(input: input)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     nameAskThisTurn = na.kind
                     if na.kind == .selfIntro { introduced = true }
                     if !na.playerName.isEmpty, a.playerName.isEmpty {
@@ -3753,7 +3868,7 @@ final class StoryEngine {
                 // 1b. Time / Weather specialist (0 ms unless tagged).
                 if d.extras.contains(.timeWeather) {
                     let tw = await resolveTimeWeather(input: input)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     if let c = a.clock, Continuity.laterBy(input, clock: c) == nil, Continuity.statedTime(input, near: c) == nil,
                        tw.skipsHours > 0, tw.skipsHours <= 72 {
                         let jumped = c + tw.skipsHours * 60
@@ -3777,7 +3892,7 @@ final class StoryEngine {
                 // 1c. Cast event specialist (0 ms unless tagged).
                 if d.extras.contains(.castEvent) {
                     let ca = await resolveCastAction(a, input: input)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     castActionThisTurn = ca
                     if !ca.joiningExisting.isEmpty {
                         returnersThisTurn = ca.joiningExisting
@@ -3805,7 +3920,7 @@ final class StoryEngine {
                     stage = "Checking items"
                     lapFrom = Date()
                     let itemAct = await resolveItemAction(a, input: input, lastReply: lastGMBefore)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     lap("items")
                     switch itemAct.kind {
                     case .none:
@@ -3820,7 +3935,7 @@ final class StoryEngine {
                         let raw = (try? await llm.complete(system: nil, prompt: q,
                                                            options: .init(maxTokens: 50, temperature: 0.2, repetitionPenalty: 1.1, grammar: JSONGrammar.yesNo("can", then: "missing", chars: 60)))) ?? ""
                         noteQ("turn", "Could you do that?", raw, since: q0)
-                        guard !Task.isCancelled else { adventure = snapshot; return }
+                        guard isCurrentTurn() else { rollbackIfOwned(); return }
                         lap("could you do that")
                         let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
                         let can: String = (m["can"] as? String) ?? "yes"
@@ -3931,7 +4046,7 @@ final class StoryEngine {
             if leaversThisTurn.isEmpty, !a.location.isEmpty, routedThisTurn?.move == .leaveRoom {
                 stage = "Deciding the next scene"
                 transition = await decideSceneTransition(a, read: read, input: input, parts: partsThisTurn)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 // Evaluate deterministic standing exit rules (e.g., a guard blocking a doorway without a pass)
                 // BEFORE moving the player out of the room.
                 if var tr = transition, tr.mode != .stay {
@@ -4162,7 +4277,7 @@ final class StoryEngine {
                                   hintIndoors: arrivedHintIndoors,
                                   arrivingPeople: departingPeople,
                                   arrivedCompanions: arrivedCompanionKeys)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 if let drawn = adventure { a = drawn }
                 if let r = a.room, r.name.caseInsensitiveCompare(a.location) == .orderedSame {
                     roomDrawnBeforeReply = r.id
@@ -4186,7 +4301,7 @@ final class StoryEngine {
                 stage = "Catching up on " + a.location
                 lapFrom = Date()
                 let changes = await catchUp(&a, turns: gap, minutes: awayMinutes, then: seenClock)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 lap("catching up")
                 if !changes.isEmpty {
                     extra.append("SINCE YOU WERE LAST HERE: " + changes.joined(separator: " "))
@@ -4205,7 +4320,7 @@ final class StoryEngine {
                                                    options: .init(maxTokens: 70, temperature: 0.2, repetitionPenalty: 1.1,
                                                                   grammar: JSONGrammar.yesNo("new", then: "name", 30, and: "role", 60)))) ?? ""
                 noteQ("turn", "Is someone new coming in?", raw, since: q0)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 lap("someone new")
                 let m = JSONExtract.object(raw) ?? Self.salvageJSON(raw)
                 var came: String? = nil
@@ -4303,7 +4418,7 @@ final class StoryEngine {
                 stage = "Arranging the room"
                 lapFrom = Date()
                 if let arr = await planRoomArrangement(a, input: input, read: read, lastReply: lastGMBefore) {
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     let applied = Self.applyRoomArrangement(&a, arr, targetName: read?.to ?? "")
                     arrangedByAI = true
                     if applied.changed {
@@ -4364,7 +4479,7 @@ final class StoryEngine {
                                                    options: .init(maxTokens: 12 + items.count * 9, temperature: 0.1, repetitionPenalty: 1.0,
                                                                   grammar: JSONGrammar.gate(count: items.count)))) ?? ""
                 noteQ("turn", "Which cards does the reply need? (yes/no pass)", raw, since: q0)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 let m: [String: Any] = Fovea.parseGateAnswer(raw)
                 keep = Fovea.chosen(items, answer: m, input: input)
                 gateLog = ask + " " + raw
@@ -4437,7 +4552,7 @@ final class StoryEngine {
             let preMovePos = a.room?.player.map { Cell(x: $0.x, y: $0.y) }
             let preMoveSpot = a.spot
             let plan = await planMoment(&a, input: input, to: read?.to ?? "", pre: read?.plan ?? [:], arrangedByAI: arrangedByAI, arrangedCompanions: arrangedCompanions)
-            guard !Task.isCancelled else { adventure = snapshot; return }
+            guard isCurrentTurn() else { rollbackIfOwned(); return }
             let postMovePos = a.room?.player.map { Cell(x: $0.x, y: $0.y) }
             if preMovePos != postMovePos || preMoveSpot != a.spot {
                 // Prune any stale pre-move location & nearby-object cards if planMoment moved someone.
@@ -4469,7 +4584,7 @@ final class StoryEngine {
             if !arrivedNow, shouldInquire {
                 lapFrom = Date()
                 inquiryResult = await runInquiry(a, input: input, partner: partnerNow)
-                guard !Task.isCancelled else { adventure = snapshot; return }
+                guard isCurrentTurn() else { rollbackIfOwned(); return }
                 inquiryRanThisTurn = true
                 inquiryAskedPartnerLife = inquiryResult.askedPartnerLife
                 inquiryAskedAboutOthers = inquiryResult.askedAboutOthers
@@ -4567,7 +4682,7 @@ final class StoryEngine {
                             options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.collaborationCheck)
                         )) ?? ""
                         noteQ("turn", "Did you trigger \(localPole.title)?", craw, since: cq0)
-                        guard !Task.isCancelled else { adventure = snapshot; return }
+                        guard isCurrentTurn() else { rollbackIfOwned(); return }
                         if CaseBoard.parseCollaboration(craw), let resolvedPole = board.discover(id: localPole.id) {
                             if !specialist.isEmpty { polePartner = specialist }
                             freshlyUnlocked.append(resolvedPole)
@@ -4629,7 +4744,7 @@ final class StoryEngine {
                         options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.confrontationCheck)
                     )) ?? ""
                     noteQ("turn", "Did you ask about \(candidate.title)?", raw, since: q0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     if CaseBoard.parseConfrontation(raw), let unlocked = board.discover(id: candidate.id) {
                         freshlyUnlocked.append(unlocked)
                     }
@@ -4657,7 +4772,7 @@ final class StoryEngine {
                         options: .init(maxTokens: 120, temperature: 0.05, repetitionPenalty: 1.0, grammar: JSONGrammar.finaleCheck)
                     )) ?? ""
                     noteQ("turn", "Are you triggering the mission finale?", fraw, since: fq0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     if CaseBoard.parseFinaleCommand(fraw) {
                         if board.isReadyForFinale || board.warnedEarlyAction {
                             executingFinaleThisTurn = true
@@ -4836,7 +4951,7 @@ final class StoryEngine {
                     let raw = (try? await llm.complete(system: nil, prompt: q, options: .init(maxTokens: 120, temperature: 0.6, repetitionPenalty: 1.1,
                                                                                          grammar: JSONGrammar.strings("steps", max: 3, chars: 90)))) ?? ""
                     noteQ("plan", "What goes on here?", raw, since: q0)
-                    guard !Task.isCancelled else { adventure = snapshot; return }
+                    guard isCurrentTurn() else { rollbackIfOwned(); return }
                     let steps = (((JSONExtract.object(raw) ?? Self.salvageJSON(raw))["steps"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { $0.count > 8 && !Self.echoesPrompt($0) }
                         .filter { $0.range(of: #"(?i)\b(the player|you|your)\b"#, options: .regularExpression) == nil }
@@ -5117,19 +5232,27 @@ final class StoryEngine {
             } catch LLMError.interrupted {
                 interrupted = true
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                if !Task.isCancelled, isCurrentTurn() { self.error = error.localizedDescription }
             }
             presence = f
         }
         if interrupted || (reply.isEmpty && AppActivity.shared.inBackground) {
-            narrator.stop()
-            ComputerSounds.shared.stopHum()
-            stage = ""
-            thinkingSince = nil
-            streaming = ""
-            adventure = snapshot
-            interruptedTurn = (input, hidden, forceFinal)
-            trace("FLAGGED", "Turn interrupted (app left foreground) — queued to resume automatically")
+            if isCurrentTurn() {
+                narrator.stop()
+                ComputerSounds.shared.stopHum()
+                stage = ""
+                thinkingSince = nil
+                streaming = ""
+                rollbackIfOwned()
+                interruptedTurn = (input, hidden, forceFinal)
+                trace("FLAGGED", "Turn interrupted (app left foreground) — queued to resume automatically")
+            } else {
+                rollbackIfOwned()
+            }
+            return
+        }
+        guard isCurrentTurn() else {
+            rollbackIfOwned()
             return
         }
         if !shouldNarrate { ComputerSounds.shared.stopHum() }
@@ -5142,11 +5265,13 @@ final class StoryEngine {
         if !nameTold(a), !a.cast.contains(where: \.known) { reply = Self.dropName(a.playerName, from: reply) }
         reply = Self.dropNameFromNarration(a.playerName, from: reply)
         reply = VoiceCast.repairQuotes(reply)
-        guard !reply.isEmpty, !Task.isCancelled else {
+        guard !reply.isEmpty, isCurrentTurn() else {
             let reason = Task.isCancelled ? "cancelled" : (self.error.map { "error: \($0)" } ?? "empty reply")
-            trace("FLAGGED", "Turn rolled back (\(reason))")
-            streaming = ""
-            adventure = snapshot
+            if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) {
+                trace("FLAGGED", "Turn rolled back (\(reason))")
+                streaming = ""
+            }
+            rollbackIfOwned()
             return
         }
         if let now = adventure, now.id == a.id { a.takeMemory(from: now) }
@@ -5174,9 +5299,9 @@ final class StoryEngine {
             let finalNeedsVoiceAttr = needsMultiNPCVoicePass || (VoiceCast.enabled && Self.hasExternalVoiceCue(in: remainingReply))
             if finalNeedsVoiceAttr, !remainingReply.isEmpty {
                 let allSpeakers = await attributeQuoteSpeakers(reply: reply, adventure: a, defaultSpeaker: defaultVoiceSpeaker)
-                guard !Task.isCancelled else {
-                    streaming = ""
-                    adventure = snapshot
+                guard isCurrentTurn() else {
+                    if Self.taskStillOwnsEngine(taskGen: gen, currentGen: self.taskGeneration) { streaming = "" }
+                    rollbackIfOwned()
                     return
                 }
                 let streamedPrefix = finalParas.prefix(min(streamedParaCount, finalParas.count)).joined(separator: "\n\n")
@@ -5321,6 +5446,10 @@ final class StoryEngine {
                 a.lore[k].said.append("turn \(a.playerTurns): " + lines.joined(separator: " … "))
                 if a.lore[k].said.count > 60 { a.lore[k].said.removeFirst(a.lore[k].said.count - 60) }
             }
+        }
+        guard isCurrentTurn() else {
+            rollbackIfOwned()
+            return
         }
         streaming = ""
         if a.left == 0 && !hidden { a.ended = true }

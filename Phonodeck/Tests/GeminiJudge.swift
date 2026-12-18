@@ -95,7 +95,7 @@ enum GeminiJudge {
                 - Write every turn as one natural single-box message mixing actions and speech cleanly (no *asterisks* or separate fields).
                 - You are curious, observant, and unhurried. Never rush through rooms.
                 - Pick up, inspect, or ask to read interesting objects listed under OBJECTS IN ROOM (especially plaques, bottles, notes, crystals, instruments).
-                - After uncovering a discovery in a room, linger 1–2 extra turns to react emotionally, ask personal follow-up questions, or share a quiet moment before moving on.
+                - After uncovering a discovery in a room, linger 1–2 extra turns to react emotionally, ask personal follow-up questions, or share a quiet moment—then actually move on to one of OTHER ROOMS (especially where a character invited you or something awaits) rather than camping in the starting room for 4+ turns.
                 - Around turns 6–12, explicitly test long-term memory by bringing up an earlier confession, promise, or shared moment from a previous room (e.g., "Remember what you told me earlier?").
                 """
             case .offScriptDetour:
@@ -593,7 +593,7 @@ enum GeminiJudge {
             model: model,
             prompt: prompt,
             jsonMode: true,
-            maxOutputTokens: 260,
+            maxOutputTokens: 420,
             temperature: 0.55,
             thinkingBudget: 0,
             timeoutInterval: 35
@@ -602,13 +602,28 @@ enum GeminiJudge {
         return parseAutonomousMove(text)
     }
 
+    /// Trims an incomplete trailing clause (e.g. `"the only thing is"`) back to the last complete
+    /// sentence boundary when `parseAutonomousMove` had to salvage truncated JSON.
+    static func trimTruncatedTail(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if let last = trimmed.last, ".!?\"”’…".contains(last) { return trimmed }
+        if let range = trimmed.range(of: #"[.!?]["”’]?(?=\s+\S|$)"#, options: [.regularExpression, .backwards]) {
+            let cut = String(trimmed[..<range.upperBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if cut.count >= 12 { return cut }
+        }
+        return trimmed
+    }
+
     @MainActor
     static func parseAutonomousMove(_ raw: String) -> AutonomousMove? {
         let stripped = raw
             .replacingOccurrences(of: #"^```(?:json)?\s*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\s*```$"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let obj = JSONExtract.object(stripped) ?? {
+        let exactObj = JSONExtract.object(stripped)
+        let wasSalvaged = (exactObj == nil)
+        let obj = exactObj ?? {
             let s = StoryEngine.salvageJSON(stripped)
             return s.isEmpty ? nil : s
         }()
@@ -630,9 +645,10 @@ enum GeminiJudge {
         }()
 
         let reason = JSONExtract.text(m["reason"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let did = JSONExtract.text(m["do"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let didRaw = JSONExtract.text(m["do"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let sayRaw = JSONExtract.text(m["say"] ?? m["input"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let said = sayRaw
+        let did = wasSalvaged ? trimTruncatedTail(didRaw) : didRaw
+        let said = wasSalvaged ? trimTruncatedTail(sayRaw) : sayRaw
         let shouldAbort = abortRaw || quality == .broken
 
         if !shouldAbort && did.isEmpty && said.isEmpty { return nil }

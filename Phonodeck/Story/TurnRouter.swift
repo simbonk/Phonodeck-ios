@@ -416,8 +416,8 @@ enum TurnRouter {
         }
 
         let low = trimmed.lowercased()
-        let firstPersonPhysicalPat = #"(?i)\bi\s+(?:walk|step|head|go|return|hurry|duck|run|stride|rush|slip|turn|sit|stand|rise|drop|toss|gesture|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|hold|wave|point)\b"#
-        let physicalIntentPat = #"(?i)\b(?:i|i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|let['’]?s|lets|we|we['’]?re|we['’]?ll|we\s+should|we\s+can)\s+(?:just\s+|quickly\s+|quietly\s+|slowly\s+|going\s+to\s+|gonna\s+|about\s+to\s+|want\s+to\s+|wanna\s+|need\s+to\s+)?(?:walk|walking|step|stepping|head|heading|go|going|return|returning|hurry|hurrying|duck|ducking|run|running|stride|striding|rush|rushing|slip|slipping|turn|turning|sit|sitting|stand|standing|rise|rising|drop|dropping|toss|tossing|gesture|gesturing|pick\s+up|picking\s+up|grab|grabbing|take|taking|hand|handing|give|giving|put|putting|set|setting|place|placing|open|opening|close|closing|look\s+at|looking\s+at|look\s+around|looking\s+around|glance|examine|inspect|read|reading|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|leaving|exit|enter|follow|following|climb|move|moving|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|checking|hold|holding|wave|point|bring|carry|show|visit)\b"#
+        let firstPersonPhysicalPat = #"(?i)\bi\s+(?:walk|step|head|go|return|hurry|duck|run|stride|rush|slip|turn|sit|stand|rise|drop|toss|gesture|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|grin|frown|sigh|exhale|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|hold|wave|point|offer|rest|trace|brush|rub|fold|raise|lift|tilt|pat|slide|adjust|straighten|settle|wipe|chuckle|clear\s+my\s+throat|let\s+out)\b"#
+        let physicalIntentPat = #"(?i)\b(?:i|i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|let['’]?s|lets|we|we['’]?re|we['’]?ll|we\s+should|we\s+can)\s+(?:just\s+|quickly\s+|quietly\s+|slowly\s+|gently\s+|lightly\s+|softly\s+|briefly\s+|going\s+to\s+|gonna\s+|about\s+to\s+|want\s+to\s+|wanna\s+|need\s+to\s+)?(?:walk|walking|step|stepping|head|heading|go|going|return|returning|hurry|hurrying|duck|ducking|run|running|stride|striding|rush|rushing|slip|slipping|turn|turning|sit|sitting|stand|standing|rise|rising|drop|dropping|toss|tossing|gesture|gesturing|pick\s+up|picking\s+up|grab|grabbing|take|taking|hand|handing|give|giving|put|putting|set|setting|place|placing|open|opening|close|closing|look\s+at|looking\s+at|look\s+around|looking\s+around|glance|examine|inspect|read|reading|knock|radio|hail|nod|shrug|smile|grin|frown|sigh|exhale|lean|reach|leave|leaving|exit|enter|follow|following|climb|move|moving|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|checking|hold|holding|wave|point|bring|carry|show|visit|offer|rest|resting|trace|tracing|brush|rub|fold|raise|lift|tilt|pat|slide|adjust|straighten|settle|wipe)\b"#
         let hasFirstPersonPhysical = low.range(of: firstPersonPhysicalPat, options: .regularExpression) != nil
         let hasPhysicalIntent = hasFirstPersonPhysical || low.range(of: physicalIntentPat, options: .regularExpression) != nil
         let ambiguousIntentPrefix = #"(?i)^(?:i['’]?m|i\s+am|i['’]?ll|i\s+will|i['’]?d|i\s+would|i\s+want|i\s+need|i\s+should|i\s+think|let['’]?s|lets|we\s+should|we\s+can|we['’]?ll)\b"#
@@ -427,7 +427,7 @@ enum TurnRouter {
         //    Multi-sentence lines ("I walk over to Mensah. Bring the core online.") escalate to AI so spoken commands are never swallowed.
         let hasMultipleSentences = trimmed.range(of: #"[.!]\s+\S"#, options: .regularExpression) != nil
         if !startsAmbiguous, !trimmed.contains("?"), !hasMultipleSentences,
-           low.range(of: #"^i\s+(?:walk|step|head|go|return|hurry|duck|run|stride|rush|slip|turn|sit|stand|rise|drop|toss|gesture|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|sigh|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check)\b"#, options: .regularExpression) != nil {
+           low.range(of: #"^i\s+(?:walk|step|head|go|return|hurry|duck|run|stride|rush|slip|turn|sit|stand|rise|drop|toss|gesture|pick\s+up|grab|take|hand|give|put|set|place|open|close|look|glance|gaze|stare|examine|inspect|read|knock|radio|hail|nod|shrug|smile|grin|frown|sigh|exhale|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|sip|drink|touch|tap|press|pull|push|check|rest|trace|brush|rub|fold|raise|lift|tilt|pat|slide|adjust|straighten|settle|wipe)\b"#, options: .regularExpression) != nil {
             let speechCuePat = #"(?i)\b(?:say|saying|said|ask|asking|asked|tell|telling|told|reply|whisper|murmur|call\s+out|shout|greet|thank|explain|introduce|hello|hi|hey|good\s+morning|good\s+evening|goodnight|goodbye|please|sorry|excuse\s+me|yes|no|okay|ok|alright|sure)\b"#
             if low.range(of: speechCuePat, options: .regularExpression) == nil {
                 return ParsedTurnIntent(raw: trimmed, did: trimmed, said: "", order: .doThenSay, confidence: .high, reason: "Pure physical action", usedAI: false)
@@ -442,11 +442,17 @@ enum TurnRouter {
         }
 
         // 4. Clearly pure speech: zero physical action / movement verbs anywhere in the line,
-        //    and not starting with a bare imperative physical command ("Walk to...", "Look at...").
+        //    and not starting with a bare imperative physical command ("Walk to...", "Look at...")
+        //    or a multi-sentence first-person narration opener ("I <action verb> ... . <dialogue>").
         if !hasPhysicalIntent {
             let imperativePhysicalStart = #"(?i)^(?:walk|step|head|go|turn|sit|stand|pick|grab|take|hand|give|put|set|place|open|close|look|examine|inspect|read|knock|radio|hail|nod|shrug|lean|reach|leave|exit|enter|follow|climb|move|cross|approach|pour|touch|tap|press|pull|push|check)\b"#
             let startsImperativePhysical = low.range(of: imperativePhysicalStart, options: .regularExpression) != nil
-            if !startsImperativePhysical {
+            let startsMultiSentenceFirstPersonAction: Bool = {
+                guard hasMultipleSentences, low.hasPrefix("i ") else { return false }
+                let pureConversationalFirstVerb = #"^i\s+(?:am|have|had|got|was|were|think|feel|know|want|wonder|remember|believe|hope|agree|mean|say|ask|tell|love|like|prefer|need|can|could|will|would|should|may|might|must|do|did|don['’]?t|can['’]?t|won['’]?t|guess|suppose|imagine|understand|appreciate|regret|apologize|promise|swear|wish|doubt|hear|see|just|really|only|also|still|never|always|already)\b"#
+                return low.range(of: pureConversationalFirstVerb, options: .regularExpression) == nil
+            }()
+            if !startsImperativePhysical && !startsMultiSentenceFirstPersonAction {
                 return ParsedTurnIntent(raw: trimmed, did: "", said: trimmed, order: .doThenSay, confidence: .high, reason: "Conversational speech", usedAI: false)
             }
         }

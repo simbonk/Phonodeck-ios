@@ -69,8 +69,10 @@ final class LLMService {
 
     /// Loads the storyteller, waiting its turn for the GPU.
     func load() async throws {
+        try Task.checkCancellation()
         await MLXGate.shared.acquire()
         do {
+            try Task.checkCancellation()
             if let e = store.language, e.isGGUF { _ = try await ensureLlama(e) } else { _ = try await ensureLoaded() }
             await MLXGate.shared.release()
         } catch {
@@ -182,11 +184,13 @@ final class LLMService {
     func stream(system: String?, history: [ChatTurn], options: Options = .init()) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
+                guard !Task.isCancelled else { continuation.finish(); return }
                 self.busy = true
                 defer { self.busy = false }
                 await MLXGate.shared.acquire()
                 do {
                     defer { Task { await MLXGate.shared.release() } }
+                    guard !Task.isCancelled else { continuation.finish(); return }
                     if let entry = self.store.language, entry.isGGUF {
                         try await self.streamLlama(entry, system: system, history: history, options: options, into: continuation)
                         continuation.finish()

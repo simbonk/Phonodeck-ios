@@ -205,6 +205,8 @@ final class TestRunner {
         for (i, e) in orderedExperiences.enumerated() {
             var tries = 0
             while tries < 3, !Task.isCancelled, Date() < stopAt {
+                await waitForForeground()
+                guard !Task.isCancelled, Date() < stopAt else { break }
                 tries += 1
                 let mode = usePrebuilt ? "Loading prebuilt" : "Building baseline"
                 status = "\(mode) \(i + 1) of \(orderedExperiences.count): \(e.title)" + (tries > 1 ? " (try \(tries))" : "")
@@ -212,6 +214,7 @@ final class TestRunner {
                 engine.create(e, player: PlayerDetails(name: "", age: 0, gender: "Male", interest: "Females"), usePrebuilt: usePrebuilt)
                 let ok = await waitIdle(limit: 1200)
                 await engine.settle()
+                guard !Task.isCancelled else { break }
                 guard ok, let a = engine.adventure, a.transcript.contains(where: { $0.role == .gm }) else {
                     record(Result(block: 0, turn: 0, story: short(e.title), scenario: "build", check: "build-finished", step: "Build the world",
                                   expected: "the opening is told", got: engine.error ?? "it did not finish", evidence: "", pass: false))
@@ -533,6 +536,8 @@ final class TestRunner {
         var retiredEarly = false
         var lastInputForGemini = ""
         var consecutiveMinorIssues = 0
+        var lastRoomID = base.roomID
+        var turnsInRoom = 0
 
         for turnIdx in 1...totalTurns {
             guard !Task.isCancelled, Date() < stopAt else { break }
@@ -547,7 +552,7 @@ final class TestRunner {
                     break
                 }
                 status = "Block \(blocks) (\(activePersona.label) · \(geminiCallsUsed + 1)/\(callCap)) · turn \(turnIdx)/\(totalTurns): \(base.setup.title)"
-                let gMove = await requestGeminiPlayerMove(turnInSession: turnIdx, lastInput: lastInputForGemini, persona: activePersona)
+                let gMove = await requestGeminiPlayerMove(turnInSession: turnIdx, lastInput: lastInputForGemini, persona: activePersona, turnsInRoom: turnsInRoom)
                 if Task.isCancelled { break }
                 if let move = gMove {
                     if turnIdx > 1 && move.quality == .minorIssue {
@@ -608,6 +613,14 @@ final class TestRunner {
             let outcome = await play(d, s, checks: [], scenario: arcTag, ctx: ctx, block: blocks, singleBoxInput: singleBoxRaw)
             lastInputForGemini = singleBoxRaw ?? Self.formatSingleBoxTurn(did: d, said: s)
             played += 1
+            if let curRoom = engine.adventure?.roomID {
+                if curRoom == lastRoomID {
+                    turnsInRoom += 1
+                } else {
+                    lastRoomID = curRoom
+                    turnsInRoom = 1
+                }
+            }
             secsList.append(outcome.seconds)
             qsList.append(outcome.questions)
             if !outcome.voiceXRay.isEmpty { voiceSamples.append("t\(played): \(outcome.voiceXRay)") }
@@ -688,7 +701,8 @@ final class TestRunner {
     private func requestGeminiPlayerMove(
         turnInSession: Int,
         lastInput: String,
-        persona: GeminiJudge.PlaytestPersona
+        persona: GeminiJudge.PlaytestPersona,
+        turnsInRoom: Int = 0
     ) async -> GeminiJudge.AutonomousMove? {
         guard let a = engine.adventure else { return nil }
         let lastReply = a.transcript.last { $0.role == .gm }?.text ?? ""
@@ -725,7 +739,10 @@ final class TestRunner {
             if b.resolved { return "Mission complete! Enjoy 1 epilogue turn celebrating—or invite someone to a new spot like the galley or village square." }
             if b.isReadyForFinale { return "All key reports are in (\(b.discoveredCount)/\(b.clues.count)). Give a clear final command now to complete the mission." }
             if persona.withholdsLeadHint {
-                return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective). Discover what's needed naturally through conversation and inspecting objects."
+                let lingerNudge = (turnsInRoom >= 3 && !exitList.isEmpty)
+                    ? " You have spent \(turnsInRoom) turns in \(a.location); move on to one of OTHER ROOMS now so you explore the rest of the world."
+                    : ""
+                return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective). Discover what's needed naturally through conversation and inspecting objects." + lingerNudge
             }
             let nextStep = b.nextStepLead(in: a, from: a.location)
             return "Guided mission (\(b.discoveredCount)/\(b.clues.count) steps done). Goal: \(b.objective)"
@@ -850,12 +867,38 @@ final class TestRunner {
         return lines.joined(separator: "\n")
     }
 
-    /// Waits until the engine is free (or `limit` seconds pass, when it is stopped).
+    /// Waits quietly while iOS has the app inactive/backgrounded (when Metal GPU work is forbidden),
+    /// so overnight tests pause instead of firing doomed builds/turns that fail in a cascade.
+    private func waitForForeground() async {
+        while AppActivity.shared.inBackground, !Task.isCancelled, Date() < stopAt {
+            status = "Paused while Phonodeck is in the background…"
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// Waits until the engine is free (or `limit` active foreground seconds pass, when it is stopped).
+    /// Background/suspended time does not count against `limit`, and any turn interrupted by leaving
+    /// the foreground is allowed to auto-resume cleanly once Phonodeck returns to `.active`.
     private func waitIdle(limit: Double) async -> Bool {
-        let t0 = Date()
-        while engine.busy || engine.building {
+        var activeSecs = 0.0
+        var lastTick = Date()
+        while engine.busy || engine.building || AppActivity.shared.inBackground || engine.hasInterruptedTurn {
             if Task.isCancelled { engine.stopAll(); return false }
-            if Date().timeIntervalSince(t0) > limit { engine.stopAll(); return false }
+            let now = Date()
+            if AppActivity.shared.inBackground {
+                status = "Paused while Phonodeck is in the background…"
+                lastTick = now
+                if now >= stopAt { engine.stopAll(); return false }
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            if engine.hasInterruptedTurn && !engine.busy {
+                engine.resumeAfterBackground()
+            }
+            let dt = min(2.0, max(0.0, now.timeIntervalSince(lastTick)))
+            activeSecs += dt
+            lastTick = now
+            if activeSecs > limit { engine.stopAll(); return false }
             try? await Task.sleep(for: .milliseconds(400))
         }
         return true
@@ -923,7 +966,8 @@ final class TestRunner {
     /// `hardAbort` is true only when the engine timed out or corrupted the map.
     @discardableResult
     private func play(_ did: String, _ said: String, checks: [String], scenario: String, ctx: Context, block: Int, singleBoxInput: String? = nil) async -> TurnOutcome {
-        guard let before = engine.adventure else {
+        await waitForForeground()
+        guard !Task.isCancelled, let before = engine.adventure else {
             return TurnOutcome(passed: true, hardAbort: false, wrongRoom: false, seconds: 0, questions: 0, failedChecks: [], transcriptBlock: "")
         }
         let d = did.trimmingCharacters(in: .whitespaces), s = said.trimmingCharacters(in: .whitespaces)
