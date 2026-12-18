@@ -210,7 +210,7 @@ final class Narrator: NSObject {
 
     // MARK: Audio session
 
-    static func configureSession() {
+    static func configureSession(forceActivate: Bool = false) {
         let s = AVAudioSession.sharedInstance()
         let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers]
         // Setting the category again while speech is playing can make iOS rebuild the audio route,
@@ -219,12 +219,14 @@ final class Narrator: NSObject {
             try? s.setCategory(.playAndRecord, mode: .default, options: options)
         }
         // Activating an already active session makes iOS renegotiate the output, which over
-        // Bluetooth (AirPods) is heard as the speech flaking out. Only activate when it isn't.
-        guard !sessionActive else { return }
+        // Bluetooth (AirPods) is heard as the speech flaking out. Only activate when it isn't
+        // (unless a caller explicitly needs to recover an unready input route).
+        guard forceActivate || !sessionActive else { return }
         do {
             try s.setActive(true)
             sessionActive = true
         } catch {
+            sessionActive = false
             NSLog("Phonodeck audio session didn't start: %@", error.localizedDescription)
         }
     }

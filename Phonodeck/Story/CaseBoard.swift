@@ -164,6 +164,9 @@ struct CaseClue: Codable, Hashable, Identifiable {
     /// (e.g. "I check the console." or Inquiry matching `bio-telemetry console`).
     func matchesObjectInspection(in input: String, inspectedObjects: [String]) -> Bool {
         guard !objectKeywords.isEmpty else { return false }
+        // Person-held action/order poles (e.g. "Order the first full-power intermix") must never
+        // auto-fire just because the player glanced at the core or console before giving the order.
+        if sourceKind == .person, CaseBoard.isActionOrderTrigger(trigger) { return false }
         for obj in inspectedObjects {
             let lowObj = obj.lowercased()
             if objectKeywords.contains(where: { lowObj.contains($0.lowercased()) }) {
@@ -559,14 +562,14 @@ struct CaseBoard: Codable, Hashable {
             return out
         }
 
-        // 1. Newly uncovered discovery (stall-proof, complete, in spoken quotes; second-person narration only!).
+        // 1. Newly uncovered discovery (stall-proof, complete, natural prose + real character speech; second-person narration only!).
         if !newlyUnlocked.isEmpty {
             for c in newlyUnlocked {
                 if c.sourceKind != .person {
                     let objLabel = c.sourceName.isEmpty ? "the object here" : c.sourceName
-                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Reveal ALL of these concrete facts RIGHT NOW through \(objLabel) (direct playback, readout, or close inspection—it works immediately; NEVER stall with 'loading', 'handshake pending', 'needs a signature', or 'stand by', NEVER invent extra prerequisites, and narrate in second person 'you', NEVER 'I' outside quotes).")
+                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Play out ALL of this discovery RIGHT NOW through \(objLabel) and the people present (direct playback, readout, close inspection, and each character's own spoken reaction—it works immediately; narrate physical details in second-person prose 'you', NEVER 'I' outside quotes, and NEVER have a character recite stage directions verbatim inside quotes; NEVER stall with 'loading', 'handshake pending', 'needs a signature', or 'stand by', and NEVER invent extra prerequisites).")
                 } else {
-                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Have \(who) state ALL of these concrete facts aloud in spoken quotes RIGHT NOW in this reply, before riffing on anything else (the scan/work is ALREADY DONE—NEVER stall with 'not decoded yet', 'in thirty seconds', 'please stand by', 'running it now', or 'wait for readings to clear', and narrate in second person 'you', NEVER 'I' outside quotes).")
+                    out.append("DISCOVERY UNLOCKED (\(c.title) — PRIORITY #1 THIS TURN): \(c.detail) — Play out ALL of this breakthrough RIGHT NOW in this reply, before riffing on anything else: narrate any physical events or actions naturally in second-person prose ('you', NEVER 'I' outside quotes), and let \(who) (and any other named character in the beat) speak their own real words, findings, or confessions aloud in natural spoken quotes—NEVER have a character recite stage directions or narrate another person's actions verbatim inside quotes! Everything happens and completes immediately right now—NEVER stall with 'not decoded yet', 'in thirty seconds', 'please stand by', 'running it now', or 'wait for readings to clear'.")
                 }
             }
         }
@@ -724,6 +727,24 @@ struct CaseBoard: Codable, Hashable {
         return true
     }
 
+    /// True when a pole's trigger specifically requires giving an order, authorization, or direct
+    /// activation (e.g. "Order the first full-power intermix...") rather than asking a general
+    /// status/options/briefing question.
+    static func isActionOrderTrigger(_ trigger: String) -> Bool {
+        let t = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        let startsWithOrder = t.range(
+            of: #"(?i)^(order|command|authorize|activate|engage|ignite|fire|launch|give\s+the\s+(order|word|command))\b"#,
+            options: .regularExpression
+        ) != nil
+        guard startsWithOrder else { return false }
+        let allowsInquiry = t.range(
+            of: #"(?i)\bor\s+ask\b|\bask\s+(?:\w+\s+)?(?:for\s+options|about\s+the\s+situation|what\s+failed|what\s+to\s+do|how\s+to|who\s+is)\b"#,
+            options: .regularExpression
+        ) != nil
+        return !allowsInquiry
+    }
+
     /// Clean 1-question trigger check: did the player do or ask something that uncovers this plot point's hidden discovery?
     /// Separates physical arrival/action from spoken dialogue so combined "walk in + ask specialist" turns
     /// evaluate the player's actual question/request to `partner` instead of tripping on the walking prefix.
@@ -741,6 +762,7 @@ struct CaseBoard: Codable, Hashable {
         let topic = clue.trigger.isEmpty ? clue.title : clue.trigger
         let split = TurnRouter.splitTurn(input: input, parts: parts)
         let isObjectPole = clue.sourceKind != .person || partner.isEmpty
+        let isActionOrder = !isObjectPole && isActionOrderTrigger(topic)
         let targetLabel = isObjectPole
             ? (clue.sourceName.isEmpty ? "the room/object" : clue.sourceName)
             : partner
@@ -775,18 +797,30 @@ struct CaseBoard: Codable, Hashable {
             }
             return "PLAYER ACTION: \(Fovea.clip(input, 260))"
         }()
-        let engageHint = isObjectPole
-            ? "explicitly mentioning, asking about, inspecting, reading, touching, activating, or accepting an offer to look at \(targetLabel)"
-            : "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, acting on what \(targetLabel) just asked, or offering hands-on help"
-        let objectRule = isObjectPole
-            ? "\nIMPORTANT: This discovery is on an OBJECT (\(targetLabel))—answer \"yes\" ONLY if the player actually mentions, asks about, looks at, touches, reads, or agrees to inspect \(targetLabel) (or its inscription/contents). Merely introducing yourself, greeting an officer, or standing in the same room is ALWAYS \"no\"!"
-            : ""
+        let engageHint: String = {
+            if isObjectPole {
+                return "explicitly mentioning, asking about, inspecting, reading, touching, activating, or accepting an offer to look at \(targetLabel)"
+            }
+            if isActionOrder {
+                return "actually giving the order, authorization, or go-ahead described in TRIGGER (including inviting a companion to give the order, or saying \"make it so\" / \"go ahead\" / \"do it\" right after \(targetLabel) asked for the word)"
+            }
+            return "asking \(targetLabel) about the situation/options/plan, checking a relevant console/object, acting on what \(targetLabel) just asked, or offering hands-on help"
+        }()
+        let specificRule: String = {
+            if isObjectPole {
+                return "\nIMPORTANT: This discovery is on an OBJECT (\(targetLabel))—answer \"yes\" ONLY if the player actually mentions, asks about, looks at, touches, reads, or agrees to inspect \(targetLabel) (or its inscription/contents). Merely introducing yourself, greeting an officer, or standing in the same room is ALWAYS \"no\"!"
+            }
+            if isActionOrder {
+                return "\nIMPORTANT: TRIGGER requires an actual order, go-ahead, or direct action—merely asking for a status readout, checking what is stable or ready right now, or asking how things look BEFORE giving the order is ALWAYS \"no\"!"
+            }
+            return ""
+        }()
         return """
         SCENE: \(Fovea.clip(surface, 200))
         TRIGGER THAT UNCOVERS THE DISCOVERY: \(Fovea.clip(topic, 200))
         \(priorContextLine)\(playerBlock)
 
-        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, radioing or summoning someone in another room (never treat calling someone else as a "precursor" to triggering the local discovery here!), a travel/tour remark to a companion while heading here ("I'll take your lead", "Show me where we should go next", "Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), greetings or polite self-introductions ("Sir?", "Hello", "Morning", "My name is Captain…", "Pleasure to meet you"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").\(objectRule)
+        Decide ONLY whether what the player just asked, proposed, or did engages the trigger above (including \(engageHint) → "yes"), OR whether it is merely arriving in the room, radioing or summoning someone in another room (never treat calling someone else as a "precursor" to triggering the local discovery here!), a travel/tour remark to a companion while heading here ("I'll take your lead", "Show me where we should go next", "Acknowledged, I'll proceed to the ready room", "I'll be there in a minute"), greetings or polite self-introductions ("Sir?", "Hello", "Morning", "My name is Captain…", "Pleasure to meet you"), sitting/glancing around generally, unrelated small talk, joking around, or off-topic banter (→ "no").\(specificRule)
         The player uses voice dictation, so forgive obvious speech-to-text typos that clearly fit the moment (e.g., "I sigh the paper" right after being asked to sign an indent → "yes").
 
         Output ONLY one JSON object — first write 1 short sentence in "why", THEN set "engaged":

@@ -601,13 +601,16 @@ enum TestScenarios {
 ? stayed
 ? mentions Oren|Nadia|Emil|Sato
 
-# r-halcyon-no-premature-finale | Halcyon: banter at 2/3 poles and talking about taking the ship out in Forward Lounge must NOT trigger early warning or premature finale before the sealed crystal | regressions | First Light on the Halcyon
+# r-halcyon-no-premature-finale | Halcyon: status question in Engineering must not fire pole_2 early, and banter at 2/3 poles must not trigger premature finale | regressions | First Light on the Halcyon
 > I inspect the dedication plaque. || Why is the motto line blank, Commander?
 ? stayed
 ? clue pole_1
 > I head to Main Engineering. || Let's head to engineering, Commander.
 ? in-room Main Engineering
 ? here @Lieutenant Commander Kofi Mensah
+> || Sure, tell me what's stable right now.
+? stayed
+? not-clue pole_2
 > || Make it so.
 ? stayed
 ? clue pole_2

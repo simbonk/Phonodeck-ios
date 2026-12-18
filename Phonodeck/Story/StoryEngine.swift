@@ -354,6 +354,7 @@ final class StoryEngine {
         a.fixes.removeAll { Self.echoesPrompt($0) }
         a.timeline.removeAll { Self.echoesPrompt($0) }
         a.whereabouts.removeAll { Self.echoesPrompt($0.at) || Self.echoesPrompt($0.name) }
+        Self.syncStaleWhereaboutAt(&a)
         adventure = a
         undoSnapshot = nil
         refreshVocabulary()
@@ -1410,6 +1411,26 @@ final class StoryEngine {
         return back
     }
 
+    /// Repairs present characters whose descriptive `at` field still names a different room
+    /// (e.g. a tour companion whose `at` still said "in Main Bridge" after traveling to Main Engineering).
+    static func syncStaleWhereaboutAt(_ a: inout Adventure) {
+        let current = a.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return }
+        let otherRooms = Set(
+            (a.rooms.map(\.name) + a.places)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty && $0 != current.lowercased() }
+        )
+        guard !otherRooms.isEmpty else { return }
+        for i in a.whereabouts.indices where a.whereabouts[i].here != false {
+            let raw = a.whereabouts[i].at.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let stripped = raw.hasPrefix("in ") ? String(raw.dropFirst(3)).trimmingCharacters(in: .whitespaces) : raw
+            if otherRooms.contains(stripped) {
+                a.whereabouts[i].at = "in " + current
+            }
+        }
+    }
+
     /// Resolves who the player is talking to right after arriving in a different room.
     /// 1) If the player's spoken words explicitly address a single person present in this room
     ///    (e.g. `"Jack, let's splice the Fullerphone leads"`), prioritize and engage THAT local NPC.
@@ -2032,7 +2053,7 @@ final class StoryEngine {
     /// The most the rules, bible and briefing can be squeezed (see `systemPrompt` and `briefingText`).
     static let tightest = 3
     /// Shown in the story export, so a playthrough can be matched to the code that ran it.
-    static let build = "build 2026-12-17-ai-polish-v62"
+    static let build = "build 2026-12-17-ai-polish-v63"
 
     /// Rejects bland, generic atmosphere filler that small models sometimes write into `between`
     /// (e.g., "You felt a shift in tone", "You experienced a quiet intensity") so `between` and
@@ -3308,6 +3329,7 @@ final class StoryEngine {
                     || comingSet.contains(Cards.card(for: a.whereabouts[i], in: a)?.name.lowercased() ?? "")
                 if comes {
                     a.whereabouts[i].place = .inRoom(resolvedDest)
+                    a.whereabouts[i].at = resolvedDest.isEmpty ? "with you" : "in " + resolvedDest
                     a.whereabouts[i].heading = ""
                     a.whereabouts[i].doing = ""
                     a.whereabouts[i].errand = nil
@@ -3331,6 +3353,9 @@ final class StoryEngine {
                         && a.whereabouts[i].at.caseInsensitiveCompare("gone out") != .orderedSame
                     if alreadyAtDest || inTransitToDest || legacyAtDest {
                         a.whereabouts[i].place = .inRoom(resolvedDest)
+                        if inTransitToDest, !resolvedDest.isEmpty {
+                            a.whereabouts[i].at = "in " + resolvedDest
+                        }
                         a.whereabouts[i].heading = ""
                         a.whereabouts[i].errand = nil
                         a.whereabouts[i].here = true; a.whereabouts[i].leftAt = nil

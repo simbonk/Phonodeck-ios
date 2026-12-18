@@ -41,6 +41,8 @@ final class Dictation {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let engine = AVAudioEngine()
     private var task: SFSpeechRecognitionTask?
+    private var starting = false
+    private var tapInstalled = false
     /// Text from earlier segments (Apple ends a segment after a minute or a long pause).
     private var committed = ""
     /// What the current Apple segment has heard so far. Apple can end a segment after a pause with an
@@ -54,14 +56,23 @@ final class Dictation {
     private var sttModelID: String?
     private var pauseTimer: Timer?
 
-    init(store: ModelStore) { self.store = store }
+    init(store: ModelStore) {
+        self.store = store
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
+            }
+        }
+    }
 
     // MARK: Thread-safe audio hand-off (the microphone tap runs on a real-time thread)
 
     private final class AudioBox: @unchecked Sendable {
         private let lock = NSLock()
         private var request: SFSpeechAudioBufferRecognitionRequest?
+        private var recording = false
         private var converter: AVAudioConverter?
+        private var converterInputFormat: AVAudioFormat?
         private let target = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         private var samples: [Float] = []
         private var heardSpeech = false
@@ -72,10 +83,17 @@ final class Dictation {
 
         func reset(recording: Bool, from format: AVAudioFormat?) {
             lock.lock()
+            self.recording = recording
             samples.removeAll()
             heardSpeech = false
             lastLoud = Date()
-            converter = recording ? format.flatMap { AVAudioConverter(from: $0, to: target) } : nil
+            if recording, let format, format.sampleRate > 0, format.channelCount > 0 {
+                converter = AVAudioConverter(from: format, to: target)
+                converterInputFormat = format
+            } else {
+                converter = nil
+                converterInputFormat = nil
+            }
             lock.unlock()
         }
 
@@ -83,8 +101,15 @@ final class Dictation {
             lock.lock()
             defer { lock.unlock() }
             request?.append(buffer)
+            guard recording else { return }
+            let fmt = buffer.format
+            guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return }
+            if converter == nil || converterInputFormat != fmt {
+                converter = AVAudioConverter(from: fmt, to: target)
+                converterInputFormat = fmt
+            }
             guard let converter else { return }
-            let ratio = target.sampleRate / buffer.format.sampleRate
+            let ratio = target.sampleRate / fmt.sampleRate
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
             guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
             var fed = false
@@ -144,42 +169,72 @@ final class Dictation {
 
     private var usingModel: Bool { store.listeningModel != nil }
 
+    /// Guards against loading a large MLX STT model (e.g. Parakeet) on top of an already-loaded
+    /// storyteller + Kokoro voice when iOS memory headroom is too tight (which would cause Jetsam OOM).
+    private func canSafelyLoadSTT(_ entry: ModelEntry) -> Bool {
+        if sttModelID == entry.id, sttModel != nil { return true }
+        if store.report(for: entry).verdict == .tooBig { return false }
+        let needed = DeviceFit.need(for: entry, facts: nil)
+        return DeviceFit.availableGB >= needed + 0.35
+    }
+
+    /// Validates that an `AVAudioFormat` has usable hardware parameters before installing a tap
+    /// (installing a tap with 0 Hz / 0 channels throws an uncatchable Objective-C NSException).
+    static func isUsableInputFormat(sampleRate: Double, channelCount: UInt32) -> Bool {
+        sampleRate > 0 && channelCount > 0
+    }
+
+    static func isUsableInputFormat(_ format: AVAudioFormat) -> Bool {
+        isUsableInputFormat(sampleRate: format.sampleRate, channelCount: format.channelCount)
+    }
+
     // MARK: Start and stop
 
     /// `cue`: the chirp that says what is being listened for (in a story, one for what you do and
     /// another for what you say). `allowEmpty`: the send phrase on its own still sends, as nothing.
     func start(cue: ComputerSounds.Cue = .listen, allowEmpty: Bool = false) async {
-        guard !listening else { return }
+        guard !listening, !starting else { return }
+        starting = true
+        defer { starting = false }
+        let myStartSession = session
         sendsEmpty = allowEmpty
-        let model = store.listeningModel
+
+        var model = store.listeningModel
+        var fallbackNotice: String? = nil
+        if let m = model, !canSafelyLoadSTT(m) {
+            fallbackNotice = "\(m.name) won't fit in memory beside the active storyteller and voice; using Apple dictation instead."
+            model = nil
+        }
+
         guard await Self.requestPermission(speech: model == nil) else {
             error = "Phonodeck needs the microphone\(model == nil ? " and speech recognition" : ""). Turn them on in Settings > Phonodeck."
             return
         }
+        guard session == myStartSession, !Task.isCancelled else { return }
+
         if model == nil {
             guard let recognizer, recognizer.isAvailable else {
-                error = "Apple's dictation isn't available right now. Download a listening model in the Models tab to listen offline."
+                error = fallbackNotice ?? "Apple's dictation isn't available right now. Download a listening model in the Models tab to listen offline."
                 return
             }
             if !recognizer.supportsOnDeviceRecognition {
-                error = "Apple's dictation needs the internet on this phone. Download a listening model in the Models tab to listen offline."
+                error = fallbackNotice ?? "Apple's dictation needs the internet on this phone. Download a listening model in the Models tab to listen offline."
+            } else {
+                error = fallbackNotice
             }
+        } else {
+            error = nil
         }
+
         committed = ""
         segment = ""
         text = ""
-        if model != nil { error = nil }
 
-        Narrator.configureSession()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        box.reset(recording: model != nil, from: format)
-        input.removeTap(onBus: 0)
-        let box = self.box
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in box.push(buffer) }
-        engine.prepare()
-        do { try engine.start() } catch {
-            self.error = "The microphone couldn't start: \(error.localizedDescription)"
+        guard await startAudioEngine(recording: model != nil, expectedSession: myStartSession) else {
+            return
+        }
+        guard session == myStartSession, !Task.isCancelled else {
+            teardownAudioEngine()
             return
         }
         listening = true
@@ -196,6 +251,70 @@ final class Dictation {
         }
     }
 
+    private func startAudioEngine(recording: Bool, expectedSession: Int) async -> Bool {
+        teardownAudioEngine()
+        Narrator.configureSession()
+        var format = engine.inputNode.outputFormat(forBus: 0)
+        // Right after Kokoro finishes or an audio route changes (Bluetooth/speaker handoff),
+        // inputNode can briefly report 0 Hz / 0 ch. Give iOS a beat to settle instead of crashing.
+        if !Self.isUsableInputFormat(format) {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard session == expectedSession, !Task.isCancelled else { return false }
+            Narrator.configureSession(forceActivate: true)
+            engine.reset()
+            format = engine.inputNode.outputFormat(forBus: 0)
+        }
+        guard Self.isUsableInputFormat(format) else {
+            self.error = "The microphone audio route wasn't ready yet. Tap the mic again in a moment."
+            return false
+        }
+        let input = engine.inputNode
+        box.reset(recording: recording, from: format)
+        let box = self.box
+        // Passing format: nil uses the input node's live hardware format and avoids format-mismatch NSExceptions.
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in box.push(buffer) }
+        tapInstalled = true
+        engine.prepare()
+        do {
+            try engine.start()
+            return true
+        } catch {
+            teardownAudioEngine()
+            self.error = "The microphone couldn't start: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func teardownAudioEngine() {
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if engine.isRunning {
+            engine.stop()
+        }
+        engine.reset()
+    }
+
+    private func handleEngineConfigurationChange() {
+        guard listening, !starting else { return }
+        let recording = pauseTimer != nil
+        let mySession = session
+        starting = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.starting = false }
+            guard self.listening, self.session == mySession else { return }
+            let ok = await self.startAudioEngine(recording: recording, expectedSession: mySession)
+            guard self.listening, self.session == mySession else { return }
+            if !ok {
+                self.stop(send: false)
+            } else if !recording {
+                self.beginAppleSegment()
+            }
+        }
+    }
+
     /// Stops listening. With `send`, whatever was heard is sent.
     func stop(send: Bool = false) {
         let wasModel = pauseTimer != nil
@@ -206,9 +325,11 @@ final class Dictation {
         task?.cancel()
         task = nil
         box.endRequest()
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        guard send else { return }
+        teardownAudioEngine()
+        guard send else {
+            box.reset(recording: false, from: nil)
+            return
+        }
         // Tapping send while listening counts as saying the send phrase: the same chirp.
         ComputerSounds.shared.play(.ack, after: Self.ackDelay)
         if wasModel {
@@ -310,6 +431,10 @@ final class Dictation {
 
     private func prepareModel(_ entry: ModelEntry) async {
         guard sttModelID != entry.id else { return }
+        guard canSafelyLoadSTT(entry) else {
+            error = "\(entry.name) won't fit in memory beside the active storyteller and voice. Switch to Apple dictation in the Models tab."
+            return
+        }
         guard let dir = ModelStore.snapshotDirectory(entry.id) else {
             error = "\(entry.name) isn't downloaded. Pick it again in the Models tab."
             return

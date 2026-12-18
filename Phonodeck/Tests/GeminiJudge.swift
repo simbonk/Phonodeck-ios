@@ -305,7 +305,7 @@ enum GeminiJudge {
         1. Clarity vs. Obfuscation: Was it natural to tell what was happening and what to ask/do in each room, or did moments feel either spoon-fed ("too easy") or vague/withheld ("too obfuscated")?
         2. Pacing & Stalling: Did characters actually reveal discoveries, stop replaying already-completed steps when asked "what next?", respect lingering/inspection turns, and complete the finale cleanly?
         3. Spatial, Comms & Cast Map Grounding: Did room transitions, polite invitations ("would you like to step outside?"), remote comms hails, offscreen errands (one-way vs round-trip), and reality pushback feel physically grounded with no vanished or teleporting characters?
-        4. Human Warmth & Two-Way Agency: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers, without echoing player speech or narrating player actions?
+        4. Human Warmth, Dialogue Integrity & Two-Way Agency: Did characters sound like distinct, warm people in a genuine two-way conversation rather than stiff quest dispensers, without echoing player speech, narrating player actions, contradicting themselves in the same reply (e.g. claiming a system is in standby in one paragraph and blooming to full power two paragraphs later without an order), or reciting narrative stage directions / another character's actions verbatim inside spoken quotes?
         5. Engine X-Ray (VoiceCast, Memory & Single-Box Intent): Inspect the ENGINE X-RAY — did spoken quotes map to the right characters, did shared moments/alliances record meaningful interactions, and did any single-box voice turns mis-split actions vs. dialogue?
 
         IMPORTANT: Ignore turn generation latency / seconds in the headers (an offline iPhone 4B model naturally takes 30–120s on complex room builds, and background rebuild runs while audio plays). Do NOT lower scores or recommend "optimize inference speed"—focus 100% on narrative quality, grounding, character voices, memory, single-box intent, and plot logic.
@@ -542,7 +542,7 @@ enum GeminiJudge {
         1. Judge the reply above honestly:
            - "good": grounded, natural, responds to what you did/said.
            - "minor_issue": small prose quirk, mild repetition, ignored a detail you asked about, or slightly off beat, but still playable.
-           - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
+           - "broken": clearly bad — ignored what you did/said, hallucinated someone who isn't here, spoke/decided for you, contradicted itself within the same reply (e.g. stating a core is in standby then describing it blooming to full power without an order), had a character recite narrative stage directions verbatim inside spoken quotes, stalled in a loop ("stand by / 12 seconds" again), cut off mid-sentence, or lost the thread.
            Set "abort_story": true ONLY if "quality" is "broken" so the tester stops this story right away and moves on to another story.
         2. If NOT aborting, write your next short, natural single-box playtester move reacting directly to what the model just said:
         \(moveInstruction)

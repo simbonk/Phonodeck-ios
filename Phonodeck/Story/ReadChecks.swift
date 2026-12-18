@@ -4120,6 +4120,71 @@ enum ReadChecks {
                                     )
                                     check(otherJunk62?.mode == .stay,
                                           "parseSceneTransition must reject vague placeholder room 'Other' and stay in current room (b20): \(String(describing: otherJunk62))")
+
+                                    // v63: Action-order pole gating (Halcyon pole_2 status check), DISCOVERY UNLOCKED
+                                    // anti-stage-direction recitation, companion whereabouts.at sync, and Dictation audio format guard.
+                                    if let hbPole63 = CuratedExperiences.firstLightHalcyonBoard.clue(id: "pole_2"),
+                                       let blankPole63 = CuratedExperiences.firstLightHalcyonBoard.clue(id: "pole_1"),
+                                       let sensorPole63 = CuratedExperiences.quietOrbitBoard.clue(id: "pilot_motive"),
+                                       let bridgePole63 = CuratedExperiences.quietOrbitBoard.clue(id: "orbital_decay") {
+                                        check(CaseBoard.isActionOrderTrigger(hbPole63.trigger),
+                                              "Halcyon pole_2 ('Order the first full-power intermix...') must classify as an action-order trigger")
+                                        check(!CaseBoard.isActionOrderTrigger(sensorPole63.trigger)
+                                              && !CaseBoard.isActionOrderTrigger(bridgePole63.trigger),
+                                              "Inquiry-capable poles (pilot_motive, orbital_decay) must NOT classify as order-only triggers")
+                                        check(!hbPole63.matchesObjectInspection(in: "I look at the star-drive core.", inspectedObjects: ["star-drive core"]),
+                                              "Action-order person pole (Halcyon pole_2) must NOT auto-fire on passive core/display inspection")
+                                        let hbCollab63 = CaseBoard.collaborationPrompt(
+                                            clue: hbPole63,
+                                            partner: "Lieutenant Commander Kofi Mensah",
+                                            input: "Sure tell me what stable right now",
+                                            alreadyHooked: true
+                                        )
+                                        check(hbCollab63.contains("asking for a status readout")
+                                              && !hbCollab63.contains("situation/options/plan"),
+                                              "Action-order collaborationPrompt must reject routine status checks instead of treating them as triggers")
+                                        let hbBrief63 = CuratedExperiences.firstLightHalcyonBoard.briefingLines(
+                                            in: halcyon58,
+                                            partner: "Lieutenant Commander Kofi Mensah",
+                                            room: "Main Engineering",
+                                            newlyUnlocked: [hbPole63]
+                                        ).joined(separator: "\n")
+                                        check(hbBrief63.contains("DISCOVERY UNLOCKED")
+                                              && hbBrief63.contains("NEVER have a character recite stage directions")
+                                              && hbBrief63.contains("NEVER stall")
+                                              && !hbBrief63.contains("state ALL of these concrete facts aloud in spoken quotes"),
+                                              "Person DISCOVERY UNLOCKED briefing must separate narrated events from spoken dialogue")
+                                        let objBrief63 = CuratedExperiences.firstLightHalcyonBoard.briefingLines(
+                                            in: halcyon58,
+                                            partner: "Commander Vesper Hale",
+                                            room: "Main Bridge",
+                                            newlyUnlocked: [blankPole63]
+                                        ).joined(separator: "\n")
+                                        check(objBrief63.contains("DISCOVERY UNLOCKED")
+                                              && objBrief63.contains("NEVER have a character recite stage directions"),
+                                              "Object DISCOVERY UNLOCKED briefing must forbid reciting stage directions verbatim in quotes")
+                                    }
+                                    var staleAdv63 = halcyon58
+                                    staleAdv63.location = "Main Engineering"
+                                    if let vi = staleAdv63.whereabouts.firstIndex(where: { $0.name == "Commander Vesper Hale" }) {
+                                        staleAdv63.whereabouts[vi].here = true
+                                        staleAdv63.whereabouts[vi].place = .inRoom("Main Engineering")
+                                        staleAdv63.whereabouts[vi].at = "in Main Bridge"
+                                    }
+                                    if let si = staleAdv63.whereabouts.firstIndex(where: { $0.name == "Ensign Seta Liri" }) {
+                                        staleAdv63.whereabouts[si].here = true
+                                        staleAdv63.whereabouts[si].place = .inRoom("Main Engineering")
+                                        staleAdv63.whereabouts[si].at = "on the port console stool"
+                                    }
+                                    StoryEngine.syncStaleWhereaboutAt(&staleAdv63)
+                                    let vesperAt63 = staleAdv63.whereabouts.first(where: { $0.name == "Commander Vesper Hale" })?.at ?? ""
+                                    let setaAt63 = staleAdv63.whereabouts.first(where: { $0.name == "Ensign Seta Liri" })?.at ?? ""
+                                    check(vesperAt63 == "in Main Engineering" && setaAt63 == "on the port console stool",
+                                          "syncStaleWhereaboutAt must fix stale previous-room labels without clobbering local seating: vesper=\(vesperAt63), seta=\(setaAt63)")
+                                    check(!Dictation.isUsableInputFormat(sampleRate: 0, channelCount: 1)
+                                          && !Dictation.isUsableInputFormat(sampleRate: 48_000, channelCount: 0)
+                                          && Dictation.isUsableInputFormat(sampleRate: 48_000, channelCount: 1),
+                                          "Dictation.isUsableInputFormat must reject 0 Hz / 0 channel formats before installTap")
                                 }
                             }
                         }
